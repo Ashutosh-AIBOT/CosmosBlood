@@ -1,0 +1,73 @@
+namespace cosmos.api
+
+/// Canonical `/api/v1/scopes/*` route policy lookup (default-deny).
+pub fn scope_route_policy(method: str, path: str) -> Option<cosmos.security.GuardPolicy> {
+    let m = std.text.ascii_upper_str(method.trim())
+    let p = path.trim()
+    if (m == "GET" && p == "/api/v1/scopes/current") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "GET" && p == "/api/v1/scopes/nodes") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "GET" && p.starts_with("/api/v1/scopes/nodes/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "POST" && p == "/api/v1/scopes/nodes") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "POST" && p == "/api/v1/scopes/switch") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: true })
+    }
+    if (m == "POST" && p == "/api/v1/scopes/grants") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Admin, require_csrf: true })
+    }
+    if (m == "DELETE" && p.starts_with("/api/v1/scopes/grants/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Admin, require_csrf: true })
+    }
+    .None
+}
+
+pub fn handle_scope_node_get(
+    req: IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    active_scope: cosmos.identity.AccessScope,
+    node: cosmos.identity.ScopeEntity,
+    header_scope_id: Option<str>,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> cosmos.identity.ScopeNodeView
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scope_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    cosmos.identity.check_scope_epoch(ctx.active_scope_id, header_scope_id)?
+    cosmos.identity.resolve_node_view(ctx, active_scope, node)?
+}
+
+pub fn handle_scope_switch(
+    req: IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    current_epoch: u64,
+    body: cosmos.identity.SwitchScopeRequest,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> cosmos.identity.SwitchScopeResult
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scope_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    cosmos.identity.authorize_scope_switch(ctx, current_epoch, body)?
+}

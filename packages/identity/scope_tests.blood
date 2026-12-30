@@ -1,0 +1,154 @@
+namespace cosmos.identity
+
+fn mk_auth(user_id: str, tenant_id: str, role: cosmos.contracts.UserRole, scope_id: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: user_id.clone(),
+        tenant_id: tenant_id.clone(),
+        role,
+        active_scope_id: scope_id.clone(),
+        active_level: "L8",
+        session_id: "sess-${user_id}",
+    }
+}
+
+fn mk_node(id: str, tenant_id: str, owner_user_id: str, level: LayerId, path_prefix: str) -> ScopeEntity {
+    ScopeEntity {
+        id: id.clone(),
+        tenant_id: tenant_id.clone(),
+        owner_user_id: owner_user_id.clone(),
+        level,
+        parent_id: .None,
+        path_prefix: path_prefix.clone(),
+        kind: .None,
+        title: "Node $id",
+        card_type: .None,
+        work_domain: .None,
+        created_at_ms: 1000,
+    }
+}
+
+test "scope direct ID lookup returns 404 cross-tenant and 403 out-of-scope" {
+    let auth_a = mk_auth("u-a", "t-a", .Member, "/L8/u-a/L9/c1")
+    let scope_a = AccessScope.Level {
+        level: .L9,
+        scope_id: .Some("/L8/u-a/L9/c1"),
+        person_id: .Some("person-a"),
+        world: .None,
+        label: .None,
+    }
+    let other_tenant = mk_node("n-b", "t-b", "u-b", .L12, "/L8/u-b/L12/card9")
+    let got_404 = false
+    let _r1 = resolve_node_view(auth_a, scope_a, other_tenant) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .NotFound
+            got_404 = true
+            ScopeNodeView {
+                node: mk_node("x", "t-a", "u-a", .L8, "/L8/u-a"),
+                policy: resolve_role_policy(mk_node("x", "t-a", "u-a", .L8, "/L8/u-a")),
+                visible_person_id: .None,
+            }
+        }
+    }
+    assert got_404
+
+    let sibling_l12 = mk_node("n-c", "t-a", "u-other", .L12, "/L8/u-other/L12/card2")
+    let got_403 = false
+    let _r2 = resolve_node_view(auth_a, scope_a, sibling_l12) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .Forbidden
+            got_403 = true
+            ScopeNodeView {
+                node: mk_node("x", "t-a", "u-a", .L8, "/L8/u-a"),
+                policy: resolve_role_policy(mk_node("x", "t-a", "u-a", .L8, "/L8/u-a")),
+                visible_person_id: .None,
+            }
+        }
+    }
+    assert got_403
+
+    let own_node = mk_node("n-ok", "t-a", "u-a", .L9, "/L8/u-a/L9/c1")
+    let view = resolve_node_view(auth_a, scope_a, own_node)?
+    assert view.visible_person_id == .Some("person-a")
+}
+
+test "scope switch blocks Member elevation to L1-L7 or Absolute and checks epoch" {
+    let member = mk_auth("u-m", "t-a", .Member, "/L8/u-m")
+    let owner = mk_auth("u-o", "t-a", .Owner, "/L8/u-o")
+
+    let denied_abs = false
+    let _r1 = authorize_scope_switch(member, 5, SwitchScopeRequest { target_scope: .Absolute, expected_epoch: 5 }) catch {
+        cosmos.contracts.AppError { code, remediation_action, .. } => {
+            assert code == .Forbidden
+            assert remediation_action == "owner_role_required"
+            denied_abs = true
+            SwitchScopeResult { active_scope: default_access_scope(.None), world_epoch: 0, reset_view: false }
+        }
+    }
+    assert denied_abs
+
+    let ok_owner = authorize_scope_switch(owner, 5, SwitchScopeRequest { target_scope: .Absolute, expected_epoch: 5 })?
+    assert ok_owner.world_epoch == 6
+    assert ok_owner.reset_view
+
+    let stale = false
+    let _r2 = authorize_scope_switch(owner, 6, SwitchScopeRequest { target_scope: .Absolute, expected_epoch: 5 }) catch {
+        cosmos.contracts.AppError { code, message, .. } => {
+            assert code == .Conflict
+            assert message == "scope_epoch_stale"
+            stale = true
+            SwitchScopeResult { active_scope: default_access_scope(.None), world_epoch: 0, reset_view: false }
+        }
+    }
+    assert stale
+
+    let stale_hdr = false
+    check_scope_epoch("/L8/u-o/L9/new", .Some("/L8/u-o/L9/old")) catch {
+        cosmos.contracts.AppError { code, message, .. } => {
+            assert code == .Conflict
+            assert message == "scope_epoch_stale"
+            stale_hdr = true
+        }
+    }
+    assert stale_hdr
+}
+
+test "scope logout resets to L8 and L1-L7 strips person_id" {
+    let after = next_scope_after_logout(.Some("person-1"))
+    match after {
+        .Level { level, person_id, .. } => {
+            assert level == .L8
+            assert person_id == .Some("person-1")
+        }
+        .Absolute => { assert false }
+    }
+    let owner = mk_auth("u-o", "t-a", .Owner, "/L1/void")
+    let scope_l8 = AccessScope.Level {
+        level: .L8,
+        scope_id: .Some("/L8/u-o"),
+        person_id: .Some("secret-person"),
+        world: .None,
+        label: .None,
+    }
+    let l3 = mk_node("gal-1", "t-a", "u-o", .L3, "/L1/void/L3/gal-1")
+    let v = resolve_node_view(owner, scope_l8, l3)?
+    assert v.visible_person_id.is_none()
+}
+
+test "scope list filter enforces tenant and level isolation without globals" {
+    let auth_a = mk_auth("u-a", "t-a", .Member, "/L8/u-a/L9/c1")
+    let scope_a = AccessScope.Level {
+        level: .L9,
+        scope_id: .Some("/L8/u-a/L9/c1"),
+        person_id: .None,
+        world: .None,
+        label: .None,
+    }
+    let nodes: Vec<ScopeEntity> = [
+        mk_node("n1", "t-a", "u-a", .L9, "/L8/u-a/L9/c1"),
+        mk_node("n2", "t-a", "u-a", .L12, "/L8/u-a/L9/c1/L12/card1"),
+        mk_node("n3", "t-b", "u-b", .L12, "/L8/u-b/L12/card1"),
+    ]
+    let filtered = filter_visible_nodes(auth_a, scope_a, nodes.view_of(), ScopeFilter { level: .Some(.L12) })
+    assert filtered.len() == 1
+    assert filtered[0].id == "n2"
+}
