@@ -1,0 +1,54 @@
+namespace cosmos.agent_loop
+
+pub const MIN_SCHEDULE_INTERVAL_MS: u64 = 60_000
+
+@derive(Eq, Show, std.Json)
+pub struct ProjectSchedule {
+    pub id: str
+    pub tenant_id: str
+    pub thread_id: str
+    pub project_kind: ProjectKind = .Automated
+    pub interval_ms: u64 = 300_000
+    pub enabled: bool = true
+    pub last_run_ms: i64 = 0
+}
+
+pub fn clamp_interval_ms(interval_ms: u64) -> u64 {
+    if (interval_ms < MIN_SCHEDULE_INTERVAL_MS) {
+        MIN_SCHEDULE_INTERVAL_MS
+    } else {
+        interval_ms
+    }
+}
+
+pub fn is_schedule_due(sched: ProjectSchedule, now_ms: i64) -> bool {
+    if (!sched.enabled) { return false }
+    if (sched.last_run_ms <= 0) { return true }
+    if (now_ms < sched.last_run_ms) { return false }
+    let elapsed = (now_ms - sched.last_run_ms).to_u64()
+    elapsed >= clamp_interval_ms(sched.interval_ms)
+}
+
+/// Returns due schedules while coalescing missed runs into a single fire per schedule.
+pub fn select_due_schedules(
+    schedules: Vec<ProjectSchedule>,
+    now_ms: i64,
+    max_fires: u32,
+) -> Vec<ProjectSchedule> {
+    let out: Vec<ProjectSchedule> = []
+    let fired: u32 = 0u32
+    for s in schedules {
+        if (!is_schedule_due(s.clone(), now_ms)) { continue }
+        if (fired >= max_fires) { break }
+        out.push(s.clone())
+        fired = fired + 1u32
+    }
+    out
+}
+
+pub fn mark_schedule_ran(sched: ProjectSchedule, now_ms: i64) -> ProjectSchedule {
+    ProjectSchedule {
+        last_run_ms: now_ms,
+        ..sched.clone()
+    }
+}
