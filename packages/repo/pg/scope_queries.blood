@@ -1,0 +1,40 @@
+namespace cosmos.repo.pg
+
+pub fn escape_like_prefix(prefix: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while (i < prefix.len()) {
+        let b = prefix.byte(i)
+        if (b == 92u8 || b == 37u8 || b == 95u8) { out.push("\\") }
+        if (b == 92u8) { out.push("\\") }
+        else if (b == 37u8) { out.push("%") }
+        else if (b == 95u8) { out.push("_") }
+        else { out.push(prefix[i..(i + 1)]) }
+        i += 1
+    }
+    out
+}
+
+pub fn build_subtree_like_pattern(path_prefix: str) -> str fails { cosmos.repo.RepoError } {
+    let t = path_prefix.trim()
+    if (t.is_empty() || !t.starts_with("/")) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "path_prefix must be a non-empty leading-slash path",
+        }
+    }
+    let normalized = if (t.ends_with("/")) { t[0..(t.len() - 1)].clone() } else { t.clone() }
+    if (normalized.is_empty()) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "path_prefix must not be root '/' alone" }
+    }
+    let escaped = escape_like_prefix(normalized)
+    escaped.push("/%")
+    escaped
+}
+
+pub fn subtree_scope_pg_sql() -> str {
+    "SELECT id, tenant_id, owner_user_id, level, parent_id, path_prefix, kind, title, metadata_json FROM scope_nodes WHERE tenant_id = $1 AND (path_prefix = $2 OR path_prefix LIKE $3 ESCAPE '\\') ORDER BY path_prefix ASC"
+}
+
+pub fn list_scopes_pg_sql() -> str {
+    "SELECT id, tenant_id, owner_user_id, level, parent_id, path_prefix, kind, title, metadata_json FROM scope_nodes WHERE tenant_id = $1 AND owner_user_id = $2 ORDER BY path_prefix ASC"
+}
