@@ -1,0 +1,161 @@
+namespace cosmos.browser
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CdpSnapshotOpts {
+    pub include_axtree: bool = true
+    pub include_text: bool = false
+    pub max_nodes: u32 = 10000u32
+    pub max_retained_bytes: u64 = 8388608
+    pub delivery_budget_bytes: u64 = 32768
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CompactDomNode {
+    pub index: u32
+    pub parent_index: i32
+    pub node_type: i32
+    pub node_name: str
+    pub node_value_length: u32
+    pub attribute_names: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CompactAxNode {
+    pub node_id: str
+    pub parent_id: Option<str>
+    pub role: str
+    pub name: Option<str>
+    pub description: Option<str>
+    pub ignored: bool
+    pub states: Vec<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SnapshotCompleteness {
+    pub dom_status: str
+    pub axtree_status: str
+    pub cycles_broken: u32
+    pub excluded_disallowed_origin: u32
+    pub excluded_fields: Vec<str>
+    pub retained_bytes: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CdpDomSnapshotResult {
+    pub url: str
+    pub title: str
+    pub nodes: Vec<CompactDomNode>
+    pub ax_nodes: Vec<CompactAxNode>
+    pub completeness: SnapshotCompleteness
+    pub evidence_id: Option<str>
+    pub truncated_for_delivery: bool
+}
+
+pub struct RawDomArrays {
+    pub node_types: Vec<i32>
+    pub node_names: Vec<str>
+    pub node_value_lengths: Vec<u32>
+    pub parent_indices: Vec<i32>
+    pub attribute_names: Vec<Vec<str>>
+}
+
+pub fn project_dom_snapshot(
+    url: str,
+    title: str,
+    raw: RawDomArrays,
+    raw_ax: [CompactAxNode],
+    opts: CdpSnapshotOpts,
+    spill_evidence_id: Option<str>,
+) -> CdpDomSnapshotResult fails { cosmos.contracts.BrowserError } {
+    if (opts.max_nodes > MAX_SNAPSHOT_NODES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "max_snapshot_nodes",
+            cap_bytes: MAX_SNAPSHOT_NODES.to_u64(),
+        }
+    }
+    if (opts.max_retained_bytes > MAX_SNAPSHOT_RETAINED_BYTES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "max_snapshot_retained_bytes",
+            cap_bytes: MAX_SNAPSHOT_RETAINED_BYTES,
+        }
+    }
+    validate_parallel_array_lengths(
+        raw.node_types.len(),
+        raw.node_names.len(),
+        raw.parent_indices.len(),
+        raw.attribute_names.len(),
+    )?
+    if (raw.node_value_lengths.len() != raw.node_types.len()) {
+        fail cosmos.contracts.BrowserError.NavigationFailed {
+            url: "dom_snapshot",
+            reason: "parallel node_value_lengths mismatch",
+        }
+    }
+    let parents = raw.parent_indices.clone()
+    let cycles_broken = invalidate_parent_cycles(mut parents)
+    let limit = opts.max_nodes.to_u64()
+    let total = raw.node_types.len()
+    let dom_truncated = total > limit
+    let take_n = if (dom_truncated) { limit } else { total }
+    let nodes: Vec<CompactDomNode> = []
+    let i: u64 = 0
+    while (i < take_n) {
+        nodes.push(CompactDomNode {
+            index: i.to_u32(),
+            parent_index: parents[i],
+            node_type: raw.node_types[i],
+            node_name: raw.node_names[i].clone(),
+            node_value_length: raw.node_value_lengths[i],
+            attribute_names: raw.attribute_names[i].clone(),
+        })
+        i += 1
+    }
+
+    let ax_nodes: Vec<CompactAxNode> = []
+    let excluded_fields: Vec<str> = []
+    let axtree_status = if (opts.include_axtree) { "captured" } else { "not_requested" }
+    if (opts.include_axtree) {
+        if (!opts.include_text) {
+            excluded_fields.push("axtree.text")
+        }
+        for ax in raw_ax {
+            ax_nodes.push(CompactAxNode {
+                node_id: ax.node_id.clone(),
+                parent_id: ax.parent_id.clone(),
+                role: ax.role.clone(),
+                name: if (opts.include_text) { ax.name.clone() } else { .None },
+                description: if (opts.include_text) { ax.description.clone() } else { .None },
+                ignored: ax.ignored,
+                states: filter_ax_states(ax.states),
+            })
+        }
+    }
+
+    let encoded_len = std.json.encode<Vec<CompactDomNode>>(nodes).len()
+        + std.json.encode<Vec<CompactAxNode>>(ax_nodes).len()
+    let budget = if (opts.delivery_budget_bytes == 0) { DEFAULT_DELIVERY_BUDGET_BYTES } else { opts.delivery_budget_bytes }
+    let truncated_for_delivery = encoded_len > budget
+    let evidence_id: Option<str> = if (truncated_for_delivery) { spill_evidence_id.clone() } else { .None }
+    if (truncated_for_delivery) {
+        while (!nodes.is_empty() && std.json.encode<Vec<CompactDomNode>>(nodes).len() > budget) {
+            let _pop = try { let _x = nodes.pop()?; true } catch { std.NotFound { .. } => false }
+        }
+    }
+
+    CdpDomSnapshotResult {
+        url: url.clone(),
+        title: title.clone(),
+        nodes,
+        ax_nodes,
+        completeness: SnapshotCompleteness {
+            dom_status: if (dom_truncated) { "truncated" } else { "captured" },
+            axtree_status,
+            cycles_broken,
+            excluded_disallowed_origin: 0u32,
+            excluded_fields,
+            retained_bytes: encoded_len,
+        },
+        evidence_id,
+        truncated_for_delivery,
+    }
+}
