@@ -1,0 +1,206 @@
+namespace cosmos.security
+
+pub const MAX_BUCKETS: u64 = 16384
+pub const DEFAULT_WINDOW_MS: u64 = 60000
+pub const LOCKOUT_THRESHOLD: u64 = 5
+
+@derive(Copy, Eq, Show)
+pub enum RouteGroup {
+    Auth
+    Mutate
+    Query
+    Read
+    Mcp
+}
+
+@derive(Copy, Eq, Show)
+pub struct RateLimitDecision {
+    pub allowed: bool
+    pub remaining: u64
+    pub retry_after_ms: u64
+}
+
+@derive(Copy, Eq, Show)
+pub struct BucketState {
+    pub tokens: u64
+    pub last_refill_ms: u64
+    pub failures: u64
+    pub locked_until_ms: u64
+}
+
+pub fn group_limit(group: RouteGroup) -> u64 {
+    match group {
+        .Auth => 10
+        .Mutate => 120
+        .Query => 60
+        .Read => 600
+        .Mcp => 300
+    }
+}
+
+pub fn group_prefix(group: RouteGroup) -> str {
+    match group {
+        .Auth => "auth:"
+        .Mutate => "mutate:"
+        .Query => "query:"
+        .Read => "read:"
+        .Mcp => "mcp:"
+    }
+}
+
+pub fn lockout_duration_ms(consecutive_failures: u64) -> u64 {
+    if (consecutive_failures < LOCKOUT_THRESHOLD) { return 0 }
+    match consecutive_failures {
+        5 => 30000
+        6 => 60000
+        7 => 120000
+        8 => 300000
+        _ => 900000
+    }
+}
+
+/// Only honors `X-Forwarded-For` when direct peer socket is a trusted reverse proxy.
+pub fn resolve_client_ip(
+    peer_ip: str,
+    x_forwarded_for: Option<str>,
+    trusted_proxies: [str],
+) -> str {
+    let peer = peer_ip.trim()
+    let is_trusted = false
+    for p in trusted_proxies {
+        if (p.trim() == peer) {
+            is_trusted = true
+        }
+    }
+    if (!is_trusted) {
+        return peer.clone()
+    }
+    if (x_forwarded_for is .Some(xff)) {
+        let first = xff.split(",")[0].trim()
+        if (!first.is_empty()) {
+            return first
+        }
+    }
+    peer.clone()
+}
+
+pub fn refill_bucket(state: BucketState, cap: u64, now_ms: u64) -> BucketState {
+    if (now_ms <= state.last_refill_ms) {
+        return state
+    }
+    let elapsed = now_ms - state.last_refill_ms
+    let added = (elapsed * cap) / DEFAULT_WINDOW_MS
+    if (added == 0) {
+        return state
+    }
+    let next = if (state.tokens >= cap || cap - state.tokens <= added) {
+        cap
+    } else {
+        state.tokens + added
+    }
+    BucketState {
+        tokens: next,
+        last_refill_ms: now_ms,
+        failures: state.failures,
+        locked_until_ms: state.locked_until_ms,
+    }
+}
+
+pub struct SecureRateLimiter {
+    pub buckets: std.SecureMap<str, BucketState>
+}
+
+pub fn SecureRateLimiter.new() -> SecureRateLimiter
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let map: std.SecureMap<str, BucketState> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "rate_limiter_init_failed", "retry_request")
+        }
+    }
+    SecureRateLimiter { buckets: map }
+}
+
+priv fn evict_if_full(mut lim: SecureRateLimiter) {
+    if (lim.buckets.len() < MAX_BUCKETS) {
+        return
+    }
+    let keys = lim.buckets.keys()
+    if (keys.len() > 0) {
+        let _removed = lim.buckets.remove(keys[0])
+    }
+}
+
+pub fn SecureRateLimiter.check_and_consume(
+    mut lim: SecureRateLimiter,
+    key: str,
+    group: RouteGroup,
+    now_ms: u64,
+) -> RateLimitDecision {
+    let cap = group_limit(group)
+    let bucket_key = group_prefix(group)
+    bucket_key.push(key.trim())
+    let cur = match lim.buckets.get_cloned_str(bucket_key) {
+        .Some(st) => refill_bucket(st, cap, now_ms)
+        .None => {
+            evict_if_full(mut lim)
+            BucketState { tokens: cap, last_refill_ms: now_ms, failures: 0, locked_until_ms: 0 }
+        }
+    }
+    if (cur.locked_until_ms > now_ms) {
+        return RateLimitDecision { allowed: false, remaining: 0, retry_after_ms: cur.locked_until_ms - now_ms }
+    }
+    if (cur.tokens == 0) {
+        let per_token = DEFAULT_WINDOW_MS / cap
+        let wait = if (per_token == 0) { 1000 } else { per_token }
+        return RateLimitDecision { allowed: false, remaining: 0, retry_after_ms: wait }
+    }
+    let updated = BucketState {
+        tokens: cur.tokens - 1,
+        last_refill_ms: cur.last_refill_ms,
+        failures: cur.failures,
+        locked_until_ms: cur.locked_until_ms,
+    }
+    lim.buckets.insert(bucket_key, updated)
+    RateLimitDecision { allowed: true, remaining: updated.tokens, retry_after_ms: 0 }
+}
+
+pub fn SecureRateLimiter.record_login_failure(
+    mut lim: SecureRateLimiter,
+    identifier: str,
+    client_ip: str,
+    now_ms: u64,
+) -> RateLimitDecision {
+    let key = "login:${identifier.trim()}:${client_ip.trim()}"
+    let prev = match lim.buckets.get_cloned_str(key) {
+        .Some(st) => st
+        .None => {
+            evict_if_full(mut lim)
+            BucketState { tokens: 10, last_refill_ms: now_ms, failures: 0, locked_until_ms: 0 }
+        }
+    }
+    let failures = prev.failures + 1
+    let lock_ms = lockout_duration_ms(failures)
+    let locked_until = if (lock_ms > 0) { now_ms + lock_ms } else { 0 }
+    lim.buckets.insert(key, BucketState {
+        tokens: prev.tokens,
+        last_refill_ms: now_ms,
+        failures,
+        locked_until_ms: locked_until,
+    })
+    if (lock_ms > 0) {
+        RateLimitDecision { allowed: false, remaining: 0, retry_after_ms: lock_ms }
+    } else {
+        RateLimitDecision { allowed: true, remaining: LOCKOUT_THRESHOLD - failures, retry_after_ms: 0 }
+    }
+}
+
+pub fn SecureRateLimiter.reset_login_failures(
+    mut lim: SecureRateLimiter,
+    identifier: str,
+    client_ip: str,
+) {
+    let key = "login:${identifier.trim()}:${client_ip.trim()}"
+    let _r = lim.buckets.remove(key)
+}

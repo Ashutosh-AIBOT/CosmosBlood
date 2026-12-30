@@ -1,0 +1,48 @@
+namespace cosmos.security
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AuthFailureReason {
+    SessionMissing
+    SessionExpired
+    SessionInvalid
+    UpstreamProxyUnauthorized
+}
+
+pub fn AuthFailureReason.header_value(r: AuthFailureReason) -> str {
+    match r {
+        .SessionMissing => "session_missing"
+        .SessionExpired => "session_expired"
+        .SessionInvalid => "session_invalid"
+        .UpstreamProxyUnauthorized => "upstream_proxy_unauthorized"
+    }
+}
+
+pub fn AuthFailureReason.should_clear_local_session(r: AuthFailureReason) -> bool {
+    match r {
+        .SessionExpired | .SessionInvalid => true
+        .SessionMissing | .UpstreamProxyUnauthorized => false
+    }
+}
+
+pub fn build_401_error(reason: AuthFailureReason) -> cosmos.contracts.AppError {
+    let rem = match reason {
+        .SessionMissing => "sign_in_to_continue"
+        .SessionExpired => "sign_in_again"
+        .SessionInvalid => "sign_in_again"
+        .UpstreamProxyUnauthorized => "reauthenticate_upstream_connector"
+    }
+    cosmos.contracts.AppError.new(.Unauthorized, AuthFailureReason.header_value(reason), rem)
+}
+
+pub fn retry_after_seconds(retry_after_ms: u64) -> u64 {
+    if (retry_after_ms == 0) {
+        return 1
+    }
+    let whole = retry_after_ms / 1000
+    if ((retry_after_ms % 1000) > 0) { whole + 1 } else { whole }
+}
+
+pub fn build_429_error(retry_after_ms: u64, message: str) -> cosmos.contracts.AppError {
+    let base = cosmos.contracts.AppError.new(.RateLimited, message, "retry_after_backoff")
+    cosmos.contracts.AppError.with_retry_after(move base, retry_after_ms)
+}
