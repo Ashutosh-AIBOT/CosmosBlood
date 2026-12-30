@@ -1,0 +1,45 @@
+namespace cosmos.api.sse
+
+pub fn parse_after_cursor(
+    last_event_id_hdr: Option<str>,
+    query_after_cursor: Option<str>,
+) -> Option<u64> fails { cosmos.contracts.AppError } {
+    let raw = if (last_event_id_hdr is .Some(h)) {
+        if (!h.trim().is_empty()) { h.trim() } else { return .None }
+    } else if (query_after_cursor is .Some(q)) {
+        if (!q.trim().is_empty()) { q.trim() } else { return .None }
+    } else {
+        return .None
+    }
+    let parsed = std.num.parse_u64(raw) catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            fail cosmos.contracts.AppError.validation(
+                "Last-Event-ID / after_cursor must be an unsigned integer",
+                "send_valid_numeric_cursor",
+            )
+        }
+    }
+    .Some(parsed)
+}
+
+pub fn sse_response_headers() -> Vec<(str, str)> {
+    [
+        ("Content-Type", "text/event-stream; charset=utf-8"),
+        ("Cache-Control", "no-cache, no-transform"),
+        ("X-Content-Type-Options", "nosniff"),
+        ("X-Accel-Buffering", "no"),
+    ]
+}
+
+pub fn sse_initial_frame() -> str {
+    ":connected\n\n"
+}
+
+pub fn sse_keepalive_frame() -> str {
+    ":keepalive\n\n"
+}
+
+pub fn format_sse_frame(ev: cosmos.contracts.StreamEnvelope) -> str {
+    let event_name = cosmos.contracts.StreamEventKind.wire_name(ev.kind)
+    "id: ${ev.cursor}\nevent: ${event_name}\ndata: ${ev.payload_json}\n\n"
+}
