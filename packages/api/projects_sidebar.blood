@@ -1,0 +1,77 @@
+namespace cosmos.api
+
+pub fn projects_route_policy(method: str, path: str) -> Option<cosmos.security.GuardPolicy> {
+    let m = std.text.ascii_upper_str(method.trim())
+    let p = path.trim()
+    if (m == "GET" && (p == "/api/v1/projects" || p == "/api/v1/threads")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "GET" && p.starts_with("/api/v1/projects/") && (p.ends_with("/delete-info") || p.ends_with("/welcome"))) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "POST" && (p == "/api/v1/projects" || (p.starts_with("/api/v1/projects/") && p.ends_with("/threads")))) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "PATCH" && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "DELETE" && p.starts_with("/api/v1/projects/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "PUT" && (p == "/api/v1/sidebar/sections" || p == "/api/v1/sidebar/order")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    .None
+}
+
+pub fn handle_project_delete_preflight(
+    req: IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    target_tenant_id: str,
+    target_scope_id: str,
+    preflight: cosmos.contracts.DeletePreflight,
+    delete_req: cosmos.contracts.DeleteProjectReq,
+    project_title: str,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> ()
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = projects_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    cosmos.repo.assert_scope_match(ctx, target_tenant_id, target_scope_id) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    cosmos.repo.validate_project_delete(project_title, preflight, delete_req) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+}
+
+pub fn handle_sidebar_order_update(
+    req: IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    actual_rev: u64,
+    update: cosmos.contracts.SidebarOrderUpdate,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> u64
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = projects_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    cosmos.repo.apply_sidebar_order_revision(ctx, update.expected_rev, actual_rev) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+}

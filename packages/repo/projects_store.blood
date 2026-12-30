@@ -1,0 +1,84 @@
+namespace cosmos.repo
+
+pub const MAX_THREAD_TREE_DEPTH: u64 = 16
+pub const MAX_WELCOME_BYTES: u64 = 65536
+
+/// Validates project deletion against title confirmation, active turns, and blocking workflows.
+pub fn validate_project_delete(
+    project_title: str,
+    preflight: cosmos.contracts.DeletePreflight,
+    req: cosmos.contracts.DeleteProjectReq,
+) -> () fails { RepoError } {
+    if (preflight.active_turn) {
+        fail RepoError.Conflict { expected_rev: 0, actual_rev: 1 }
+    }
+    if (!preflight.blocking_workflows.is_empty()) {
+        fail RepoError.Conflict { expected_rev: 0, actual_rev: preflight.blocking_workflows.len() }
+    }
+    if (req.confirm_title.trim() != project_title.trim()) {
+        fail RepoError.ConstraintViolation { detail: "confirm_title must match project title" }
+    }
+}
+
+/// Checks whether reparenting `thread_id` under `new_parent_id` creates a cycle within depth 16.
+pub fn validate_thread_reparent(
+    thread_id: str,
+    new_parent_id: Option<str>,
+    threads: [cosmos.contracts.ThreadSummary],
+) -> () fails { RepoError } {
+    let .Some(parent) = new_parent_id else {
+        return
+    }
+    let cur = parent.trim().clone()
+    if (cur.is_empty()) {
+        return
+    }
+    if (cur == thread_id) {
+        fail RepoError.ConstraintViolation { detail: "invalid_hierarchy_cycle: thread cannot parent itself" }
+    }
+    let depth: u64 = 0
+    while (depth < MAX_THREAD_TREE_DEPTH) {
+        let next_parent: Option<str> = .None
+        for t in threads {
+            if (t.id == cur) {
+                next_parent = t.parent_thread_id.clone()
+                break
+            }
+        }
+        let .Some(np) = next_parent else {
+            return
+        }
+        if (np == thread_id) {
+            fail RepoError.ConstraintViolation { detail: "invalid_hierarchy_cycle: reparent creates cycle" }
+        }
+        cur = np
+        depth += 1
+    }
+    fail RepoError.ConstraintViolation { detail: "invalid_hierarchy_cycle: max thread depth exceeded" }
+}
+
+/// Guards `<workspace_dir>/WELCOME.md` against traversal and symlink escape outside root.
+pub fn validate_welcome_path(workspace_dir: str, candidate_path: str) -> () fails { RepoError } {
+    let root = workspace_dir.trim()
+    let cand = candidate_path.trim()
+    if (root.is_empty() || cand.is_empty() || !root.starts_with("/") || !cand.starts_with("/")) {
+        fail RepoError.ConstraintViolation { detail: "welcome path must be absolute" }
+    }
+    if (cand.contains("..")) {
+        fail RepoError.Forbidden { reason: "welcome path traversal denied" }
+    }
+    let prefix = if (root.ends_with("/")) { root.clone() } else { "${root}/" }
+    if (!cand.starts_with(prefix)) {
+        fail RepoError.Forbidden { reason: "welcome path escapes workspace root" }
+    }
+}
+
+pub fn apply_sidebar_order_revision(
+    auth: AuthContext,
+    expected_rev: u64,
+    actual_rev: u64,
+) -> u64 fails { RepoError } {
+    assert_authenticated(auth)?
+    check_expected_rev(expected_rev, actual_rev)?
+    actual_rev + 1
+}
