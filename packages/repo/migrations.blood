@@ -187,6 +187,42 @@ CREATE TABLE IF NOT EXISTS card_run_logs (
 );
 """,
         },
+        Migration {
+            version: 5u32,
+            name: "V005_query_admission_queue.sql",
+            sql: """
+CREATE TABLE IF NOT EXISTS input_admissions (
+  request_id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  turn_id TEXT,
+  queue_item_id TEXT,
+  outcome TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS input_queue (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  author_user_id TEXT NOT NULL,
+  text TEXT NOT NULL,
+  attachment_ids_json TEXT NOT NULL,
+  revision BIGINT NOT NULL,
+  position INTEGER NOT NULL,
+  paused INTEGER NOT NULL DEFAULT 0,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS turns (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  thread_id TEXT NOT NULL,
+  status TEXT NOT NULL,
+  steered_count INTEGER NOT NULL DEFAULT 0,
+  started_at_ms BIGINT NOT NULL,
+  finished_at_ms BIGINT
+);
+""",
+        },
     ]
 }
 

@@ -1,0 +1,247 @@
+namespace cosmos.api.query
+
+pub fn next_queue_position(items: Vec<cosmos.contracts.QueuedInput>, tenant_id: str, thread_id: str) -> u64 {
+    let maxp: u64 = 0
+    let seen = false
+    for it in items {
+        if (it.tenant_id == tenant_id && it.thread_id == thread_id) {
+            if (!seen || it.position >= maxp) {
+                maxp = it.position + 1
+                seen = true
+            }
+        }
+    }
+    if (seen) { maxp } else { 0 }
+}
+
+pub fn next_queue_revision(items: Vec<cosmos.contracts.QueuedInput>, tenant_id: str, thread_id: str) -> u64 {
+    let rev: u64 = 0
+    for it in items {
+        if (it.tenant_id == tenant_id && it.thread_id == thread_id) {
+            if (it.revision >= rev) { rev = it.revision + 1 }
+        }
+    }
+    rev
+}
+
+pub fn make_queue_item(
+    move id: str,
+    move tenant_id: str,
+    move thread_id: str,
+    move author_user_id: str,
+    move text: str,
+    attachment_ids: Vec<str>,
+    revision: u64,
+    position: u64,
+    paused: bool,
+    created_at_ms: u64,
+) -> cosmos.contracts.QueuedInput {
+    let payload = std.json.encode<Vec<str>>(attachment_ids)
+    cosmos.contracts.QueuedInput {
+        id, tenant_id, thread_id, author_user_id,
+        text: text.clone(),
+        attachment_ids_json: payload,
+        revision, position, paused, created_at_ms,
+    }
+}
+
+pub fn list_queue_items(
+    items: Vec<cosmos.contracts.QueuedInput>,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+) -> Vec<cosmos.contracts.QueuedInput> fails { cosmos.contracts.AppError } {
+    cosmos.repo.assert_authenticated(auth.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    let out: Vec<cosmos.contracts.QueuedInput> = []
+    for it in items {
+        if (it.tenant_id == auth.tenant_id && it.thread_id == thread_id) {
+            out.push(it.clone())
+        }
+    }
+    out
+}
+
+pub fn find_queue_index(
+    items: Vec<cosmos.contracts.QueuedInput>,
+    tenant_id: str,
+    thread_id: str,
+    item_id: str,
+) -> Option<u64> {
+    let i: u64 = 0
+    while (i < items.len()) {
+        let it = items[i].clone()
+        if (it.tenant_id == tenant_id && it.thread_id == thread_id && it.id == item_id) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn edit_queue_item(
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+    item_id: str,
+    text: str,
+    expected_rev: u64,
+) -> (Vec<cosmos.contracts.QueuedInput>, cosmos.contracts.QueuedInput) fails { cosmos.contracts.AppError } {
+    let items = items
+    cosmos.repo.assert_authenticated(auth.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    if (text.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("queue_text_required", "provide_text")
+    }
+    let idx = find_queue_index(items.clone(), auth.tenant_id.clone(), thread_id.clone(), item_id.clone())
+    let .Some(i) = idx else {
+        fail cosmos.contracts.AppError.new(.NotFound, "queue_item_not_found", "verify_queue_item_id")
+    }
+    let cur = items[i].clone()
+    if (cur.revision != expected_rev) {
+        fail cosmos.contracts.AppError.new(
+            .Conflict,
+            "queue_revision_conflict expected=${expected_rev} actual=${cur.revision}",
+            "reload_queue_and_retry",
+        )
+    }
+    let updated = cosmos.contracts.QueuedInput {
+        id: cur.id, tenant_id: cur.tenant_id, thread_id: cur.thread_id,
+        author_user_id: cur.author_user_id, text: text.clone(),
+        attachment_ids_json: cur.attachment_ids_json, revision: cur.revision + 1,
+        position: cur.position, paused: cur.paused, created_at_ms: cur.created_at_ms,
+    }
+    items[i] = updated.clone()
+    (items, updated)
+}
+
+pub fn delete_queue_item(
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+    item_id: str,
+    expected_rev: u64,
+) -> Vec<cosmos.contracts.QueuedInput> fails { cosmos.contracts.AppError } {
+    let items = items
+    cosmos.repo.assert_authenticated(auth.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    let idx = find_queue_index(items.clone(), auth.tenant_id.clone(), thread_id.clone(), item_id.clone())
+    let .Some(i) = idx else {
+        fail cosmos.contracts.AppError.new(.NotFound, "queue_item_not_found", "verify_queue_item_id")
+    }
+    let cur = items[i].clone()
+    if (cur.revision != expected_rev) {
+        fail cosmos.contracts.AppError.new(
+            .Conflict,
+            "queue_revision_conflict expected=${expected_rev} actual=${cur.revision}",
+            "reload_queue_and_retry",
+        )
+    }
+    let out: Vec<cosmos.contracts.QueuedInput> = []
+    let j: u64 = 0
+    while (j < items.len()) {
+        if (j != i) { out.push(items[j].clone()) }
+        j += 1
+    }
+    out
+}
+
+pub fn pause_queue_items(
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    tenant_id: str,
+    thread_id: str,
+    paused: bool,
+) -> Vec<cosmos.contracts.QueuedInput> {
+    let items = items
+    let i: u64 = 0
+    while (i < items.len()) {
+        let it = items[i].clone()
+        if (it.tenant_id == tenant_id && it.thread_id == thread_id) {
+            items[i] = cosmos.contracts.QueuedInput {
+                id: it.id, tenant_id: it.tenant_id, thread_id: it.thread_id,
+                author_user_id: it.author_user_id, text: it.text,
+                attachment_ids_json: it.attachment_ids_json, revision: it.revision,
+                position: it.position, paused, created_at_ms: it.created_at_ms,
+            }
+        }
+        i += 1
+    }
+    items
+}
+
+pub fn promote_queue_item_to_turn(
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    move turns: Vec<TurnRecord>,
+    move active: Vec<ActiveTurnState>,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+    item_id: str,
+    expected_rev: u64,
+    turn_id_seed: str,
+    now_ms: u64,
+) -> (Vec<cosmos.contracts.QueuedInput>, Vec<TurnRecord>, Vec<ActiveTurnState>, cosmos.contracts.QueryAdmissionResponse)
+    fails { cosmos.contracts.AppError }
+{
+    let items = items
+    let turns = turns
+    let active = active
+    cosmos.repo.assert_authenticated(auth.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    let idx = find_queue_index(items.clone(), auth.tenant_id.clone(), thread_id.clone(), item_id.clone())
+    let .Some(i) = idx else {
+        fail cosmos.contracts.AppError.new(.NotFound, "queue_item_not_found", "verify_queue_item_id")
+    }
+    let cur = items[i].clone()
+    if (cur.revision != expected_rev) {
+        fail cosmos.contracts.AppError.new(
+            .Conflict,
+            "queue_revision_conflict expected=${expected_rev} actual=${cur.revision}",
+            "reload_queue_and_retry",
+        )
+    }
+    // remove item
+    let out: Vec<cosmos.contracts.QueuedInput> = []
+    let j: u64 = 0
+    while (j < items.len()) {
+        if (j != i) { out.push(items[j].clone()) }
+        j += 1
+    }
+    items = out
+
+    let act_idx = find_active_index(active.clone(), auth.tenant_id.clone(), thread_id.clone())
+    if (act_idx is .Some(ai)) {
+        let st = active[ai].clone()
+        if (st.accepting) {
+            active[ai] = ActiveTurnState {
+                tenant_id: st.tenant_id, thread_id: st.thread_id, turn_id: st.turn_id.clone(),
+                accepting: true, steered_count: st.steered_count + 1, unread_steered: true,
+            }
+            turns = bump_turn_steered(turns, st.turn_id.clone())
+            let resp = cosmos.contracts.QueryAdmissionResponse {
+                request_id: "promote-${item_id}", thread_id: thread_id.clone(),
+                turn_id: .Some(st.turn_id), queue_item_id: .None,
+                outcome: .SteeredActiveTurn, revision: cur.revision + 1,
+            }
+            return (items, turns, active, resp)
+        }
+    }
+    let tid = turn_id_seed.clone()
+    turns.push(TurnRecord {
+        id: tid.clone(), tenant_id: auth.tenant_id.clone(), thread_id: thread_id.clone(),
+        status: .Running, steered_count: 0, started_at_ms: now_ms, finished_at_ms: .None,
+    })
+    active = clear_active_turn(active, auth.tenant_id.clone(), thread_id.clone())
+    active.push(ActiveTurnState {
+        tenant_id: auth.tenant_id.clone(), thread_id: thread_id.clone(),
+        turn_id: tid.clone(), accepting: true, steered_count: 0, unread_steered: false,
+    })
+    let resp = cosmos.contracts.QueryAdmissionResponse {
+        request_id: "promote-${item_id}", thread_id: thread_id.clone(),
+        turn_id: .Some(tid), queue_item_id: .None,
+        outcome: .StartedTurn, revision: cur.revision + 1,
+    }
+    (items, turns, active, resp)
+}
