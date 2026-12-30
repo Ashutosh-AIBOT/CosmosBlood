@@ -1,0 +1,81 @@
+namespace cosmos.providers
+
+/// The 8 supported local AI CLI runtimes for Cosmos multi-account routing.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CliKind {
+    Claude,
+    Codex,
+    Cursor,
+    Pi,
+    Muse,
+    Agy,
+    Opencode,
+    Kilo,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum RoutingMode {
+    Auto,
+    Pinned,
+}
+
+/// Shared bidirectional account accent color tokens (parity between Settings & Composer).
+@derive(Copy, Eq, Show, std.Json)
+pub enum AccountAccent {
+    Neutral,
+    Clay,
+    Blue,
+    Moss,
+    Amber,
+    Coral,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AccountHealth {
+    Ready,
+    NeedsSignIn,
+    LimitReached,
+    Paused,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProviderAccount {
+    pub id: str
+    pub cli: CliKind
+    pub label: str
+    pub health: AccountHealth = .NeedsSignIn
+    pub accent: AccountAccent = .Neutral
+    pub priority: u32 = 100
+    pub model_id: Option<str> = .None
+}
+
+/// Selects the next ready account: Pinned prefers `pinned_id`, Auto uses lowest priority.
+pub fn select_account(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+) -> Option<ProviderAccount> {
+    if (mode == .Pinned) {
+        if (pinned_id is .Some(pid)) {
+            for acct in accounts.clone() {
+                if (acct.id == pid && acct.health == .Ready) {
+                    return .Some(acct.clone())
+                }
+            }
+        }
+        return .None
+    }
+    let best: Option<ProviderAccount> = .None
+    for acct in accounts {
+        if (acct.health != .Ready) { continue }
+        match best.clone() {
+            .None => best = .Some(acct.clone())
+            .Some(cur) => {
+                if (acct.priority < cur.priority) {
+                    best = .Some(acct.clone())
+                }
+            }
+        }
+    }
+    best
+}

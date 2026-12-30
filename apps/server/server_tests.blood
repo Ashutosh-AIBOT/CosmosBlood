@@ -1,0 +1,15 @@
+namespace cosmos.server
+
+test "server bind config validates required env-driven paths" {
+    let valid = ServerBindConfig {
+        host: "0.0.0.0",
+        port: 8443u16,
+        data_dir: "/var/lib/cosmos/data",
+        state_root: "/var/lib/cosmos/state",
+    }
+    assert validate_bind(valid.clone())
+    assert bind_address(valid) == "0.0.0.0:8443"
+
+    let invalid = ServerBindConfig { data_dir: "", state_root: "/tmp/s" }
+    assert !validate_bind(invalid)
+}

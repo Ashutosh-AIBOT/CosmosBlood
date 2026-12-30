@@ -1,0 +1,37 @@
+namespace cosmos.android
+
+/// Android host shell state driven by shared Blood `cosmos.ui_core`.
+/// Note: Blood v0.0.27 has no native Android staticlib target yet, so Android hosts
+/// the compiled Blood WASM32 web bundle inside a minimal WebView shell until NDK lands.
+@derive(Eq, Show, std.Json)
+pub struct AndroidViewport {
+    pub width_dp: u32 = 412
+    pub height_dp: u32 = 915
+    pub bottom_nav_enabled: bool = true
+    pub safe_area_top_dp: u32 = 24
+    pub safe_area_bottom_dp: u32 = 16
+}
+
+@derive(Eq, Show)
+pub struct AndroidShell {
+    pub viewport: AndroidViewport
+    pub ui: cosmos.ui_core.CosmosUiState
+}
+
+pub fn create_android_shell(scope_id: str) -> AndroidShell {
+    AndroidShell {
+        viewport: AndroidViewport {},
+        ui: cosmos.ui_core.initial_state(.Android, scope_id),
+    }
+}
+
+pub fn dispatch(shell: AndroidShell, move msg: cosmos.ui_core.CosmosUiMsg) -> AndroidShell {
+    AndroidShell {
+        viewport: shell.viewport.clone(),
+        ui: cosmos.ui_core.reduce(shell.ui.clone(), move msg),
+    }
+}
+
+pub fn is_compact_layout(shell: AndroidShell) -> bool {
+    shell.viewport.width_dp < 600
+}

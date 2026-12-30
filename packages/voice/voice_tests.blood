@@ -1,0 +1,8 @@
+namespace cosmos.voice
+
+test "voice config defaults to offline onnx with mic enabled" {
+    let cfg = VoiceConfig {}
+    assert cfg.engine == .OfflineOnnx
+    assert cfg.mic_button_enabled
+    assert cfg.language == "en"
+}

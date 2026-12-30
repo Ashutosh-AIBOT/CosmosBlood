@@ -1,0 +1,13 @@
+[Unit]
+Description=Cosmos Unified Server
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cosmos-server serve
+EnvironmentFile=-/etc/cosmos/cosmos.env
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,9 @@
+Package {
+    name: "cosmos.android"
+    version: "0.1.0"
+    src: "."
+    deps: [
+        Dep { name: "cosmos.contracts" }
+        Dep { name: "cosmos.ui_core" }
+    ]
+}

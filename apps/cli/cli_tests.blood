@@ -1,0 +1,8 @@
+namespace cosmos.cli
+
+test "cli command parser recognizes supported operator commands" {
+    assert parse_command("serve") == .Some(.Serve)
+    assert parse_command(" HEALTH ") == .Some(.Health)
+    assert parse_command("migrate") == .Some(.Migrate)
+    assert parse_command("unknown") is .None
+}

@@ -1,0 +1,17 @@
+namespace cosmos.mcp.gateway
+
+/// MCP server catalog & OAuth relay descriptor (parity with mcp-gateway).
+@derive(Copy, Eq, Show, std.Json)
+pub enum McpTransport {
+    Stdio,
+    HttpSse,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpServerEntry {
+    pub id: str
+    pub name: str
+    pub transport: McpTransport
+    pub enabled: bool = true
+    pub read_only: bool = false
+}

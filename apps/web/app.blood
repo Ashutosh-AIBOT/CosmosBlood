@@ -1,0 +1,36 @@
+namespace cosmos.web
+
+/// Web WASM32 surface state (targets Blood `ui.web.Surface<Msg>` / `--target wasm32-unknown-unknown`).
+@derive(Eq, Show)
+pub struct WebAppShell {
+    pub origin: str
+    pub ui: cosmos.ui_core.CosmosUiState
+}
+
+pub fn create_web_shell(origin: str, scope_id: str) -> WebAppShell {
+    WebAppShell {
+        origin: origin.clone(),
+        ui: cosmos.ui_core.initial_state(.Web, scope_id),
+    }
+}
+
+pub fn dispatch(shell: WebAppShell, move msg: cosmos.ui_core.CosmosUiMsg) -> WebAppShell {
+    WebAppShell {
+        origin: shell.origin.clone(),
+        ui: cosmos.ui_core.reduce(shell.ui.clone(), move msg),
+    }
+}
+
+pub fn browser_url(shell: WebAppShell) -> str {
+    let base = shell.origin.trim()
+    let mode_slug = match shell.ui.active_mode {
+        .Normal => "normal"
+        .Code => "code"
+        .System => "system"
+        .Incognito => "incognito"
+    }
+    match shell.ui.active_card_id {
+        .Some(card_id) => "${base}/${mode_slug}/${card_id}"
+        .None => "${base}/${mode_slug}"
+    }
+}

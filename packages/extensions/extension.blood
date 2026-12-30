@@ -1,0 +1,14 @@
+namespace cosmos.extensions
+
+/// Browser Bridge extension manifest descriptor (shared with /api/v1/browser/extension.zip).
+@derive(Eq, Show, std.Json)
+pub struct ExtensionManifest {
+    pub name: str = "Cosmos Bridge"
+    pub version: str = "0.1.0"
+    pub manifest_version: u8 = 3
+    pub permissions: Vec<str> = ["tabs", "activeTab", "storage"]
+}
+
+pub fn has_valid_version(m: ExtensionManifest) -> bool {
+    m.manifest_version == 3 && !m.name.trim().is_empty()
+}

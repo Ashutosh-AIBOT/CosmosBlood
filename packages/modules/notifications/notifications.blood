@@ -1,0 +1,17 @@
+namespace cosmos.modules.notifications
+
+/// Notification preferences & phone device delivery settings.
+@derive(Copy, Eq, Show, std.Json)
+pub enum PhoneDeliveryMode {
+    Instant,
+    QuietHours,
+    Off,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotificationPrefs {
+    pub sound_enabled: bool = true
+    pub sound_volume: u8 = 70
+    pub os_notifications: bool = true
+    pub phone_delivery: PhoneDeliveryMode = .Instant
+}

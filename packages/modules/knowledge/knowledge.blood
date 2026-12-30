@@ -1,0 +1,21 @@
+namespace cosmos.modules.knowledge
+
+/// Knowledge Desk dual-axis entry (Event Time + System Time + memory wing).
+@derive(Copy, Eq, Show, std.Json)
+pub enum KnowledgeBucket {
+    TodayNews,
+    ImportantInfo,
+    CriticalLearning,
+    History,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeItem {
+    pub id: str
+    pub wing: str
+    pub bucket: KnowledgeBucket
+    pub title: str
+    pub published_at_ms: u64
+    pub first_seen_at_ms: u64
+    pub last_seen_at_ms: u64
+}

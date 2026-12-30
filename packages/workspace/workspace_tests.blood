@@ -1,0 +1,13 @@
+namespace cosmos.workspace
+
+test "workspace path guard blocks traversal and enforces tenant/scope isolation" {
+    assert is_safe_relative_path("src/main.blood")
+    assert !is_safe_relative_path("../secret.env")
+    assert !is_safe_relative_path("/etc/passwd")
+    assert !is_safe_relative_path("a\\b")
+
+    let r = WorkspaceRoot { id: "w1", tenant_id: "t1", scope_id: "s1", root_dir: "/var/lib/cosmos/w1" }
+    assert can_access_root(r.clone(), "t1", "s1")
+    assert !can_access_root(r.clone(), "t2", "s1")
+    assert !can_access_root(r, "t1", "s2")
+}
