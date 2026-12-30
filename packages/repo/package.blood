@@ -1,0 +1,9 @@
+Package {
+    name: "cosmos.repo"
+    src: "."
+    caps: [.Clock]
+    test_caps: [.Fs, .Random]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}

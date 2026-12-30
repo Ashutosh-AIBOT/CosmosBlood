@@ -1,0 +1,152 @@
+namespace cosmos.repo
+
+fn sample_auth() -> AuthContext {
+    AuthContext {
+        user_id: "usr-1",
+        tenant_id: "ten-a",
+        role: .Member,
+        active_scope_id: "scope-1",
+        active_level: "L1",
+        session_id: "sess-1",
+    }
+}
+
+test "assert_tenant_access and assert_scope_match block cross-tenant access" {
+    let auth = sample_auth()
+    assert_tenant_access(auth, "ten-a")?
+    assert_scope_match(auth, "ten-a", "scope-1")?
+
+    let denied_tenant = try { assert_tenant_access(auth, "ten-b")?; false } catch {
+        RepoError.Forbidden { reason } => { reason.contains("cross-tenant") }
+        RepoError.NotFound { .. } | RepoError.Conflict { .. } | RepoError.ConstraintViolation { .. } | RepoError.Driver { .. } => false
+    }
+    assert denied_tenant
+
+    let denied_scope = try { assert_scope_match(auth, "ten-a", "scope-2")?; false } catch {
+        RepoError.Forbidden { reason } => { reason.contains("scope") }
+        RepoError.NotFound { .. } | RepoError.Conflict { .. } | RepoError.ConstraintViolation { .. } | RepoError.Driver { .. } => false
+    }
+    assert denied_scope
+}
+
+test "assert_authenticated rejects empty auth fields" {
+    let bad = AuthContext {
+        user_id: "",
+        tenant_id: "ten-a",
+        role: .Owner,
+        active_scope_id: "scope-1",
+        active_level: "L1",
+        session_id: "sess-1",
+    }
+    let denied = try { assert_authenticated(bad)?; false } catch {
+        RepoError.Forbidden { .. } => true
+        RepoError.NotFound { .. } | RepoError.Conflict { .. } | RepoError.ConstraintViolation { .. } | RepoError.Driver { .. } => false
+    }
+    assert denied
+}
+
+test "role hierarchy and scope level L1..L12 validation" {
+    let member = sample_auth()
+    assert_role_at_least(member, .Viewer)?
+    assert_role_at_least(member, .Member)?
+    let denied_admin = try { assert_role_at_least(member, .Admin)?; false } catch {
+        RepoError.Forbidden { .. } => true
+        RepoError.NotFound { .. } | RepoError.Conflict { .. } | RepoError.ConstraintViolation { .. } | RepoError.Driver { .. } => false
+    }
+    assert denied_admin
+
+    assert is_valid_scope_level("L1")
+    assert is_valid_scope_level("L12")
+    assert !is_valid_scope_level("L0")
+    assert !is_valid_scope_level("L13")
+}
+
+test "check_expected_rev returns Conflict mapped to HTTP 409" {
+    check_expected_rev(7, 7)?
+    let app_err = try { check_expected_rev(7, 8)?; cosmos.contracts.AppError.new(.InternalError, "no", "no") } catch {
+        e => { RepoError.to_app_error(e) }
+    }
+    assert app_err.code == .Conflict
+    assert app_err.http_status == 409u16
+}
+
+test "RepoError.to_app_error maps all variants cleanly" {
+    assert RepoError.to_app_error(.NotFound { entity: "card", id: "c1" }).http_status == 404u16
+    assert RepoError.to_app_error(.Forbidden { reason: "no" }).http_status == 403u16
+    assert RepoError.to_app_error(.Conflict { expected_rev: 1, actual_rev: 2 }).http_status == 409u16
+    assert RepoError.to_app_error(.ConstraintViolation { detail: "bad" }).http_status == 400u16
+    assert RepoError.to_app_error(.Driver { detail: "err" }).http_status == 500u16
+}
+
+test "migrations V001-V004 pass SQL dialect guard and contain expected tables" {
+    let ms = migrations()
+    assert ms.len() == 4
+    let prev_ver: u32 = 0u32
+    for m in ms {
+        assert m.version > prev_ver
+        prev_ver = m.version
+        validate_migration_sql(m)?
+    }
+    let all_sql = "${ms[0].sql}\n${ms[1].sql}\n${ms[2].sql}\n${ms[3].sql}"
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS tenants")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS scope_nodes")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS cards")
+    assert all_sql.contains("split_enabled INTEGER NOT NULL")
+    assert all_sql.contains("split_ratio INTEGER NOT NULL")
+    assert all_sql.contains("PRIMARY KEY (tenant_id, user_id, section)")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS vault_entries")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS cost_ledger")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS system_logs")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS card_run_logs")
+}
+
+test "validate_migration_sql rejects forbidden SQL dialect tokens" {
+    let bad = Migration {
+        version: 99u32,
+        name: "bad.sql",
+        sql: "WITH RECURSIVE t(x) AS (SELECT 1) SELECT * FROM t;",
+    }
+    let caught = try { validate_migration_sql(bad)?; false } catch {
+        RepoError.ConstraintViolation { detail } => { detail.contains("WITH RECURSIVE") }
+        RepoError.NotFound { .. } | RepoError.Forbidden { .. } | RepoError.Conflict { .. } | RepoError.Driver { .. } => false
+    }
+    assert caught
+
+    let bad_split = Migration {
+        version: 100u32,
+        name: "bad_split.sql",
+        sql: "CREATE TABLE cards (split_mode TEXT);",
+    }
+    let caught_split = try { validate_migration_sql(bad_split)?; false } catch {
+        RepoError.ConstraintViolation { detail } => { detail.contains("SPLIT_MODE") }
+        RepoError.NotFound { .. } | RepoError.Forbidden { .. } | RepoError.Conflict { .. } | RepoError.Driver { .. } => false
+    }
+    assert caught_split
+}
+
+test "AuthContext and CardRecord round-trip via cosmos.contracts bounded JSON" {
+    let auth = sample_auth()
+    let auth_json = std.json.encode<AuthContext>(auth)
+    let auth_back: AuthContext = cosmos.contracts.decode_bounded_json(
+        std.bytes.of_str(auth_json),
+        cosmos.contracts.DEFAULT_MAX_JSON_BYTES,
+    )?
+    assert auth_back == auth
+
+    let card = CardRecord {
+        id: "card-1",
+        tenant_id: "ten-a",
+        project_id: "proj-1",
+        title: "Shell",
+        mode: .Agent,
+        split_enabled: true,
+        split_ratio: 500u16,
+        revision: 3,
+    }
+    let card_json = std.json.encode<CardRecord>(card)
+    let card_back: CardRecord = cosmos.contracts.decode_bounded_json(
+        std.bytes.of_str(card_json),
+        cosmos.contracts.DEFAULT_MAX_JSON_BYTES,
+    )?
+    assert card_back == card
+}
