@@ -1,0 +1,136 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main", "day/**"]
+  push:
+    branches: ["main", "day/**"]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_VERSION: "0.0.27"
+  BLOOD_SHA256: "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a"
+  BLOOD_JOBS: "2"
+  BLOOD_JOBSERVER_SLOTS: "2"
+  NODE_OPTIONS: "--max-old-space-size=2560"
+
+jobs:
+  static-guards:
+    name: Static Guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run static guard scripts
+        run: |
+          node scripts/check-lines.mjs
+          node scripts/check-tokens.mjs
+          node scripts/check-brand-leaks.mjs
+          node scripts/check-blood-safety.mjs
+          node scripts/check-secrets.mjs
+
+      - name: Run static guard unit tests
+        run: node --test scripts/tests/*.mjs
+
+  blood-check-lint:
+    name: Blood Check & Lint
+    needs: static-guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install blood v0.0.27 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="/tmp/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          dest="${HOME}/.blood/toolchains/v${BLOOD_VERSION}"
+          mkdir -p "${dest}"
+          curl -fsSL -o "${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${dest}"
+          rm -f "${archive}"
+          blood_bin="$(find "${dest}" -maxdepth 2 -type f -name blood -executable | head -n 1)"
+          test -n "${blood_bin}"
+          echo "$(dirname "${blood_bin}")" >> "${GITHUB_PATH}"
+
+      - name: Run blood check and lint
+        run: |
+          blood --version
+          BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check && blood lint
+
+  blood-test:
+    name: Blood Test
+    needs: blood-check-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install blood v0.0.27 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="/tmp/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          dest="${HOME}/.blood/toolchains/v${BLOOD_VERSION}"
+          mkdir -p "${dest}"
+          curl -fsSL -o "${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${dest}"
+          rm -f "${archive}"
+          blood_bin="$(find "${dest}" -maxdepth 2 -type f -name blood -executable | head -n 1)"
+          test -n "${blood_bin}"
+          echo "$(dirname "${blood_bin}")" >> "${GITHUB_PATH}"
+
+      - name: Run blood test
+        run: BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test
+
+  frontend-check:
+    name: Frontend Typecheck & Build
+    needs: blood-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check frontend presence
+        id: check
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "frontend/package.json not present yet; skipping frontend check."
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Setup pnpm
+        if: steps.check.outputs.exists == 'true'
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - name: Setup Node.js
+        if: steps.check.outputs.exists == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Typecheck and build frontend
+        if: steps.check.outputs.exists == 'true'
+        run: |
+          pnpm install --frozen-lockfile
+          NODE_OPTIONS="--max-old-space-size=2560" pnpm --filter frontend typecheck && pnpm --filter frontend build

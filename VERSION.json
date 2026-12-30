@@ -1,0 +1,14 @@
+{
+  "version": "0.1.0+20261230.0945",
+  "semver": "0.1.0",
+  "major": 0,
+  "minor": 1,
+  "patch": 0,
+  "calverDate": "20261230",
+  "calverTime": "0945",
+  "timezone": "UTC",
+  "toolchain": {
+    "blood": "0.0.27"
+  },
+  "updatedAt": "2026-12-30T09:45:00Z"
+}

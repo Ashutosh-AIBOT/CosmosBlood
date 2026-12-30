@@ -1,0 +1,273 @@
+namespace cosmos.config
+
+pub fn boot_secret_keys() -> Vec<str> {
+    ["COSMOS_AUTH_SECRET", "COSMOS_DB_URL", "COSMOS_DB_PASSWORD", "COSMOS_TEST_PG_URL"]
+}
+
+/// Returns an `EnvPatch` unsetting all boot secrets for child process spawns.
+/// Note: `std.sys.Env` is read-only in Blood v0.0.27; process env is not mutated.
+/// Callers must pass this patch (or `scrubbed_child_env()`) to every child spawn.
+pub fn scrub_boot_secrets() -> std.sys.EnvPatch {
+    let patch = std.sys.EnvPatch.new()
+    for k in boot_secret_keys() { patch = patch.unset(k) }
+    patch
+}
+
+/// Returns a snapshot `EnvMap` with all boot secrets removed for `RawCommand.env`.
+pub fn scrubbed_child_env() -> std.sys.EnvMap needs { std.sys.Env } {
+    std.sys.Env.snapshot().apply(scrub_boot_secrets())
+}
+
+fn parse_toml_kv(text: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    for line in text.lines() {
+        let t = line.trim()
+        if (t.is_empty() || t.starts_with("#") || t.starts_with("[")) { continue }
+        let eq = t.find("=") catch { NotFound => { continue } }
+        let k = t[0..eq].trim()
+        let raw_v = t[(eq + 1)..t.len()].trim()
+        if (k.is_empty()) { continue }
+        let v = if (raw_v.len() >= 2 && raw_v.starts_with("\"") && raw_v.ends_with("\"")) {
+            raw_v[1..(raw_v.len() - 1)].clone()
+        } else {
+            raw_v.clone()
+        }
+        out.insert(k, v)
+    }
+    out
+}
+
+fn read_toml_file(data_dir: str) -> Map<str, str> needs { std.sys.Fs } {
+    let path = std.path.join(data_dir, "cosmos.toml")
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return Map.new() }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => { return Map.new() }
+        std.Malformed { .. } => { return Map.new() }
+    }
+    parse_toml_kv(text)
+}
+
+fn pick_str(cli: Option<str>, env_key: str, toml: Map<str, str>, toml_key: str) -> Option<str> needs { std.sys.Env } {
+    if (cli is .Some(v)) { return .Some(v.clone()) }
+    if (std.sys.Env.var_non_empty(env_key) is .Some(v)) { return .Some(v) }
+    if (toml.lookup(toml_key) is .Some(v)) {
+        if (!v.trim().is_empty()) { return .Some(v) }
+    }
+    .None
+}
+
+fn pick_bool(cli: Option<str>, env_key: str, toml: Map<str, str>, toml_key: str, default_val: bool) -> bool needs { std.sys.Env } fails { ConfigError } {
+    match pick_str(cli, env_key, toml, toml_key) {
+        .Some(v) => parse_bool_strict(env_key, v)?
+        .None => default_val
+    }
+}
+
+fn pick_redacted(cli: Option<std.Redacted<str>>, env_key: str) -> Option<std.Redacted<str>> needs { std.sys.Env } {
+    if (cli is .Some(r)) { return .Some(std.Redacted.new(r.expose().to_owned())) }
+    if (std.sys.Env.var_non_empty(env_key) is .Some(v)) { return .Some(std.Redacted.new(v)) }
+    .None
+}
+
+fn default_xdg_dir(xdg_key: str, fallback_rel: str, err_key: str) -> str needs { std.sys.Env } fails { ConfigError } {
+    if (std.sys.Env.var_non_empty(xdg_key) is .Some(xdg)) { return std.path.join(xdg, "cosmos") }
+    if (std.sys.Env.var_non_empty("HOME") is .Some(home)) { return std.path.join(home, fallback_rel) }
+    fail .MissingRequired { key: err_key.clone() }
+}
+
+fn read_auth_key_file(state_root: str) -> Option<std.Redacted<str>> needs { std.sys.Fs } {
+    let key_path = std.path.join(state_root, "auth.key")
+    let exists = std.sys.Fs.exists(key_path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return .None }
+    let text = std.sys.Fs.read_text(key_path) catch {
+        std.sys.IoError { .. } => { return .None }
+        std.Malformed { .. } => { return .None }
+    }
+    let trimmed = text.trim()
+    if (trimmed.is_empty()) { return .None }
+    .Some(std.Redacted.new(trimmed))
+}
+
+fn ensure_dir_0700(dir: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (exists) { return }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail .Io { detail: "cannot create state_root $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+}
+
+fn generate_and_persist_auth_key(state_root: str) -> std.Redacted<str>
+    needs { std.sys.Fs, std.sys.Random }
+    fails { ConfigError }
+{
+    let raw = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => { fail .Io { detail: "random generator failed for auth.key" } }
+    }
+    let hex = std.enc.hex_str(raw.view_of())
+    validate_auth_secret(hex)?
+    ensure_dir_0700(state_root)?
+    let key_path = std.path.join(state_root, "auth.key")
+    let af = std.sys.AtomicFile.create(key_path, 384) catch {
+        std.sys.IoError { kind, .. } => {
+            fail .Io { detail: "cannot create auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    let payload = std.bytes.of_str(hex)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, .. } => {
+            af.abort()
+            fail .Io { detail: "cannot write auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, .. } => {
+            fail .Io { detail: "cannot commit auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    std.Redacted.new(hex)
+}
+
+fn validate_optional_url(key: str, opt: Option<str>) -> Option<str> fails { ConfigError } {
+    if (opt is .Some(u)) { return .Some(validate_origin(key, u)?) }
+    .None
+}
+
+pub fn load_config(cli: CliOverrides) -> CosmosConfig
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random }
+    fails { ConfigError }
+{
+    let raw_data_dir = if (cli.data_dir is .Some(d)) { d.clone() }
+        else if (std.sys.Env.var_non_empty("COSMOS_DATA_DIR") is .Some(d)) { d }
+        else { default_xdg_dir("XDG_DATA_HOME", ".local/share/cosmos", "COSMOS_DATA_DIR")? }
+    let data_dir = validate_abs_path("COSMOS_DATA_DIR", raw_data_dir)?
+    let toml = read_toml_file(data_dir)
+
+    let docs_dir = match pick_str(cli.docs_dir, "COSMOS_DOCS_DIR", toml, "docs_dir") {
+        .Some(v) => validate_non_empty("COSMOS_DOCS_DIR", v)?
+        .None => std.path.join(data_dir, "docs")
+    }
+    let state_root = match pick_str(cli.state_root, "COSMOS_STATE_ROOT", toml, "state_root") {
+        .Some(v) => validate_non_empty("COSMOS_STATE_ROOT", v)?
+        .None => default_xdg_dir("XDG_STATE_HOME", ".local/state/cosmos", "COSMOS_STATE_ROOT")?
+    }
+    let log_dir = match pick_str(cli.log_dir, "COSMOS_LOG_DIR", toml, "log_dir") {
+        .Some(v) => validate_non_empty("COSMOS_LOG_DIR", v)?
+        .None => std.path.join(state_root, "logs")
+    }
+    let log_max_bytes = match pick_str(cli.log_max_bytes, "COSMOS_LOG_MAX_BYTES", toml, "log_max_bytes") {
+        .Some(v) => parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", v)?
+        .None => DEFAULT_LOG_MAX_BYTES
+    }
+    let bind_host = match pick_str(cli.bind_host, "COSMOS_BIND_HOST", toml, "bind_host") {
+        .Some(v) => validate_bind_host(v)?
+        .None => "127.0.0.1"
+    }
+    let port = match pick_str(cli.port, "COSMOS_PORT", toml, "port") {
+        .Some(v) => parse_port("COSMOS_PORT", v)?
+        .None => if (cli.serve_mode) { DEFAULT_SERVE_PORT } else { 0 }
+    }
+    let mcp_token_path = match pick_str(cli.mcp_token_path, "COSMOS_MCP_TOKEN_PATH", toml, "mcp_token_path") {
+        .Some(v) => validate_abs_path("COSMOS_MCP_TOKEN_PATH", v)?
+        .None => std.path.join(state_root, "mcp/token")
+    }
+    let local_model_origins = match pick_str(cli.local_model_origins, "COSMOS_LOCAL_MODEL_ORIGINS", toml, "local_model_origins") {
+        .Some(v) => parse_origins_csv("COSMOS_LOCAL_MODEL_ORIGINS", v)?
+        .None => ["http://127.0.0.1"].to_vec()
+    }
+    let trusted_origins = match pick_str(cli.trusted_origins, "COSMOS_TRUSTED_ORIGINS", toml, "trusted_origins") {
+        .Some(v) => parse_origins_csv("COSMOS_TRUSTED_ORIGINS", v)?
+        .None => []
+    }
+    let trusted_proxies = match pick_str(cli.trusted_proxies, "COSMOS_TRUSTED_PROXIES", toml, "trusted_proxies") {
+        .Some(v) => parse_proxies_csv(v)?
+        .None => []
+    }
+    let allow_open_registration = pick_bool(cli.allow_open_registration, "COSMOS_ALLOW_OPEN_REGISTRATION", toml, "allow_open_registration", false)?
+    let allow_insecure_local_only = pick_bool(cli.allow_insecure_local_only, "COSMOS_BLOOD_BROWSER_ALLOW_INSECURE_LOCAL_ONLY", toml, "allow_insecure_local_only", false)?
+    let browser_disable_gpu = pick_bool(cli.browser_disable_gpu, "COSMOS_BROWSER_DISABLE_GPU", toml, "browser_disable_gpu", true)?
+    let browser_in_container = pick_bool(cli.browser_in_container, "COSMOS_BROWSER_IN_CONTAINER", toml, "browser_in_container", false)?
+    let pg_bouncer = pick_bool(cli.pg_bouncer, "COSMOS_PG_BOUNCER", toml, "pg_bouncer", false)?
+    let require_elevation_check = pick_bool(cli.require_elevation_check, "COSMOS_REQUIRE_ELEVATION_CHECK", toml, "require_elevation_check", true)?
+    let slow_shell = pick_bool(cli.slow_shell, "COSMOS_SLOW_SHELL", toml, "slow_shell", false)?
+    let enable_swarm_projection = match pick_str(cli.enable_swarm_projection, "COSMOS_ENABLE_SWARM_PROJECTION", toml, "enable_swarm_projection") {
+        .Some(v) => parse_swarm_flag("COSMOS_ENABLE_SWARM_PROJECTION", v)?
+        .None => false
+    }
+    let db_driver = match pick_str(cli.db_driver, "COSMOS_DB_DRIVER", toml, "db_driver") {
+        .Some(v) => parse_db_driver(v)?
+        .None => DbDriver.Sqlite
+    }
+    let muse_transport = match pick_str(cli.muse_transport, "COSMOS_MUSE_TRANSPORT", toml, "muse_transport") {
+        .Some(v) => parse_muse_transport(v)?
+        .None => MuseTransport.Auto
+    }
+    let login_shell = match pick_str(cli.login_shell, "COSMOS_LOGIN_SHELL", toml, "login_shell") {
+        .Some(v) => validate_abs_path("COSMOS_LOGIN_SHELL", v)?
+        .None => match std.sys.Env.var_non_empty("SHELL") { .Some(s) => s, .None => "/bin/sh" }
+    }
+    let voice_model_dir = match pick_str(cli.voice_model_dir, "COSMOS_VOICE_MODEL_DIR", toml, "voice_model_dir") {
+        .Some(v) => validate_non_empty("COSMOS_VOICE_MODEL_DIR", v)?
+        .None => std.path.join(data_dir, "voice-models")
+    }
+    let db_password = pick_redacted(.None, "COSMOS_DB_PASSWORD")
+    if (db_password.is_some() && db_driver == .Sqlite) {
+        fail .InvalidValue { key: "COSMOS_DB_PASSWORD", reason: "only valid when COSMOS_DB_DRIVER=postgres" }
+    }
+    let test_pg_url = pick_redacted(.None, "COSMOS_TEST_PG_URL")
+    let raw_db_url = match pick_redacted(cli.db_url, "COSMOS_DB_URL") {
+        .Some(r) => r
+        .None => if (db_driver == .Postgres) { fail .MissingRequired { key: "COSMOS_DB_URL" } }
+            else { std.Redacted.new(std.path.join(data_dir, "cosmos.db")) }
+    }
+    validate_db_url(db_driver, raw_db_url.expose().to_owned())?
+
+    let loopback = is_loopback_host(bind_host)
+    if (!loopback && allow_insecure_local_only) {
+        fail .InvalidValue { key: "COSMOS_BLOOD_BROWSER_ALLOW_INSECURE_LOCAL_ONLY", reason: "rejected on non-loopback bind" }
+    }
+    if (!loopback && trusted_origins.is_empty()) {
+        fail .MissingRequired { key: "COSMOS_TRUSTED_ORIGINS" }
+    }
+    let auth_secret = match pick_redacted(cli.auth_secret, "COSMOS_AUTH_SECRET") {
+        .Some(r) => r
+        .None => {
+            if (!loopback || db_driver == .Postgres || cli.serve_mode) {
+                fail .MissingRequired { key: "COSMOS_AUTH_SECRET" }
+            }
+            match read_auth_key_file(state_root) {
+                .Some(r) => r
+                .None => generate_and_persist_auth_key(state_root)?
+            }
+        }
+    }
+    validate_auth_secret(auth_secret.expose().to_owned())?
+
+    CosmosConfig {
+        data_dir: data_dir, docs_dir: docs_dir, state_root: state_root, log_dir: log_dir
+        log_max_bytes: log_max_bytes, bind_host: bind_host, port: port
+        web_dist: pick_str(cli.web_dist, "COSMOS_WEB_DIST", toml, "web_dist")
+        mcp_token_path: mcp_token_path, local_model_origins: local_model_origins
+        ref_screenshots_dir: pick_str(cli.ref_screenshots_dir, "COSMOS_REF_SCREENSHOTS_DIR", toml, "ref_screenshots_dir")
+        allow_open_registration: allow_open_registration, allow_insecure_local_only: allow_insecure_local_only
+        browser_disable_gpu: browser_disable_gpu, browser_in_container: browser_in_container
+        db_password: db_password, enable_swarm_projection: enable_swarm_projection
+        llamacpp_url: validate_optional_url("COSMOS_LLAMACPP_URL", pick_str(cli.llamacpp_url, "COSMOS_LLAMACPP_URL", toml, "llamacpp_url"))?
+        login_shell: login_shell
+        managed_cli_bin: pick_str(cli.managed_cli_bin, "COSMOS_MANAGED_CLI_BIN", toml, "managed_cli_bin")
+        muse_transport: muse_transport
+        ollama_url: validate_optional_url("COSMOS_OLLAMA_URL", pick_str(cli.ollama_url, "COSMOS_OLLAMA_URL", toml, "ollama_url"))?
+        pg_bouncer: pg_bouncer
+        playwright_chromium_bin: pick_str(cli.playwright_chromium_bin, "COSMOS_PLAYWRIGHT_CHROMIUM_BIN", toml, "playwright_chromium_bin")
+        require_elevation_check: require_elevation_check
+        server_bin: pick_str(cli.server_bin, "COSMOS_SERVER_BIN", toml, "server_bin")
+        slow_shell: slow_shell, test_pg_url: test_pg_url, trusted_proxies: trusted_proxies
+        voice_helper_bin: pick_str(cli.voice_helper_bin, "COSMOS_VOICE_HELPER_BIN", toml, "voice_helper_bin")
+        voice_model_dir: voice_model_dir
+        mcp_bridge_bin: pick_str(cli.mcp_bridge_bin, "COSMOS_MCP_BRIDGE_BIN", toml, "mcp_bridge_bin")
+        browser_bin: pick_str(cli.browser_bin, "COSMOS_BROWSER_BIN", toml, "browser_bin")
+        db_driver: db_driver, db_url: raw_db_url, auth_secret: auth_secret, trusted_origins: trusted_origins
+    }
+}

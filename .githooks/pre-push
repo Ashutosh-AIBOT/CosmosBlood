@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+remote="${1:-origin}"
+zero_sha="0000000000000000000000000000000000000000"
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [[ "$remote_ref" == "refs/heads/main" ]]; then
+    echo "ERROR: Direct push to '$remote' main is blocked. Open a Pull Request instead." >&2
+    exit 1
+  fi
+  if [[ "$local_sha" == "$zero_sha" && "$remote_ref" == "refs/heads/main" ]]; then
+    echo "ERROR: Deleting remote main branch is forbidden." >&2
+    exit 1
+  fi
+done
+
+exit 0

@@ -1,0 +1,146 @@
+namespace cosmos.config
+
+pub const MIN_LOG_MAX_BYTES: u64 = 65536
+pub const MAX_LOG_MAX_BYTES: u64 = 52428800
+pub const DEFAULT_LOG_MAX_BYTES: u64 = 2097152
+pub const DEFAULT_SERVE_PORT: u16 = 8420
+pub const MIN_AUTH_SECRET_BYTES: u64 = 32
+
+pub fn parse_bool_strict(key: str, raw: str) -> bool fails { ConfigError } {
+    match raw.trim() {
+        "true" | "1" | "yes" => true
+        "false" | "0" | "no" => false
+        _ => { fail .InvalidValue { key: key.clone(), reason: "expected boolean (true/false)" } }
+    }
+}
+
+pub fn parse_swarm_flag(key: str, raw: str) -> bool fails { ConfigError } {
+    match raw.trim() {
+        "0" => false
+        "1" => true
+        _ => { fail .InvalidValue { key: key.clone(), reason: "expected 0 or 1" } }
+    }
+}
+
+pub fn parse_port(key: str, raw: str) -> u16 fails { ConfigError } {
+    let n = std.num.parse_u64(raw.trim()) catch {
+        std.Malformed { .. } => { fail .InvalidValue { key: key.clone(), reason: "expected integer port 0..=65535" } }
+        std.Overflow { .. } => { fail .InvalidValue { key: key.clone(), reason: "port out of range 0..=65535" } }
+    }
+    if (n > 65535) { fail .InvalidValue { key: key.clone(), reason: "port out of range 0..=65535" } }
+    n.to_u16()
+}
+
+pub fn parse_log_max_bytes(key: str, raw: str) -> u64 fails { ConfigError } {
+    let n = std.num.parse_u64(raw.trim()) catch {
+        std.Malformed { .. } => { fail .InvalidValue { key: key.clone(), reason: "expected unsigned integer byte count" } }
+        std.Overflow { .. } => { fail .InvalidValue { key: key.clone(), reason: "byte count out of range" } }
+    }
+    if (n < MIN_LOG_MAX_BYTES || n > MAX_LOG_MAX_BYTES) {
+        fail .InvalidValue { key: key.clone(), reason: "must be between 65536 and 52428800" }
+    }
+    n
+}
+
+pub fn parse_db_driver(raw: str) -> DbDriver fails { ConfigError } {
+    match raw.trim() {
+        "sqlite" => .Sqlite
+        "postgres" => .Postgres
+        _ => { fail .InvalidValue { key: "COSMOS_DB_DRIVER", reason: "must be 'sqlite' or 'postgres'" } }
+    }
+}
+
+pub fn parse_muse_transport(raw: str) -> MuseTransport fails { ConfigError } {
+    match raw.trim() {
+        "auto" => .Auto
+        "stdio" => .Stdio
+        "http" => .Http
+        _ => { fail .InvalidValue { key: "COSMOS_MUSE_TRANSPORT", reason: "must be 'auto', 'stdio', or 'http'" } }
+    }
+}
+
+pub fn validate_non_empty(key: str, raw: str) -> str fails { ConfigError } {
+    let t = raw.trim()
+    if (t.is_empty()) { fail .InvalidValue { key: key.clone(), reason: "must not be empty" } }
+    t
+}
+
+pub fn validate_abs_path(key: str, raw: str) -> str fails { ConfigError } {
+    let t = validate_non_empty(key, raw)?
+    if (!t.starts_with("/")) { fail .InvalidValue { key: key.clone(), reason: "must be an absolute path" } }
+    t
+}
+
+pub fn is_loopback_host(host: str) -> bool {
+    let h = host.trim()
+    h == "127.0.0.1" || h == "localhost" || h == "::1" || h == "[::1]"
+}
+
+pub fn validate_bind_host(raw: str) -> str fails { ConfigError } {
+    let h = validate_non_empty("COSMOS_BIND_HOST", raw)?
+    if (h.contains(" ") || h.contains("\t") || h.contains("/") || h.contains("://")) {
+        fail .InvalidValue { key: "COSMOS_BIND_HOST", reason: "invalid host format" }
+    }
+    h
+}
+
+pub fn validate_origin(key: str, raw: str) -> str fails { ConfigError } {
+    let o = validate_non_empty(key, raw)?
+    let has_http = o.starts_with("http://")
+    let has_https = o.starts_with("https://")
+    if (!has_http && !has_https) {
+        fail .InvalidValue { key: key.clone(), reason: "origin must start with http:// or https://" }
+    }
+    let rest_start: u64 = if (has_https) { 8 } else { 7 }
+    if (o.len() <= rest_start) { fail .InvalidValue { key: key.clone(), reason: "origin missing host" } }
+    if (o.contains(" ") || o.contains("\t")) {
+        fail .InvalidValue { key: key.clone(), reason: "origin must not contain whitespace" }
+    }
+    o
+}
+
+pub fn parse_origins_csv(key: str, raw: str) -> Vec<str> fails { ConfigError } {
+    let out: Vec<str> = []
+    if (raw.trim().is_empty()) { return out }
+    for p in raw.split(",") {
+        let trimmed = p.trim()
+        if (!trimmed.is_empty()) { out.push(validate_origin(key, trimmed)?) }
+    }
+    out
+}
+
+pub fn parse_proxies_csv(raw: str) -> Vec<str> fails { ConfigError } {
+    let out: Vec<str> = []
+    if (raw.trim().is_empty()) { return out }
+    for p in raw.split(",") {
+        let entry = p.trim()
+        if (entry.is_empty()) { continue }
+        if (entry.contains(" ") || entry.contains("://")) {
+            fail .InvalidValue { key: "COSMOS_TRUSTED_PROXIES", reason: "invalid IP or CIDR entry" }
+        }
+        out.push(entry)
+    }
+    out
+}
+
+pub fn is_known_weak_secret(val: str) -> bool {
+    let lower = std.text.ascii_lower_str(val.trim())
+    lower == "dev-secret-change-in-production"
+        || lower == "changeme" || lower == "secret" || lower == "password"
+        || lower == "dev-secret" || lower == "test-secret" || lower == "replace-me" || lower == "insecure"
+}
+
+pub fn validate_auth_secret(raw: str) -> () fails { ConfigError } {
+    let t = raw.trim()
+    if (is_known_weak_secret(t) || t.len() < MIN_AUTH_SECRET_BYTES) {
+        fail .WeakAuthSecret { min_bytes: MIN_AUTH_SECRET_BYTES }
+    }
+}
+
+pub fn validate_db_url(driver: DbDriver, url: str) -> () fails { ConfigError } {
+    let t = url.trim()
+    if (t.is_empty()) { fail .InvalidValue { key: "COSMOS_DB_URL", reason: "<redacted> must not be empty" } }
+    if (driver == .Postgres && !t.starts_with("postgres://") && !t.starts_with("postgresql://")) {
+        fail .InvalidValue { key: "COSMOS_DB_URL", reason: "<redacted> postgres driver requires postgres:// URL" }
+    }
+}

@@ -1,0 +1,23 @@
+{
+  "name": "cosmos",
+  "version": "0.1.0+20261230.0945",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "check": "bash scripts/bounded-build.sh check",
+    "lint": "bash scripts/bounded-build.sh lint",
+    "fmt:check": "BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood lint --fix --dry-run",
+    "test": "bash scripts/bounded-build.sh test",
+    "test:scripts": "NODE_OPTIONS=\"--max-old-space-size=2560\" node --test scripts/tests/bounded_build.test.mjs",
+    "build": "bash scripts/bounded-build.sh build",
+    "bounded": "bash scripts/bounded-build.sh",
+    "version:bump": "node scripts/bump-version.mjs",
+    "day:open": "bash scripts/day-branch.sh open",
+    "worktree:agent": "bash scripts/worktree-agent.sh",
+    "hooks:install": "git config core.hooksPath .githooks"
+  }
+}
