@@ -1,0 +1,144 @@
+namespace cosmos.identity
+
+fn make_entity(
+    id: str,
+    tenant_id: str,
+    owner_user_id: str,
+    level: LayerId,
+    path_prefix: str,
+    card_type: Option<str>,
+    work_domain: Option<WorkDomain>,
+) -> ScopeEntity {
+    ScopeEntity {
+        id: id.clone(),
+        tenant_id: tenant_id.clone(),
+        owner_user_id: owner_user_id.clone(),
+        level,
+        parent_id: .None,
+        path_prefix: path_prefix.clone(),
+        kind: .None,
+        title: id.clone(),
+        card_type: card_type.clone(),
+        work_domain,
+        created_at_ms: 1700000000000,
+    }
+}
+
+fn make_auth(user_id: str, tenant_id: str, role: cosmos.contracts.UserRole) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: user_id.clone(),
+        tenant_id: tenant_id.clone(),
+        role,
+        active_scope_id: "/L1/v1/L8/u1",
+        active_level: "L8",
+        session_id: "sess-1",
+    }
+}
+
+test "base_levels defines exact 12-level hierarchy L1..L12" {
+    let levels = base_levels()
+    assert levels.len() == 12
+    assert levels[0].level == .L1
+    assert levels[0].rank == 1u8
+    assert levels[7].level == .L8
+    assert levels[7].rank == 8u8
+    assert levels[11].level == .L12
+    assert levels[11].rank == 12u8
+    assert child_level(.L1) == .Some(.L2)
+    assert child_level(.L11) == .Some(.L12)
+    assert child_level(.L12) == .None
+    assert level_code(.L8) == "L8"
+}
+
+test "default_access_scope initializes to L8 never Absolute" {
+    let s = default_access_scope(.Some("person-1"))
+    let is_l8 = match s {
+        .Level { level, person_id, .. } => { level == .L8 && person_id == .Some("person-1") }
+        .Absolute => false
+    }
+    assert is_l8
+}
+
+test "is_in_scope enforces P12 sibling isolation and segment boundaries" {
+    let card_a = make_entity("card-a", "ten-1", "u1", .L12, "/L1/v1/L8/u1/L12/card-a", .None, .None)
+    let card_b = make_entity("card-b", "ten-1", "u1", .L12, "/L1/v1/L8/u1/L12/card-b", .None, .None)
+    assert is_in_scope(card_a, card_a)
+    assert !is_in_scope(card_a, card_b)
+
+    let u1 = make_entity("u1", "ten-1", "u1", .L8, "/L1/v1/L8/u1", .None, .None)
+    let u10 = make_entity("u10", "ten-1", "u10", .L8, "/L1/v1/L8/u10", .None, .None)
+    let u1_child = make_entity("p1", "ten-1", "u1", .L9, "/L1/v1/L8/u1/L9/p1", .None, .None)
+    let other_tenant = make_entity("p2", "ten-2", "u1", .L9, "/L1/v1/L8/u1/L9/p2", .None, .None)
+
+    assert !is_in_scope(u1, u10)
+    assert is_in_scope(u1, u1_child)
+    assert !is_in_scope(u1, other_tenant)
+}
+
+test "resolve_scope_identity strips L8 person_id for L1..L7 cosmic headers" {
+    let scope = default_access_scope(.Some("ashutosh-l8"))
+    assert resolve_scope_identity(scope, .L1) == .None
+    assert resolve_scope_identity(scope, .L4) == .None
+    assert resolve_scope_identity(scope, .L7) == .None
+    assert resolve_scope_identity(scope, .L8) == .Some("ashutosh-l8")
+    assert resolve_scope_identity(scope, .L12) == .Some("ashutosh-l8")
+    assert resolve_scope_identity(.Absolute, .L8) == .None
+}
+
+test "resolve_role_policy gates browser, computer_use, and sibling reads" {
+    let l1 = make_entity("void", "ten-1", "u1", .L1, "/L1/v1", .None, .None)
+    let p_l1 = resolve_role_policy(l1)
+    assert p_l1.can_use_browser
+    assert p_l1.can_use_computer_use
+    assert p_l1.can_read_sibling_cards
+
+    let l10 = make_entity("acct", "ten-1", "u1", .L10, "/L1/v1/L10/a1", .None, .None)
+    assert resolve_role_policy(l10).can_use_browser
+
+    let l12_coding = make_entity("c1", "ten-1", "u1", .L12, "/L1/v1/L12/c1", .Some("coding_project"), .Some(.General))
+    let p_coding = resolve_role_policy(l12_coding)
+    assert !p_coding.can_use_browser
+    assert p_coding.can_use_computer_use
+    assert !p_coding.can_read_sibling_cards
+    assert p_coding.denied_tools.contains("browser")
+
+    let l12_note = make_entity("c2", "ten-1", "u1", .L12, "/L1/v1/L12/c2", .Some("research"), .Some(.Research))
+    let p_note = resolve_role_policy(l12_note)
+    assert !p_note.can_use_browser
+    assert !p_note.can_use_computer_use
+    assert !p_note.can_read_sibling_cards
+    assert p_note.denied_tools.contains("browser")
+    assert p_note.denied_tools.contains("computer_use")
+}
+
+test "can_access_node enforces default-deny, owner L1-L7 writes, and L8 isolation" {
+    let owner = make_auth("u-owner", "ten-1", .Owner)
+    let member = make_auth("u1", "ten-1", .Member)
+    let viewer = make_auth("u2", "ten-1", .Viewer)
+    let other_ten = make_auth("u1", "ten-2", .Owner)
+
+    let scope = AccessScope.Level {
+        level: .L8,
+        scope_id: .Some("/L1/v1/L8/u1"),
+        person_id: .Some("u1"),
+        world: .Some(.Earth),
+        label: .None,
+    }
+
+    let l4 = make_entity("arm", "ten-1", "u-owner", .L4, "/L1/v1/L4/arm", .None, .None)
+    assert can_access_node(member, scope, l4, false)
+    assert !can_access_node(member, scope, l4, true)
+    assert can_access_node(owner, scope, l4, true)
+    assert !can_access_node(other_ten, scope, l4, false)
+
+    let l8_u1 = make_entity("u1", "ten-1", "u1", .L8, "/L1/v1/L8/u1", .None, .None)
+    let l8_u2 = make_entity("u2", "ten-1", "u2", .L8, "/L1/v1/L8/u2", .None, .None)
+    assert can_access_node(member, scope, l8_u1, true)
+    assert !can_access_node(member, scope, l8_u2, false)
+    assert can_access_node(owner, scope, l8_u2, false)
+
+    let l9_u1 = make_entity("p1", "ten-1", "u1", .L9, "/L1/v1/L8/u1/L9/p1", .None, .None)
+    assert can_access_node(viewer, scope, l9_u1, false)
+    assert !can_access_node(viewer, scope, l9_u1, true)
+    assert can_access_node(member, scope, l9_u1, true)
+}
