@@ -111,28 +111,35 @@ case "$PHASE" in
     echo "PLAYWRIGHT_WORKERS=$PLAYWRIGHT_WORKERS"
     ;;
   check)
+    check_mem "check"
     run_blood_check
     ;;
   lint)
+    check_mem "lint"
     run_blood_lint
     ;;
   test)
+    check_mem "test"
     run_blood_test
     run_scripts_test
     ;;
   frontend)
+    check_mem "frontend"
     run_frontend
     ;;
   desktop)
+    check_mem "desktop"
     run_desktop
     ;;
   build)
+    check_mem "build"
     run_blood_check
     run_blood_lint
     run_frontend
     run_desktop
     ;;
   all)
+    check_mem "all"
     run_blood_check
     run_blood_lint
     run_blood_test
