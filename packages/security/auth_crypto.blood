@@ -1,0 +1,104 @@
+namespace cosmos.security
+
+pub const PASSWORD_MIN_CHARS: u64 = 10
+pub const PASSWORD_MAX_BYTES: u64 = 256
+pub const SESSION_TOKEN_BYTES: u64 = 32
+pub const SESSION_LIFETIME_MS: u64 = 604800000
+pub const SESSION_SLIDING_AFTER_MS: u64 = 86400000
+pub const SESSION_ABSOLUTE_MAX_MS: u64 = 2592000000
+
+@derive(Show)
+pub struct GeneratedToken {
+    pub raw_token: std.Redacted<str>
+    pub token_hash: std.Redacted<str>
+    pub csrf_token: std.Redacted<str>
+}
+
+/// Pluggable password hashing & digest boundary.
+/// Production runtime MUST bind an audited `crypto/awslc` Argon2id + SHA-256 layer.
+/// Never bind pure-Blood unaudited crypto or plaintext fallbacks.
+pub service PasswordHasher {
+    fn hash_password(password: std.Redacted<str>) -> str fails { cosmos.contracts.AppError }
+    fn verify_password(password: std.Redacted<str>, phc_hash: str) -> bool fails { cosmos.contracts.AppError }
+}
+
+pub service TokenDigest {
+    fn sha256_hex(input: str) -> str fails { cosmos.contracts.AppError }
+}
+
+pub fn constant_time_eq(a: [u8], b: [u8]) -> bool {
+    let diff: u8 = if (a.len() == b.len()) { 0u8 } else { 1u8 }
+    let limit = if (a.len() < b.len()) { a.len() } else { b.len() }
+    let i: u64 = 0
+    while (i < limit) {
+        diff = diff | (a[i] ^ b[i])
+        i += 1
+    }
+    diff == 0u8
+}
+
+pub fn validate_password_policy(password: std.Redacted<str>) -> () fails { cosmos.contracts.AppError } {
+    let raw = password.expose().to_owned()
+    if (raw.len() > PASSWORD_MAX_BYTES) {
+        fail cosmos.contracts.AppError.validation(
+            "password exceeds maximum length of 256 bytes",
+            "choose_shorter_password",
+        )
+    }
+    if (raw.len() < PASSWORD_MIN_CHARS) {
+        fail cosmos.contracts.AppError.validation(
+            "password must be at least 10 characters",
+            "choose_longer_password",
+        )
+    }
+}
+
+pub fn generate_session_token() -> GeneratedToken
+    needs { std.sys.Random, TokenDigest }
+    fails { cosmos.contracts.AppError }
+{
+    let raw_bytes = std.sys.Random.bytes(SESSION_TOKEN_BYTES) catch {
+        std.os.Errno { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "CSPRNG failure generating session token",
+                "retry_login",
+            )
+        }
+    }
+    let csrf_bytes = std.sys.Random.bytes(24) catch {
+        std.os.Errno { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "CSPRNG failure generating csrf token",
+                "retry_login",
+            )
+        }
+    }
+    let raw = std.enc.hex_str(raw_bytes.view_of())
+    let csrf = std.enc.hex_str(csrf_bytes.view_of())
+    let digest = TokenDigest.sha256_hex(raw)?
+    GeneratedToken {
+        raw_token: std.Redacted.new(raw),
+        token_hash: std.Redacted.new(digest),
+        csrf_token: std.Redacted.new(csrf),
+    }
+}
+
+pub fn build_session_cookie(raw_token: std.Redacted<str>, max_age_s: u64, secure: bool) -> str {
+    let out = "cosmos_session="
+    out.push(raw_token.expose().to_owned())
+    out.push("; HttpOnly; SameSite=Lax; Path=/; Max-Age=${max_age_s}")
+    if (secure) {
+        out.push("; Secure")
+    }
+    out
+}
+
+pub fn build_clear_session_cookie(secure: bool) -> str {
+    if (secure) {
+        "cosmos_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0; Secure"
+    } else {
+        "cosmos_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"
+    }
+}
