@@ -1,0 +1,154 @@
+namespace cosmos.providers
+
+/// Selects the next ready account within one scope.
+/// Pinned: returns pinned_id only when it exists and is Ready.
+/// Auto: lowest priority value wins; ties keep first encountered.
+pub fn select_account(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+) -> Option<ProviderAccount> {
+    if (mode == .Pinned) {
+        if (pinned_id is .Some(pid)) {
+            for acct in accounts.clone() {
+                if (acct.id == pid && acct.health == .Ready) {
+                    return .Some(acct.clone())
+                }
+            }
+        }
+        return .None
+    }
+    let best: Option<ProviderAccount> = .None
+    for acct in accounts {
+        if (!account_is_usable(acct.clone())) { continue }
+        match best.clone() {
+            .None => best = .Some(acct.clone())
+            .Some(cur) => {
+                if (acct.priority < cur.priority) {
+                    best = .Some(acct.clone())
+                }
+            }
+        }
+    }
+    best
+}
+
+/// Scope precedence: L12 -> L9 -> L8 -> Global.
+/// Within the highest-precedence scope that yields a ready account, apply mode.
+pub fn select_account_with_scope(
+    scoped: Vec<ScopedAccounts>,
+) -> Option<ProviderAccount> {
+    let best_scope_rank: u8 = 0
+    let best: Option<ProviderAccount> = .None
+    for group in scoped {
+        let rank = scope_rank(group.scope)
+        let pick = select_account(
+            group.accounts.clone(),
+            group.policy.mode,
+            group.policy.pinned_id.clone(),
+        )
+        if (pick is .Some(found)) {
+            if (rank > best_scope_rank) {
+                best_scope_rank = rank
+                best = .Some(found)
+            }
+        }
+    }
+    best
+}
+
+/// Failover ordering for Auto mode: Ready accounts sorted by priority asc,
+/// then by last_worked_at_ms desc (most recently worked first) as tie-breaker,
+/// then by id asc for determinism. Pinned mode returns pinned only (no failover).
+pub fn failover_order(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+) -> Vec<ProviderAccount> {
+    if (mode == .Pinned) {
+        let out: Vec<ProviderAccount> = []
+        if (pinned_id is .Some(pid)) {
+            for acct in accounts {
+                if (acct.id == pid && acct.health == .Ready) {
+                    out.push(acct.clone())
+                }
+            }
+        }
+        return out
+    }
+    // collect ready
+    let ready: Vec<ProviderAccount> = []
+    for acct in accounts {
+        if (account_is_usable(acct.clone())) {
+            ready.push(acct.clone())
+        }
+    }
+    sort_accounts_auto(ready)
+}
+
+fn sort_accounts_auto(ready: Vec<ProviderAccount>) -> Vec<ProviderAccount> {
+    // simple selection: repeatedly pick best remaining (O(n^2), small n)
+    let remaining = ready.clone()
+    let out: Vec<ProviderAccount> = []
+    while (remaining.len() > 0) {
+        let best_idx: u64 = 0
+        let i: u64 = 1
+        while (i < remaining.len()) {
+            let cand = remaining[i].clone()
+            let best = remaining[best_idx].clone()
+            if (account_better_auto(cand, best)) {
+                best_idx = i
+            }
+            i = i + 1
+        }
+        out.push(remaining[best_idx].clone())
+        let next_remaining: Vec<ProviderAccount> = []
+        let j: u64 = 0
+        while (j < remaining.len()) {
+            if (j != best_idx) {
+                next_remaining.push(remaining[j].clone())
+            }
+            j = j + 1
+        }
+        remaining = next_remaining
+    }
+    out
+}
+
+fn account_better_auto(a: ProviderAccount, b: ProviderAccount) -> bool {
+    if (a.priority != b.priority) {
+        return a.priority < b.priority
+    }
+    let aw: u64 = match a.last_worked_at_ms {
+        .Some(v) => v
+        .None => 0
+    }
+    let bw: u64 = match b.last_worked_at_ms {
+        .Some(v) => v
+        .None => 0
+    }
+    if (aw != bw) {
+        return aw > bw
+    }
+    a.id < b.id
+}
+
+/// Returns the next failover candidate after `current_id`.
+pub fn next_failover_account(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+    current_id: str,
+) -> Option<ProviderAccount> {
+    let ordered = failover_order(accounts, mode, pinned_id)
+    let seen_current = false
+    for acct in ordered {
+        if (seen_current) {
+            return .Some(acct.clone())
+        }
+        if (acct.id == current_id) {
+            seen_current = true
+        }
+    }
+    .None
+}

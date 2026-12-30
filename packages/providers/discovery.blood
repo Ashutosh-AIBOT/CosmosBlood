@@ -1,0 +1,104 @@
+namespace cosmos.providers
+
+/// Presence-only discovery inputs. No file contents, no secrets.
+@derive(Eq, Show, std.Json)
+pub struct PresenceSignal {
+    pub home_exists: bool = false
+    pub has_auth_marker: bool = false
+    pub has_limit_marker: bool = false
+    pub has_pause_marker: bool = false
+}
+
+/// Builds an isolated per-account home path segment.
+/// Layout: <root>/<cli-id>/<account-id>
+pub fn account_home_path(root: str, cli: CliKind, account_id: str) -> str {
+    let base = trim_trailing_slash(root.trim())
+    let cid = cli_canonical_id(cli)
+    let aid = sanitize_path_segment(account_id)
+    if (base.is_empty()) {
+        return "$cid/$aid"
+    }
+    "$base/$cid/$aid"
+}
+
+/// Derives health from presence-only signals. Never reads secrets.
+pub fn health_from_presence(signal: PresenceSignal) -> AccountHealth {
+    if (signal.has_pause_marker) { return .Paused }
+    if (signal.has_limit_marker) { return .LimitReached }
+    if (signal.home_exists && signal.has_auth_marker) { return .Ready }
+    .NeedsSignIn
+}
+
+/// Applies presence-derived health to an account (pure update).
+pub fn apply_presence(
+    move acct: ProviderAccount,
+    signal: PresenceSignal,
+) -> ProviderAccount {
+    ProviderAccount {
+        id: acct.id,
+        cli: acct.cli,
+        label: acct.label,
+        health: health_from_presence(signal),
+        accent: acct.accent,
+        priority: acct.priority,
+        model_id: acct.model_id,
+        last_worked_at_ms: acct.last_worked_at_ms,
+        home_path: acct.home_path,
+    }
+}
+
+/// Marks account as worked now (caller supplies timestamp).
+pub fn mark_worked(move acct: ProviderAccount, now_ms: u64) -> ProviderAccount {
+    ProviderAccount {
+        id: acct.id,
+        cli: acct.cli,
+        label: acct.label,
+        health: acct.health,
+        accent: acct.accent,
+        priority: acct.priority,
+        model_id: acct.model_id,
+        last_worked_at_ms: .Some(now_ms),
+        home_path: acct.home_path,
+    }
+}
+
+pub fn health_dot(health: AccountHealth) -> str {
+    match health {
+        .Ready => "ready",
+        .NeedsSignIn => "needs-sign-in",
+        .LimitReached => "limit-reached",
+        .Paused => "paused",
+    }
+}
+
+fn trim_trailing_slash(value: str) -> str {
+    let v = value.trim()
+    if (v.ends_with("/")) {
+        return v[0..(v.len() - 1)].trim()
+    }
+    v
+}
+
+fn sanitize_path_segment(value: str) -> str {
+    let t = value.trim()
+    if (t.is_empty()) { return "account" }
+    let out = ""
+    let i: u64 = 0
+    while (i < t.len()) {
+        let ch = t[i..(i + 1)]
+        if (is_safe_seg_char(ch)) {
+            out = "${out}${ch}"
+        } else {
+            out = "${out}_"
+        }
+        i += 1
+    }
+    out
+}
+
+fn is_safe_seg_char(ch: str) -> bool {
+    (ch >= "a" && ch <= "z")
+        || (ch >= "A" && ch <= "Z")
+        || (ch >= "0" && ch <= "9")
+        || ch == "-" || ch == "_" || ch == "."
+}
