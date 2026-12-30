@@ -1,0 +1,80 @@
+namespace cosmos.repo.sqlite
+
+@derive(Eq, Show)
+pub struct SqliteState {
+    pub config: SqliteConfig
+    pub pending_wal_frames: u64 = 0
+    pub last_checkpoint_ms: u64 = 0
+    pub checkpoint_count: u64 = 0
+    pub last_mode: Option<CheckpointMode> = .None
+}
+
+pub fn SqliteState.new(move cfg: SqliteConfig, now_ms: u64) -> SqliteState {
+    SqliteState {
+        config: cfg,
+        pending_wal_frames: 0,
+        last_checkpoint_ms: now_ms,
+        checkpoint_count: 0,
+        last_mode: .None,
+    }
+}
+
+/// Records written WAL frames and triggers a deterministic checkpoint decision when thresholds hit.
+pub fn record_wal_frames(
+    mut state: SqliteState,
+    frames_written: u64,
+    now_ms: u64,
+    shutting_down: bool,
+) -> Option<CheckpointMode> {
+    state.pending_wal_frames += frames_written
+    let elapsed = if (now_ms >= state.last_checkpoint_ms) {
+        now_ms - state.last_checkpoint_ms
+    } else {
+        0
+    }
+    let mode = choose_checkpoint_mode(state.pending_wal_frames, elapsed, state.config, shutting_down)
+    if (mode is .Some(m)) {
+        state.pending_wal_frames = 0
+        state.last_checkpoint_ms = now_ms
+        state.checkpoint_count += 1
+        state.last_mode = .Some(m)
+        return .Some(m)
+    }
+    .None
+}
+
+pub fn upsert_setting_sql() -> str {
+    "INSERT INTO app_settings (tenant_id, user_id, section, payload_json, revision) VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT(tenant_id, user_id, section) DO UPDATE SET payload_json = excluded.payload_json, revision = excluded.revision WHERE app_settings.revision = ?6"
+}
+
+pub fn get_user_sql() -> str {
+    "SELECT id, tenant_id, email, display_name, role, password_hash, created_at_ms FROM users WHERE tenant_id = ?1 AND id = ?2"
+}
+
+pub fn get_card_sql() -> str {
+    "SELECT id, tenant_id, project_id, title, mode, split_enabled, split_ratio, revision FROM cards WHERE tenant_id = ?1 AND id = ?2"
+}
+
+pub fn list_projects_sql() -> str {
+    "SELECT id, tenant_id, scope_id, title, revision FROM projects WHERE tenant_id = ?1 AND scope_id = ?2 ORDER BY id ASC"
+}
+
+pub fn prune_system_logs_sql() -> str {
+    "DELETE FROM system_logs WHERE tenant_id = ?1 AND id IN (SELECT id FROM system_logs WHERE tenant_id = ?1 AND created_at_ms < ?2 ORDER BY created_at_ms ASC LIMIT ?3)"
+}
+
+pub fn apply_setting_revision(
+    auth: cosmos.repo.AuthContext,
+    expected_rev: u64,
+    actual_rev: u64,
+) -> u64 fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_authenticated(auth)?
+    cosmos.repo.check_expected_rev(expected_rev, actual_rev)?
+    actual_rev + 1
+}
+
+/// Validates and executes a read-side tenant boundary before issuing parameterized SQL.
+pub fn scoped_tenant_key(auth: cosmos.repo.AuthContext, target_tenant_id: str) -> str fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    auth.tenant_id.clone()
+}

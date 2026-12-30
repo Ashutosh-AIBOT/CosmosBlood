@@ -1,0 +1,81 @@
+namespace cosmos.repo.sqlite
+
+/// Escapes SQL LIKE wildcards (`\`, `%`, `_`) so `path_prefix` queries cannot be injected.
+pub fn escape_like_prefix(prefix: str) -> str {
+    let out = ""
+    let i: u64 = 0
+    while (i < prefix.len()) {
+        let b = prefix.byte(i)
+        if (b == 92u8 || b == 37u8 || b == 95u8) {
+            out.push("\\")
+        }
+        if (b == 92u8) { out.push("\\") }
+        else if (b == 37u8) { out.push("%") }
+        else if (b == 95u8) { out.push("_") }
+        else { out.push(prefix[i..(i + 1)]) }
+        i += 1
+    }
+    out
+}
+
+pub fn build_subtree_like_pattern(path_prefix: str) -> str fails { cosmos.repo.RepoError } {
+    let trimmed = path_prefix.trim()
+    if (trimmed.is_empty() || !trimmed.starts_with("/")) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "path_prefix must be a non-empty leading-slash path",
+        }
+    }
+    let normalized = if (trimmed.ends_with("/")) {
+        trimmed[0..(trimmed.len() - 1)].clone()
+    } else {
+        trimmed.clone()
+    }
+    if (normalized.is_empty()) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "path_prefix must not be root '/' alone",
+        }
+    }
+    let escaped = escape_like_prefix(normalized)
+    escaped.push("/%")
+    escaped
+}
+
+pub fn assert_bsqlite_safe_sql(query: str) -> () fails { cosmos.repo.RepoError } {
+    let upper = std.text.ascii_upper_str(query)
+    let forbidden: Vec<str> = [
+        "WITH RECURSIVE",
+        "EXPLAIN",
+        "RIGHT JOIN",
+        "FULL JOIN",
+        "NATURAL JOIN",
+        "JSON_GROUP_ARRAY",
+    ]
+    for tok in forbidden {
+        if (upper.contains(tok)) {
+            fail cosmos.repo.RepoError.ConstraintViolation {
+                detail: "query uses unsupported bsqlite feature: $tok",
+            }
+        }
+    }
+}
+
+pub fn subtree_scope_sql() -> str {
+    "SELECT id, tenant_id, owner_user_id, level, parent_id, path_prefix, kind, title, metadata_json FROM scope_nodes WHERE tenant_id = ?1 AND (path_prefix = ?2 OR path_prefix LIKE ?3 ESCAPE '\\') ORDER BY path_prefix ASC"
+}
+
+pub fn matches_subtree_prefix(candidate_path: str, root_prefix: str) -> bool {
+    let root = if (root_prefix.ends_with("/")) {
+        root_prefix[0..(root_prefix.len() - 1)].clone()
+    } else {
+        root_prefix.clone()
+    }
+    if (root.is_empty() || !root.starts_with("/")) {
+        return false
+    }
+    if (candidate_path == root) {
+        return true
+    }
+    let boundary = root.clone()
+    boundary.push("/")
+    candidate_path.starts_with(boundary)
+}
