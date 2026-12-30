@@ -119,11 +119,27 @@ pub fn switch_scope_with_sse_purge(
 {
     let switch = cosmos.identity.authorize_scope_switch(auth.clone(), runtime.world_epoch, body)?
     let runtime2 = runtime.bump_epoch()
-    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id.clone(), runtime2.world_epoch)
-    let closed = hub.close_scope_streams(auth.tenant_id.clone(), auth.session_id.clone(), auth.active_scope_id.clone())
+    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id, runtime2.world_epoch)
+    let closed = hub.close_scope_streams(auth.tenant_id, auth.session_id, auth.active_scope_id)
     let sse = cosmos.identity.PurgeReaperResult.ok(closed)
     let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
     (runtime3, switch, report, closed)
+}
+
+/// Mutex-serialized purge execution so concurrent calls for a session cannot race.
+pub fn execute_runtime_purge_serialized(
+    shared: view std.sync.Shared<std.sync.Mutex<ScopeRuntimeState>>,
+    target: cosmos.identity.PurgeTarget,
+    sse: cosmos.identity.PurgeReaperResult,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> cosmos.identity.PurgeReport fails { cosmos.contracts.AppError } {
+    std.sync.Shared.with_mutex(shared, { mut state =>
+        let (next_state, report) = execute_runtime_purge(state.clone(), target, sse, browser, cache)?
+        state.world_epoch = next_state.world_epoch
+        state.ledger = next_state.ledger
+        report
+    })
 }
 
 /// Logout using real SSE hub session-wide teardown + external browser/cache results.
