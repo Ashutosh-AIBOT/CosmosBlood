@@ -1,0 +1,96 @@
+namespace cosmos.modules.scraper
+
+test "default control and apply_patch backfill and clamp safety bounds" {
+    let base = default_control("/L8/u1", "u1", 1000)
+    assert base.enabled
+    assert base.rollout_interval_ms == DEFAULT_ROLLOUT_INTERVAL_MS
+    assert base.max_concurrent_sites == DEFAULT_MAX_CONCURRENT_SITES
+    assert base.respect_robots
+
+    let with_domains = apply_patch(
+        base,
+        ScraperControlPatch { allowed_domains: .Some(["example.com"]) },
+        2000,
+    )
+    assert with_domains.allowed_domains.len() == 1
+    assert with_domains.updated_at_ms == 2000
+
+    let clamped = apply_patch(
+        with_domains,
+        ScraperControlPatch {
+            rollout_interval_ms: .Some(10),
+            max_concurrent_sites: .Some(99u32),
+        },
+        3000,
+    )
+    assert clamped.rollout_interval_ms == MIN_ROLLOUT_INTERVAL_MS
+    assert clamped.max_concurrent_sites == MAX_CONCURRENT_SITES
+    assert clamped.allowed_domains.len() == 1
+}
+
+test "validate_target_url blocks ssrf private and metadata hosts" {
+    validate_target_url("https://example.com/jobs", false)?
+    let loopback_blocked = match (try { validate_target_url("http://127.0.0.1:8080/api", false)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert loopback_blocked
+
+    let metadata_blocked = match (try { validate_target_url("http://169.254.169.254/latest", false)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert metadata_blocked
+
+    let file_blocked = match (try { validate_target_url("file:///etc/passwd", false)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert file_blocked
+
+    validate_target_url("http://127.0.0.1:9000/mock", true)?
+}
+
+test "select_rollout_batch honors 10-minute interval and max concurrency" {
+    let now: i64 = 1_200_000
+    let sites: Vec<OwnedSiteEntry> = [
+        OwnedSiteEntry { id: "1", site_key: "due-old", url: "https://a.example", active: true, last_rollout_ms: 500_000 },
+        OwnedSiteEntry { id: "2", site_key: "not-due", url: "https://b.example", active: true, last_rollout_ms: 1_100_000 },
+        OwnedSiteEntry { id: "3", site_key: "inactive", url: "https://c.example", active: false, last_rollout_ms: 0 },
+        OwnedSiteEntry { id: "4", site_key: "due-never", url: "https://d.example", active: true, last_rollout_ms: 0 },
+        OwnedSiteEntry { id: "5", site_key: "due-extra", url: "https://e.example", active: true, last_rollout_ms: 100_000 },
+    ]
+    let batch = select_rollout_batch(sites, now, DEFAULT_ROLLOUT_INTERVAL_MS, 2u32)
+    assert batch.len() == 2
+    assert batch[0].site_key == "due-old"
+    assert batch[1].site_key == "due-never"
+}
+
+test "normalize_report trims fields and rejects invalid status" {
+    let ok = normalize_report(
+        ScraperJobReport {
+            job_id: " j-1 ",
+            site_key: " acme ",
+            status: " ok ",
+            items_written: 12u32,
+            duration_ms: 450,
+            reported_at_ms: 0,
+        },
+        9999,
+    )?
+    assert ok.job_id == "j-1"
+    assert ok.site_key == "acme"
+    assert ok.status == "ok"
+    assert ok.reported_at_ms == 9999
+
+    let bad = match (try {
+        normalize_report(
+            ScraperJobReport { job_id: "j-2", site_key: "acme", status: "unknown" },
+            9999,
+        )?
+    }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad
+}

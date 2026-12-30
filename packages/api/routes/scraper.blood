@@ -1,0 +1,115 @@
+namespace cosmos.api.routes
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperStateResponse { pub state: cosmos.modules.scraper.ScraperStateView }
+@derive(Eq, Show, std.Json)
+pub struct ScraperControlRequest { pub patch: cosmos.modules.scraper.ScraperControlPatch }
+@derive(Eq, Show, std.Json)
+pub struct ScraperTwinRequest { pub twin: cosmos.modules.scraper.PortalTwinEntry }
+@derive(Eq, Show, std.Json)
+pub struct ScraperSiteRequest { pub site: cosmos.modules.scraper.OwnedSiteEntry }
+@derive(Eq, Show, std.Json)
+pub struct ScraperDeleteResponse { pub deleted: bool }
+@derive(Eq, Show, std.Json)
+pub struct ScraperJobRequest { pub report: cosmos.modules.scraper.ScraperJobReport }
+@derive(Eq, Show, std.Json)
+pub struct ScraperItemsResponse { pub items: Vec<cosmos.modules.scraper.ScraperItem> }
+
+pub fn scraper_route_policy(method: str, path: str) -> Option<cosmos.security.GuardPolicy> {
+    let m = std.text.ascii_upper_str(method.trim())
+    let p = path.trim()
+    if (m == "GET" && p == "/api/v1/scraper/state") { return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false }) }
+    if (m == "GET" && p == "/api/v1/scraper/items") { return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false }) }
+    if (m == "PATCH" && p == "/api/v1/scraper/control") { return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true }) }
+    if (m == "POST" && p == "/api/v1/scraper/twins") { return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true }) }
+    if (m == "DELETE" && p.starts_with("/api/v1/scraper/twins/")) { return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true }) }
+    if (m == "POST" && p == "/api/v1/scraper/sites") { return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true }) }
+    if (m == "POST" && p == "/api/v1/scraper/jobs/report") { return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true }) }
+    .None
+}
+
+fn enforce_scraper(req: cosmos.api.IncomingRequest, policy: cosmos.security.GuardPolicy, auth: Option<cosmos.repo.AuthContext>, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> cosmos.repo.AuthContext
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    cosmos.api.enforce_guard(req, policy, auth.clone(), trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else { fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again") }
+    ctx.clone()
+}
+
+fn twin_id_from_path(path: str) -> str fails { cosmos.contracts.AppError } {
+    let p = path.trim()
+    let prefix = "/api/v1/scraper/twins/"
+    if (!p.starts_with(prefix)) { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path") }
+    let id = p[prefix.len()..p.len()].trim().clone()
+    if (id.is_empty() || id.contains("/")) { fail cosmos.contracts.AppError.validation("invalid_twin_id", "verify_twin_id") }
+    id
+}
+
+pub fn handle_scraper_state_get(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> ScraperStateResponse
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    ScraperStateResponse { state: cosmos.modules.scraper.state_view(state) }
+}
+
+pub fn handle_scraper_control_patch(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, body: ScraperControlRequest, now_ms: i64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, cosmos.modules.scraper.ScraperProfileControl)
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    let next_control = cosmos.modules.scraper.apply_patch(state.control, body.patch, now_ms)
+    let next = cosmos.modules.scraper.ScraperScopeState { tenant_id: state.tenant_id, scope_id: state.scope_id, control: next_control.clone(), owned_sites: state.owned_sites, portal_twins: state.portal_twins, recent_jobs: state.recent_jobs, items: state.items }
+    (next, next_control)
+}
+
+pub fn handle_scraper_twin_post(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, body: ScraperTwinRequest, now_ms: i64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, cosmos.modules.scraper.PortalTwinEntry)
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    let next = cosmos.modules.scraper.upsert_twin(state, body.twin.clone(), now_ms)?
+    (next, body.twin)
+}
+
+pub fn handle_scraper_twin_delete(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, ScraperDeleteResponse)
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    let twin_id = twin_id_from_path(req.path)?
+    let (next, deleted) = cosmos.modules.scraper.delete_twin(state, twin_id)
+    (next, ScraperDeleteResponse { deleted: deleted })
+}
+
+pub fn handle_scraper_site_post(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, body: ScraperSiteRequest, now_ms: i64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, cosmos.modules.scraper.OwnedSiteEntry)
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    let next = cosmos.modules.scraper.upsert_owned_site(state, body.site.clone(), now_ms)?
+    (next, body.site)
+}
+
+pub fn handle_scraper_job_report_post(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, body: ScraperJobRequest, now_ms: i64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, cosmos.modules.scraper.ScraperJobReport)
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    cosmos.modules.scraper.record_job(state, body.report, now_ms)?
+}
+
+pub fn handle_scraper_items_get(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, since_ms: i64, limit: u32, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> ScraperItemsResponse
+    needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
+    let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
+    cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
+    ScraperItemsResponse { items: cosmos.modules.scraper.items_since(state, since_ms, limit) }
+}
