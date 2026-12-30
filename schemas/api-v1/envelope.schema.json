@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cosmos.local/schemas/api-v1/envelope.schema.json",
+  "title": "ApiEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "data", "error", "request_id"],
+  "properties": {
+    "ok": { "type": "boolean" },
+    "data": {},
+    "error": {
+      "oneOf": [
+        { "type": "null" },
+        { "$ref": "error.schema.json" }
+      ]
+    },
+    "request_id": { "type": "string" }
+  },
+  "$defs": {
+    "PaginatedResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items", "next_cursor", "total_hint"],
+      "properties": {
+        "items": { "type": "array" },
+        "next_cursor": { "type": ["string", "null"] },
+        "total_hint": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    }
+  }
+}
