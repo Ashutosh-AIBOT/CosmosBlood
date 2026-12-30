@@ -4,14 +4,16 @@ pub fn boot_secret_keys() -> Vec<str> {
     ["COSMOS_AUTH_SECRET", "COSMOS_DB_URL", "COSMOS_DB_PASSWORD", "COSMOS_TEST_PG_URL"]
 }
 
+/// Returns an `EnvPatch` unsetting all boot secrets for child process spawns.
+/// Note: `std.sys.Env` is read-only in Blood v0.0.27; process env is not mutated.
+/// Callers must pass this patch (or `scrubbed_child_env()`) to every child spawn.
 pub fn scrub_boot_secrets() -> std.sys.EnvPatch {
     let patch = std.sys.EnvPatch.new()
-    for k in boot_secret_keys() {
-        patch = patch.unset(k)
-    }
+    for k in boot_secret_keys() { patch = patch.unset(k) }
     patch
 }
 
+/// Returns a snapshot `EnvMap` with all boot secrets removed for `RawCommand.env`.
 pub fn scrubbed_child_env() -> std.sys.EnvMap needs { std.sys.Env } {
     std.sys.Env.snapshot().apply(scrub_boot_secrets())
 }
@@ -87,13 +89,54 @@ fn read_auth_key_file(state_root: str) -> Option<std.Redacted<str>> needs { std.
     .Some(std.Redacted.new(trimmed))
 }
 
+fn ensure_dir_0700(dir: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (exists) { return }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail .Io { detail: "cannot create state_root $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+}
+
+fn generate_and_persist_auth_key(state_root: str) -> std.Redacted<str>
+    needs { std.sys.Fs, std.sys.Random }
+    fails { ConfigError }
+{
+    let raw = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => { fail .Io { detail: "random generator failed for auth.key" } }
+    }
+    let hex = std.enc.hex_str(raw.view_of())
+    validate_auth_secret(hex)?
+    ensure_dir_0700(state_root)?
+    let key_path = std.path.join(state_root, "auth.key")
+    let af = std.sys.AtomicFile.create(key_path, 384) catch {
+        std.sys.IoError { kind, .. } => {
+            fail .Io { detail: "cannot create auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    let payload = std.bytes.of_str(hex)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, .. } => {
+            af.abort()
+            fail .Io { detail: "cannot write auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, .. } => {
+            fail .Io { detail: "cannot commit auth.key: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    std.Redacted.new(hex)
+}
+
 fn validate_optional_url(key: str, opt: Option<str>) -> Option<str> fails { ConfigError } {
     if (opt is .Some(u)) { return .Some(validate_origin(key, u)?) }
     .None
 }
 
 pub fn load_config(cli: CliOverrides) -> CosmosConfig
-    needs { std.sys.Env, std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random }
     fails { ConfigError }
 {
     let raw_data_dir = if (cli.data_dir is .Some(d)) { d.clone() }
@@ -196,7 +239,7 @@ pub fn load_config(cli: CliOverrides) -> CosmosConfig
             }
             match read_auth_key_file(state_root) {
                 .Some(r) => r
-                .None => { fail .MissingRequired { key: "COSMOS_AUTH_SECRET" } }
+                .None => generate_and_persist_auth_key(state_root)?
             }
         }
     }
