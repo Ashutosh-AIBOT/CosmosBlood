@@ -60,25 +60,79 @@ test "logout purge wipes session and bumps epoch" {
     assert report.caches_cleared == 4
 }
 
-fn stale_switch_rejected() -> bool {
+test "double logout same epoch is a clean ledger no-op" {
+    let runtime = ScopeRuntimeState { world_epoch: 4, ledger: cosmos.identity.ScopePurgeLedger.new() }
+    let (r2, first) = logout_with_purge(
+        auth(),
+        runtime,
+        cosmos.identity.PurgeReaperResult.ok(3),
+        cosmos.identity.PurgeReaperResult.ok(1),
+        cosmos.identity.PurgeReaperResult.ok(2),
+    )?
+    assert first.sse_streams_closed == 3
+    let target = build_logout_target(auth(), 5)
+    let (r3, second) = execute_runtime_purge(
+        r2,
+        target,
+        cosmos.identity.PurgeReaperResult.ok(9),
+        cosmos.identity.PurgeReaperResult.ok(9),
+        cosmos.identity.PurgeReaperResult.ok(9),
+    )?
+    assert second.next_world_epoch == 5
+    assert second.sse_streams_closed == 0
+    assert second.browser_sessions_disposed == 0
+    assert second.caches_cleared == 0
+    assert second.partial_errors.len() == 0
+    assert r3.world_epoch == 5
+    assert r3.ledger.completed.len() == 1
+    assert r3.ledger.in_flight.len() == 0
+}
+
+test "logout purge retains error while still purging sse and cache" {
+    let runtime = ScopeRuntimeState { world_epoch: 2, ledger: cosmos.identity.ScopePurgeLedger.new() }
+    let (r2, report) = logout_with_purge(
+        auth(),
+        runtime,
+        cosmos.identity.PurgeReaperResult.ok(5),
+        cosmos.identity.PurgeReaperResult.err(0, "browser_dispose_timeout"),
+        cosmos.identity.PurgeReaperResult.ok(4),
+    )?
+    assert r2.world_epoch == 3
+    assert report.sse_streams_closed == 5
+    assert report.browser_sessions_disposed == 0
+    assert report.caches_cleared == 4
+    assert report.partial_errors.len() == 1
+    assert report.partial_errors[0] == "browser_dispose_timeout"
+}
+
+test "stale world_epoch scope switch is rejected before purge" {
     let runtime = ScopeRuntimeState { world_epoch: 7, ledger: cosmos.identity.ScopePurgeLedger.new() }
     let req = cosmos.identity.SwitchScopeRequest {
         target_scope: .Absolute,
         expected_epoch: 6,
     }
-    let _ok = switch_scope_with_purge(
+    let rejected = false
+    let _r = switch_scope_with_purge(
         auth(),
         runtime,
         req,
         cosmos.identity.PurgeReaperResult.ok(1),
         cosmos.identity.PurgeReaperResult.ok(1),
         cosmos.identity.PurgeReaperResult.ok(1),
-    ) catch { _ => return true }
-    false
-}
-
-test "stale scope switch is rejected before purge" {
-    assert stale_switch_rejected()
+    ) catch {
+        cosmos.contracts.AppError { code, message, remediation_action, .. } => {
+            assert code == .Conflict
+            assert message == "scope_epoch_stale"
+            assert remediation_action == "reload_active_scope"
+            rejected = true
+            (ScopeRuntimeState.new(), cosmos.identity.SwitchScopeResult {
+                active_scope: .Absolute,
+                world_epoch: 0,
+                reset_view: false,
+            }, cosmos.identity.PurgeReport { next_world_epoch: 0 })
+        }
+    }
+    assert rejected
 }
 
 test "real sse teardown closes only target session scope" {
@@ -150,5 +204,49 @@ test "logout_with_sse_purge closes all session streams and bumps epoch" {
         assert hub.subscribers.contains_str(s3.id)
         assert !hub.subscribers.contains_str("s1")
         assert !hub.subscribers.contains_str("s2")
+    }
+}
+
+test "purging session a leaves session b streams and ledger isolated" {
+    provide { std.sys.Random.Fixed } {
+        let hub = cosmos.api.sse.SseHubState {
+            next_cursor: 1,
+            replay: [],
+            subscribers: std.SecureMap.new()?,
+        }
+        let a = auth()
+        let b = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1", active_level: "L8", session_id: "s2",
+        }
+        let _sa = hub.subscribe("sa", a.clone(), .None, .None)?
+        let sb = hub.subscribe("sb", b.clone(), .None, .None)?
+        let runtime = ScopeRuntimeState.new()
+        let (r2, report_a, closed) = logout_with_sse_purge(
+            a,
+            runtime,
+            mut hub,
+            cosmos.identity.PurgeReaperResult.ok(1),
+            cosmos.identity.PurgeReaperResult.ok(1),
+        )?
+        assert closed == 1
+        assert report_a.sse_streams_closed == 1
+        assert hub.subscribers.contains_str(sb.id)
+        assert !hub.subscribers.contains_str("sa")
+        assert r2.ledger.completed.len() == 1
+
+        let target_b = build_logout_target(b, 1)
+        let (r3, report_b) = execute_runtime_purge(
+            r2,
+            target_b,
+            cosmos.identity.PurgeReaperResult.ok(2),
+            cosmos.identity.PurgeReaperResult.ok(1),
+            cosmos.identity.PurgeReaperResult.ok(3),
+        )?
+        assert report_b.sse_streams_closed == 2
+        assert report_b.browser_sessions_disposed == 1
+        assert report_b.caches_cleared == 3
+        assert r3.ledger.completed.len() == 2
+        assert r3.ledger.in_flight.len() == 0
     }
 }
