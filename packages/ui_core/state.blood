@@ -1,0 +1,114 @@
+namespace cosmos.ui_core
+
+/// Target surface rendered by the shared Blood UI model.
+@derive(Copy, Eq, Show, std.Json)
+pub enum SurfaceKind {
+    Desktop,
+    Web,
+    Android,
+    Terminal,
+}
+
+/// Top-level workspace modes shared across Desktop, Web, and Android.
+@derive(Copy, Eq, Show, std.Json)
+pub enum WorkspaceMode {
+    Normal,
+    Code,
+    System,
+    Incognito,
+}
+
+/// Immutable UI navigation route shared across all Blood surfaces.
+@derive(Eq, Show, std.Json)
+pub struct AppRoute {
+    pub scope_id: str
+    pub card_id: Option<str> = .None
+    pub mode: WorkspaceMode = .Normal
+    pub surface: SurfaceKind = .Desktop
+}
+
+/// Pure application state shared by Desktop (`pkg/ui`), Web (`wasm32`), and Android.
+@derive(Eq, Show, std.Json)
+pub struct CosmosUiState {
+    pub active_surface: SurfaceKind = .Desktop
+    pub active_mode: WorkspaceMode = .Normal
+    pub active_scope_id: str = "/L8/root"
+    pub active_card_id: Option<str> = .None
+    pub sidebar_open: bool = true
+    pub right_panel_open: bool = false
+    pub theme_dark: bool = true
+    pub revision: u64 = 0
+}
+
+@derive(Eq, Show)
+pub enum CosmosUiMsg {
+    SetMode(WorkspaceMode),
+    SetSurface(SurfaceKind),
+    SelectScope(str),
+    SelectCard(Option<str>),
+    ToggleSidebar,
+    ToggleRightPanel,
+    ToggleTheme,
+}
+
+pub fn initial_state(surface: SurfaceKind, scope_id: str) -> CosmosUiState {
+    CosmosUiState {
+        active_surface: surface,
+        active_scope_id: scope_id.clone(),
+    }
+}
+
+pub fn reduce(state: CosmosUiState, move msg: CosmosUiMsg) -> CosmosUiState {
+    let next_rev = state.revision + 1
+    match move msg {
+        CosmosUiMsg.SetMode(mode) => CosmosUiState {
+            active_mode: mode,
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.SetSurface(surface) => CosmosUiState {
+            active_surface: surface,
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.SelectScope(scope_id) => CosmosUiState {
+            active_scope_id: scope_id.clone(),
+            active_card_id: .None,
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.SelectCard(card_id) => CosmosUiState {
+            active_card_id: card_id.clone(),
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.ToggleSidebar => CosmosUiState {
+            sidebar_open: !state.sidebar_open,
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.ToggleRightPanel => CosmosUiState {
+            right_panel_open: !state.right_panel_open,
+            revision: next_rev,
+            ..state.clone()
+        }
+        CosmosUiMsg.ToggleTheme => CosmosUiState {
+            theme_dark: !state.theme_dark,
+            revision: next_rev,
+            ..state.clone()
+        }
+    }
+}
+
+pub fn route_path(state: CosmosUiState) -> str {
+    let mode_slug = match state.active_mode {
+        .Normal => "normal"
+        .Code => "code"
+        .System => "system"
+        .Incognito => "incognito"
+    }
+    match state.active_card_id {
+        .Some(card_id) => "cosmos://${state.active_scope_id}/${mode_slug}/${card_id}"
+        .None => "cosmos://${state.active_scope_id}/${mode_slug}"
+    }
+}

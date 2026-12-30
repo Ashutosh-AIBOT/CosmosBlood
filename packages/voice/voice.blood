@@ -1,0 +1,19 @@
+namespace cosmos.voice
+
+/// On-device STT/TTS voice settings & model lifecycle contract.
+@derive(Copy, Eq, Show, std.Json)
+pub enum VoiceEngineKind {
+    OfflineOnnx,
+    CloudCompat,
+    Disabled,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceConfig {
+    pub engine: VoiceEngineKind = .OfflineOnnx
+    pub language: str = "en"
+    pub mic_button_enabled: bool = true
+    pub dictation_hotkey: str = "Ctrl+Shift+Space"
+    pub stt_model: str = "whisper-small-int8"
+    pub tts_model: str = "kokoro-multi-lang"
+}

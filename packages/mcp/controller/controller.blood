@@ -1,0 +1,21 @@
+namespace cosmos.mcp.controller
+
+/// External Agent MCP Control contract (always visible on every card).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExternalAccessMode {
+    View,
+    Use,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ExternalMcpGrant {
+    pub token_id: str
+    pub scope_id: str
+    pub mode: ExternalAccessMode = .View
+    pub pending_approvals: u32 = 0
+    pub revoked: bool = false
+}
+
+pub fn can_mutate(grant: ExternalMcpGrant) -> bool {
+    !grant.revoked && grant.mode == .Use
+}

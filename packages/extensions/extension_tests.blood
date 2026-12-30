@@ -1,0 +1,6 @@
+namespace cosmos.extensions
+
+test "browser bridge extension manifest uses MV3" {
+    let m = ExtensionManifest {}
+    assert has_valid_version(m)
+}

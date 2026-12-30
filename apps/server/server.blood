@@ -1,0 +1,31 @@
+namespace cosmos.server
+
+/// Single unified server runtime configuration (desktop, web, headless Linux/Docker).
+/// Zero hardcoded laptop paths, usernames, or fixed ports — all loaded via COSMOS_* env/flags.
+@derive(Eq, Show, std.Json)
+pub struct ServerBindConfig {
+    pub host: str = "127.0.0.1"
+    pub port: u16 = 0
+    pub data_dir: str
+    pub state_root: str
+    pub web_dist_dir: Option<str> = .None
+    pub mcp_bridge_bin: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ServerState {
+    Booting,
+    Ready,
+    Draining,
+    Stopped,
+}
+
+pub fn validate_bind(cfg: ServerBindConfig) -> bool {
+    !cfg.host.trim().is_empty()
+        && !cfg.data_dir.trim().is_empty()
+        && !cfg.state_root.trim().is_empty()
+}
+
+pub fn bind_address(cfg: ServerBindConfig) -> str {
+    "${cfg.host.trim()}:${cfg.port}"
+}

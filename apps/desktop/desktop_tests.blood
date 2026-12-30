@@ -1,0 +1,11 @@
+namespace cosmos.desktop
+
+test "desktop shell initializes and dispatches shared ui_core messages" {
+    let s0 = create_desktop_shell("/L8/ashutosh")
+    assert s0.config.title == "Cosmos"
+    assert s0.ui.active_surface == .Desktop
+
+    let s1 = dispatch(s0, move cosmos.ui_core.CosmosUiMsg.SetMode(.System))
+    assert s1.ui.active_mode == .System
+    assert window_status_line(s1) == "Cosmos [1280x800] cosmos:///L8/ashutosh/system"
+}

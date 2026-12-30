@@ -1,0 +1,20 @@
+namespace cosmos.modules.reports
+
+/// Report Centre & Costs/Usage rollup buckets.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ReportTab {
+    Work,
+    GoalsProgress,
+    BestJobs,
+    Leads,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostSummaryRow {
+    pub day_iso: str
+    pub provider: str
+    pub model_id: str
+    pub calls: u64 = 0
+    pub unpriced_calls: u64 = 0
+    pub spend_micro_usd: u64 = 0
+}

@@ -1,0 +1,45 @@
+namespace cosmos.agent_loop
+
+/// Core agent execution turn lifecycle (parity with agent_go turn runner).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ProjectKind {
+    Standard,
+    Automated,
+    Trading,
+    Freefall,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TurnPhase {
+    Queued,
+    Planning,
+    Executing,
+    AwaitingApproval,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentTurnRecord {
+    pub turn_id: str
+    pub thread_id: str
+    pub tenant_id: str
+    pub project_kind: ProjectKind = .Standard
+    pub phase: TurnPhase = .Queued
+    pub step_count: u32 = 0
+}
+
+pub fn is_terminal(phase: TurnPhase) -> bool {
+    phase == .Completed || phase == .Interrupted || phase == .Failed
+}
+
+pub fn transition_phase(turn: AgentTurnRecord, next: TurnPhase) -> AgentTurnRecord {
+    if (is_terminal(turn.phase)) {
+        return turn.clone()
+    }
+    AgentTurnRecord {
+        phase: next,
+        ..turn.clone()
+    }
+}

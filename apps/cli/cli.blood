@@ -1,0 +1,23 @@
+namespace cosmos.cli
+
+/// Operator CLI commands for single-binary desktop & server management.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CliCommand {
+    Serve,
+    Health,
+    Migrate,
+    Backup,
+    Status,
+    Version,
+}
+
+pub fn parse_command(raw: str) -> Option<CliCommand> {
+    let cmd = std.text.ascii_lower_str(raw.trim())
+    if (cmd == "serve") { return .Some(.Serve) }
+    if (cmd == "health") { return .Some(.Health) }
+    if (cmd == "migrate") { return .Some(.Migrate) }
+    if (cmd == "backup") { return .Some(.Backup) }
+    if (cmd == "status") { return .Some(.Status) }
+    if (cmd == "version") { return .Some(.Version) }
+    .None
+}

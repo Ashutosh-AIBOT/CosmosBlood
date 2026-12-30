@@ -1,0 +1,9 @@
+namespace cosmos.remote
+
+test "remote pairing window honors 10-min expiry and revocation" {
+    let win = RemotePairingWindow { session_id: "r1", expires_at_ms: 1000 + PAIR_TTL_MS }
+    assert is_window_active(win.clone(), 5000)
+    assert !is_window_active(win.clone(), 1000 + PAIR_TTL_MS)
+    let rev = RemotePairingWindow { revoked: true, ..win }
+    assert !is_window_active(rev, 5000)
+}

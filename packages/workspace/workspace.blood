@@ -1,0 +1,23 @@
+namespace cosmos.workspace
+
+/// Sandboxed workspace path guard (prevents path traversal outside project root).
+pub fn is_safe_relative_path(rel_path: str) -> bool {
+    let p = rel_path.trim()
+    if (p.is_empty()) { return false }
+    if (p.starts_with("/") || p.starts_with("\\")) { return false }
+    if (p.contains("\\") || p.contains("..")) { return false }
+    true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WorkspaceRoot {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub root_dir: str
+    pub git_initialized: bool = false
+}
+
+pub fn can_access_root(root: WorkspaceRoot, tenant_id: str, scope_id: str) -> bool {
+    root.tenant_id == tenant_id && root.scope_id == scope_id
+}

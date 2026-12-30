@@ -1,0 +1,19 @@
+services:
+  cosmos-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${COSMOS_PORT:-8080}:8080"
+    environment:
+      COSMOS_BIND_HOST: "0.0.0.0"
+      COSMOS_PORT: "8080"
+      COSMOS_DATA_DIR: "/var/lib/cosmos/data"
+      COSMOS_STATE_ROOT: "/var/lib/cosmos/state"
+    volumes:
+      - cosmos_data:/var/lib/cosmos/data
+      - cosmos_state:/var/lib/cosmos/state
+volumes:
+  cosmos_data:
+  cosmos_state:

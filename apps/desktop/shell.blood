@@ -1,0 +1,37 @@
+namespace cosmos.desktop
+
+/// Desktop native shell configuration (targets Blood `pkg/ui/app`).
+@derive(Eq, Show, std.Json)
+pub struct DesktopWindowConfig {
+    pub title: str = "Cosmos"
+    pub width_px: u32 = 1280
+    pub height_px: u32 = 800
+    pub min_width_px: u32 = 860
+    pub min_height_px: u32 = 560
+    pub dark_boot: bool = true
+}
+
+@derive(Eq, Show)
+pub struct DesktopShell {
+    pub config: DesktopWindowConfig
+    pub ui: cosmos.ui_core.CosmosUiState
+}
+
+pub fn create_desktop_shell(scope_id: str) -> DesktopShell {
+    DesktopShell {
+        config: DesktopWindowConfig {},
+        ui: cosmos.ui_core.initial_state(.Desktop, scope_id),
+    }
+}
+
+pub fn dispatch(shell: DesktopShell, move msg: cosmos.ui_core.CosmosUiMsg) -> DesktopShell {
+    DesktopShell {
+        config: shell.config.clone(),
+        ui: cosmos.ui_core.reduce(shell.ui.clone(), move msg),
+    }
+}
+
+pub fn window_status_line(shell: DesktopShell) -> str {
+    let route = cosmos.ui_core.route_path(shell.ui.clone())
+    "${shell.config.title} [${shell.config.width_px}x${shell.config.height_px}] ${route}"
+}

@@ -1,0 +1,11 @@
+namespace cosmos.agent_loop
+
+test "turn phase transitions cleanly and terminal states stay immutable" {
+    let t0 = AgentTurnRecord { turn_id: "t1", thread_id: "th1", tenant_id: "ten1" }
+    let t1 = transition_phase(t0, .Executing)
+    assert t1.phase == .Executing
+    let t2 = transition_phase(t1, .Completed)
+    assert is_terminal(t2.phase)
+    let t3 = transition_phase(t2, .Planning)
+    assert t3.phase == .Completed
+}
