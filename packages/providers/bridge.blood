@@ -1,0 +1,62 @@
+namespace cosmos.providers
+
+/// Inputs for resolving the Cosmos MCP bridge binary location.
+/// Callers with Env/Fs caps gather these presence-only values; this module
+/// performs pure selection with zero hardcoded laptop paths.
+@derive(Eq, Show, std.Json)
+pub struct BridgeBinInputs {
+    pub env_value: Option<str> = .None
+    pub packaged_candidate: Option<str> = .None
+    pub packaged_exists: bool = false
+    pub path_candidate: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum BridgeBinSource {
+    Env,
+    PackagedDir,
+    PathLookup,
+    Missing,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BridgeBinResolution {
+    pub source: BridgeBinSource
+    pub value: Option<str> = .None
+}
+
+/// Resolves COSMOS_MCP_BRIDGE_BIN: env -> packaged dir -> PATH fallback.
+pub fn resolve_mcp_bridge_bin(input: BridgeBinInputs) -> BridgeBinResolution {
+    match normalize_non_empty(input.env_value) {
+        .Some(v) => {
+            return BridgeBinResolution { source: .Env, value: .Some(v) }
+        }
+        .None => {}
+    }
+    if (input.packaged_exists) {
+        match normalize_non_empty(input.packaged_candidate) {
+            .Some(v) => {
+                return BridgeBinResolution { source: .PackagedDir, value: .Some(v) }
+            }
+            .None => {}
+        }
+    }
+    match normalize_non_empty(input.path_candidate) {
+        .Some(v) => BridgeBinResolution { source: .PathLookup, value: .Some(v) }
+        .None => BridgeBinResolution { source: .Missing, value: .None }
+    }
+}
+
+pub fn bridge_env_key() -> str {
+    "COSMOS_MCP_BRIDGE_BIN"
+}
+
+fn normalize_non_empty(value: Option<str>) -> Option<str> {
+    match value {
+        .None => .None
+        .Some(v) => {
+            let t = v.trim()
+            if (t.is_empty()) { .None } else { .Some(t) }
+        }
+    }
+}

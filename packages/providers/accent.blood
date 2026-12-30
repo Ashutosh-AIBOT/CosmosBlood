@@ -1,0 +1,52 @@
+namespace cosmos.providers
+
+/// Canonical accent token -> hex (shared bidirectional contract).
+pub fn accent_hex(accent: AccountAccent) -> str {
+    match accent {
+        .Neutral => "#9aa0a6",
+        .Clay => "#c4a484",
+        .Blue => "#6aa9ff",
+        .Moss => "#7fb685",
+        .Amber => "#f2c078",
+        .Coral => "#ef8a7a",
+    }
+}
+
+/// Hex (or known token name) -> canonical accent token.
+pub fn accent_from_hex(value: str) -> Option<AccountAccent> {
+    let v = normalize_token(value)
+    if (v == "#9aa0a6" || v == "neutral") { return .Some(.Neutral) }
+    if (v == "#c4a484" || v == "clay") { return .Some(.Clay) }
+    if (v == "#6aa9ff" || v == "blue") { return .Some(.Blue) }
+    if (v == "#7fb685" || v == "moss") { return .Some(.Moss) }
+    if (v == "#f2c078" || v == "amber") { return .Some(.Amber) }
+    if (v == "#ef8a7a" || v == "coral") { return .Some(.Coral) }
+    .None
+}
+
+/// Parses a user/config token into an accent, falling back to Neutral.
+pub fn accent_from_token_or_neutral(value: str) -> AccountAccent {
+    match accent_from_hex(value) {
+        .Some(a) => a
+        .None => .Neutral
+    }
+}
+
+pub fn accent_name(accent: AccountAccent) -> str {
+    match accent {
+        .Neutral => "neutral",
+        .Clay => "clay",
+        .Blue => "blue",
+        .Moss => "moss",
+        .Amber => "amber",
+        .Coral => "coral",
+    }
+}
+
+fn normalize_token(value: str) -> str {
+    std.text.ascii_lower_str(value.trim())
+}
+
+pub fn all_accents() -> Vec<AccountAccent> {
+    [.Neutral, .Clay, .Blue, .Moss, .Amber, .Coral]
+}
