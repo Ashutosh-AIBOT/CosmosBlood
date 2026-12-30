@@ -39,7 +39,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   user_id TEXT NOT NULL,
   token_hash TEXT NOT NULL UNIQUE,
   expires_at_ms BIGINT NOT NULL,
-  revoked_at_ms BIGINT
+  revoked_at_ms BIGINT,
+  world_epoch BIGINT NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS login_attempts (
   id TEXT PRIMARY KEY,
