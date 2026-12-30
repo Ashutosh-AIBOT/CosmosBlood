@@ -45,6 +45,28 @@ pub struct SwitchScopeResult {
     pub reset_view: bool
 }
 
+/// Persisted world epoch helpers (i64 matches SQLite/Postgres BIGINT, default 0).
+pub fn bump_world_epoch(current_epoch: i64) -> i64 {
+    current_epoch + 1
+}
+
+/// Rejects stale world epochs with a 409 Conflict suitable for HTTP responses.
+pub fn check_world_epoch(
+    current_epoch: i64,
+    expected_epoch: i64,
+) -> () fails { cosmos.contracts.AppError } {
+    if (expected_epoch != current_epoch) {
+        fail cosmos.contracts.AppError.new(.Conflict, "scope_epoch_stale", "reload_active_scope")
+    }
+}
+
+pub fn reject_stale_world_epoch(
+    current_epoch: i64,
+    expected_epoch: i64,
+) -> () fails { cosmos.contracts.AppError } {
+    check_world_epoch(current_epoch, expected_epoch)?
+}
+
 /// Validates stale tab `X-Cosmos-Scope-Id` headers against the active session scope.
 pub fn check_scope_epoch(expected_scope_id: str, header_scope_id: Option<str>) -> () fails { cosmos.contracts.AppError } {
     if (header_scope_id is .Some(hdr)) {
@@ -75,9 +97,7 @@ pub fn authorize_scope_switch(
     if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.session_id.trim().is_empty()) {
         fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
     }
-    if (req.expected_epoch != current_epoch) {
-        fail cosmos.contracts.AppError.new(.Conflict, "scope_epoch_stale", "reload_active_scope")
-    }
+    reject_stale_world_epoch(current_epoch.to_i64(), req.expected_epoch.to_i64())?
     if (scope_requires_owner(req.target_scope) && auth.role != .Owner) {
         fail cosmos.contracts.AppError.new(
             .Forbidden,
@@ -87,7 +107,7 @@ pub fn authorize_scope_switch(
     }
     SwitchScopeResult {
         active_scope: req.target_scope.clone(),
-        world_epoch: current_epoch + 1,
+        world_epoch: bump_world_epoch(current_epoch.to_i64()).to_u64(),
         reset_view: true,
     }
 }
