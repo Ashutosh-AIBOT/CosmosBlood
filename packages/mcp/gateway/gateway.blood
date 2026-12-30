@@ -1,6 +1,6 @@
 namespace cosmos.mcp.gateway
 
-/// MCP server catalog & OAuth relay descriptor (parity with mcp-gateway).
+/// MCP server catalog & OAuth relay descriptor (tenant/scope isolated).
 @derive(Copy, Eq, Show, std.Json)
 pub enum McpTransport {
     Stdio,
@@ -10,8 +10,93 @@ pub enum McpTransport {
 @derive(Eq, Show, std.Json)
 pub struct McpServerEntry {
     pub id: str
+    pub tenant_id: str = ""
+    pub scope_id: str = ""
     pub name: str
     pub transport: McpTransport
+    pub endpoint: str = ""
     pub enabled: bool = true
     pub read_only: bool = false
+}
+
+pub fn is_safe_endpoint(transport: McpTransport, endpoint: str) -> bool {
+    let ep = std.text.ascii_lower_str(endpoint.trim())
+    if (ep.is_empty()) { return false }
+    match transport {
+        .Stdio => !ep.contains("..") && !ep.contains("\n") && !ep.contains("\r")
+        .HttpSse => {
+            if (!ep.starts_with("https://") && !ep.starts_with("http://")) { return false }
+            !ep.contains("://169.254.169.254") && !ep.contains("metadata.google.internal")
+        }
+    }
+}
+
+pub fn register_server(
+    catalog: Vec<McpServerEntry>,
+    entry: McpServerEntry,
+) -> Vec<McpServerEntry> fails { cosmos.contracts.AppError } {
+    if (entry.id.trim().is_empty() || entry.name.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "mcp_server_fields_required", "provide_id_and_name")
+    }
+    if (!is_safe_endpoint(entry.transport, entry.endpoint.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "mcp_endpoint_blocked", "use_safe_endpoint")
+    }
+    for s in catalog {
+        if (s.id == entry.id && s.tenant_id == entry.tenant_id) {
+            fail cosmos.contracts.AppError.new(.Conflict, "mcp_server_exists", "choose_unique_id")
+        }
+    }
+    let out = catalog.clone()
+    out.push(entry.clone())
+    out
+}
+
+pub fn set_server_enabled(
+    catalog: Vec<McpServerEntry>,
+    tenant_id: str,
+    server_id: str,
+    enabled: bool,
+) -> (Vec<McpServerEntry>, bool) {
+    let out: Vec<McpServerEntry> = []
+    let found = false
+    for s in catalog {
+        if (s.id == server_id && s.tenant_id == tenant_id) {
+            out.push(McpServerEntry { enabled, ..s.clone() })
+            found = true
+        } else {
+            out.push(s.clone())
+        }
+    }
+    (out, found)
+}
+
+pub fn remove_server(
+    catalog: Vec<McpServerEntry>,
+    tenant_id: str,
+    server_id: str,
+) -> (Vec<McpServerEntry>, bool) {
+    let out: Vec<McpServerEntry> = []
+    let removed = false
+    for s in catalog {
+        if (s.id == server_id && s.tenant_id == tenant_id) {
+            removed = true
+        } else {
+            out.push(s.clone())
+        }
+    }
+    (out, removed)
+}
+
+pub fn list_visible_servers(
+    catalog: Vec<McpServerEntry>,
+    tenant_id: str,
+    scope_id: str,
+) -> Vec<McpServerEntry> {
+    let out: Vec<McpServerEntry> = []
+    for s in catalog {
+        if (s.tenant_id == tenant_id && (s.scope_id.is_empty() || s.scope_id == scope_id)) {
+            out.push(s.clone())
+        }
+    }
+    out
 }
