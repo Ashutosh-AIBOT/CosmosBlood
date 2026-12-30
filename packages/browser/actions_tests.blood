@@ -2,6 +2,8 @@ namespace cosmos.browser
 
 fn make_action_entry(id: str, allowed: Vec<str>) -> CdpSessionEntry {
     CdpSessionEntry {
+        owner_user_id: "u1",
+        session_owner_session_id: "owner-session-1",
         info: cosmos.contracts.BrowserSessionInfo {
             session_id: id.clone(),
             engine_kind: .Chromium,

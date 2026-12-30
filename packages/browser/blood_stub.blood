@@ -5,6 +5,7 @@ pub const MAX_BLOOD_FETCH_BYTES: u64 = 8388608  // 8 MiB response cap
 @derive(Eq, Show)
 pub struct BloodStubSession {
     pub info: cosmos.contracts.BrowserSessionInfo
+    pub owner_user_id: str
     pub allowed_origins: Vec<str>
     pub cookies: Vec<cosmos.contracts.BrowserCookie>
     pub last_body_len: u64
@@ -148,6 +149,7 @@ pub fn BloodStubStore.create_session(
     }
     store.sessions.push(BloodStubSession {
         info: info.clone(),
+        owner_user_id: req.owner_user_id.clone(),
         allowed_origins: req.allowed_origins.clone(),
         cookies: [],
         last_body_len: 0,
@@ -176,6 +178,41 @@ pub fn BloodStubStore.dispose_scope(mut store: BloodStubStore, scope_id: str) ->
     let removed: u32 = 0u32
     for s in store.sessions {
         if (s.info.scope_id == scope_id) {
+            removed += 1u32
+        } else {
+            kept.push(s.clone())
+        }
+    }
+    store.sessions = kept
+    removed
+}
+
+pub fn BloodStubStore.dispose_scope_for_session(
+    mut store: BloodStubStore,
+    owner_user_id: str,
+    scope_id: str,
+) -> u32 {
+    let kept: Vec<BloodStubSession> = []
+    let removed: u32 = 0u32
+    for s in store.sessions {
+        if (s.info.scope_id == scope_id && s.owner_user_id == owner_user_id) {
+            removed += 1u32
+        } else {
+            kept.push(s.clone())
+        }
+    }
+    store.sessions = kept
+    removed
+}
+
+pub fn BloodStubStore.dispose_all_for_session(
+    mut store: BloodStubStore,
+    owner_user_id: str,
+) -> u32 {
+    let kept: Vec<BloodStubSession> = []
+    let removed: u32 = 0u32
+    for s in store.sessions {
+        if (s.owner_user_id == owner_user_id) {
             removed += 1u32
         } else {
             kept.push(s.clone())

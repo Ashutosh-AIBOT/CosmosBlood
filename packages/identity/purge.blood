@@ -1,0 +1,185 @@
+namespace cosmos.identity
+
+pub const PURGE_TIMEOUT_MS: u64 = 3000
+pub const PURGE_TIMEOUT_NS: u64 = 3_000_000_000
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum PurgeReason {
+    ScopeSwitch,
+    Logout,
+    SessionRevoked,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PurgeTarget {
+    pub tenant_id: str
+    pub user_id: str
+    pub session_id: str
+    pub prior_scope_id: Option<str> = .None
+    pub next_world_epoch: u64
+    pub reason: PurgeReason
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PurgeReport {
+    pub sse_streams_closed: u64 = 0
+    pub browser_sessions_disposed: u64 = 0
+    pub caches_cleared: u64 = 0
+    pub next_world_epoch: u64
+    pub partial_errors: Vec<str> = []
+}
+
+@derive(Eq, Show)
+pub struct PurgeReaperResult {
+    pub count: u64 = 0
+    pub error: Option<str> = .None
+}
+
+pub fn PurgeReaperResult.ok(count: u64) -> PurgeReaperResult {
+    PurgeReaperResult { count, error: .None }
+}
+
+pub fn PurgeReaperResult.err(count: u64, message: str) -> PurgeReaperResult {
+    PurgeReaperResult { count, error: .Some(message.clone()) }
+}
+
+pub fn bounded_reaper_result(
+    started_ms: u64,
+    finished_ms: u64,
+    timeout_ms: u64,
+    count: u64,
+    timeout_message: str,
+) -> PurgeReaperResult {
+    let elapsed = if (finished_ms >= started_ms) { finished_ms - started_ms } else { 0 }
+    if (elapsed > timeout_ms) {
+        PurgeReaperResult.err(count, timeout_message)
+    } else {
+        PurgeReaperResult.ok(count)
+    }
+}
+
+/// Real wall-clock deadline wait backed by `std.sync.WaitFlag.wait_timeout`.
+pub fn await_reaper_flag(
+    flag: std.sync.WaitFlag,
+    timeout_ns: u64,
+    count: u64,
+    timeout_message: str,
+) -> PurgeReaperResult {
+    if (std.sync.WaitFlag.wait_timeout(flag, timeout_ns)) {
+        PurgeReaperResult.ok(count)
+    } else {
+        PurgeReaperResult.err(0, timeout_message)
+    }
+}
+
+pub fn purge_target_key(target: PurgeTarget) -> str {
+    let key = target.tenant_id.clone()
+    key.push("|")
+    key.push(target.session_id)
+    key.push("|")
+    match target.prior_scope_id {
+        .Some(scope_id) => key.push(scope_id)
+        .None => key.push("*")
+    }
+    key.push("|")
+    key.push("${target.next_world_epoch}")
+    key
+}
+
+pub fn purge_target_valid(target: PurgeTarget) -> bool {
+    !target.tenant_id.trim().is_empty()
+        && !target.user_id.trim().is_empty()
+        && !target.session_id.trim().is_empty()
+}
+
+pub fn append_partial_error(mut report: PurgeReport, err: Option<str>) -> PurgeReport {
+    if (err is .Some(msg)) {
+        if (!msg.trim().is_empty()) {
+            report.partial_errors.push(msg.clone())
+        }
+    }
+    report.clone()
+}
+
+pub fn apply_reaper_result(mut report: PurgeReport, slot: str, res: PurgeReaperResult) -> PurgeReport {
+    if (slot == "sse") {
+        report.sse_streams_closed = res.count
+    } else if (slot == "browser") {
+        report.browser_sessions_disposed = res.count
+    } else if (slot == "cache") {
+        report.caches_cleared = res.count
+    }
+    append_partial_error(mut report, res.error)
+}
+
+pub fn execute_purge_plan(
+    target: PurgeTarget,
+    sse: PurgeReaperResult,
+    browser: PurgeReaperResult,
+    cache: PurgeReaperResult,
+) -> PurgeReport fails { cosmos.contracts.AppError } {
+    if (!purge_target_valid(target)) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "missing_auth_context", "sign_in_again")
+    }
+    let report = PurgeReport { next_world_epoch: target.next_world_epoch }
+    let report = apply_reaper_result(mut report, "sse", sse)
+    let report = apply_reaper_result(mut report, "browser", browser)
+    let report = apply_reaper_result(mut report, "cache", cache)
+    report
+}
+
+pub struct ScopePurgeLedger {
+    pub in_flight: Vec<str> = []
+    pub completed: Vec<str> = []
+}
+
+pub fn ScopePurgeLedger.new() -> ScopePurgeLedger {
+    ScopePurgeLedger {}
+}
+
+pub fn ScopePurgeLedger.begin(mut ledger: ScopePurgeLedger, key: str) -> (ScopePurgeLedger, bool) {
+    for k in ledger.completed {
+        if (k == key) { return (ledger.clone(), false) }
+    }
+    for k in ledger.in_flight {
+        if (k == key) { return (ledger.clone(), false) }
+    }
+    ledger.in_flight.push(key.clone())
+    (ledger.clone(), true)
+}
+
+pub fn ScopePurgeLedger.finish(mut ledger: ScopePurgeLedger, key: str) -> ScopePurgeLedger {
+    let kept: Vec<str> = []
+    for k in ledger.in_flight {
+        if (k != key) { kept.push(k.clone()) }
+    }
+    ledger.in_flight = kept
+    let already = false
+    for k in ledger.completed {
+        if (k == key) { already = true }
+    }
+    if (!already) {
+        ledger.completed.push(key.clone())
+    }
+    ledger.clone()
+}
+
+/// Clean hook contract for deterministic scope/session teardown.
+pub service ScopePurgeBus {
+    fn register_sse_reaper(reaper: fn(PurgeTarget) -> u64) -> ()
+    fn register_browser_reaper(reaper: fn(PurgeTarget) -> u64) -> ()
+    fn register_cache_reaper(reaper: fn(PurgeTarget) -> u64) -> ()
+    fn execute_purge(target: PurgeTarget) -> PurgeReport fails { cosmos.contracts.AppError }
+}
+
+/// Live coordinator handle; callers execute via `execute_scoped_purge`/runtime wiring.
+pub struct ScopePurgeLive {
+    pub ledger: ScopePurgeLedger = ScopePurgeLedger.new()
+}
+
+pub fn ScopePurgeLive.new() -> ScopePurgeLive {
+    ScopePurgeLive { ledger: ScopePurgeLedger.new() }
+}
+
+
+

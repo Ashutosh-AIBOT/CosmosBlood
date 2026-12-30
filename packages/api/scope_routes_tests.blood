@@ -22,6 +22,12 @@ test "scope route policies enforce least-privilege roles and CSRF" {
     }
     assert sw.required_role == .Viewer && sw.require_csrf
 
+    let .Some(lo) = scope_route_policy("POST", "/api/v1/auth/logout") else {
+        assert false
+        return
+    }
+    assert lo.required_role == .Viewer && lo.require_csrf
+
     let .Some(gr) = scope_route_policy("POST", "/api/v1/scopes/grants") else {
         assert false
         return

@@ -1,0 +1,181 @@
+namespace cosmos.identity
+
+fn mk_target(reason: PurgeReason, prior_scope_id: Option<str>, epoch: u64) -> PurgeTarget {
+    PurgeTarget {
+        tenant_id: "t1",
+        user_id: "u1",
+        session_id: "s1",
+        prior_scope_id: prior_scope_id.clone(),
+        next_world_epoch: epoch,
+        reason,
+    }
+}
+
+test "scope purge executes epoch-first bounded teardown plan" {
+    let target = mk_target(.ScopeSwitch, .Some("/L8/u1"), 7)
+    let report = execute_purge_plan(
+        target,
+        PurgeReaperResult.ok(2),
+        PurgeReaperResult.ok(1),
+        PurgeReaperResult.ok(3),
+    )?
+    assert report.next_world_epoch == 7
+    assert report.sse_streams_closed == 2
+    assert report.browser_sessions_disposed == 1
+    assert report.caches_cleared == 3
+    assert report.partial_errors.len() == 0
+}
+
+test "scope purge records partial errors but keeps teardown counts" {
+    let target = mk_target(.Logout, .None, 9)
+    let report = execute_purge_plan(
+        target,
+        PurgeReaperResult.ok(4),
+        PurgeReaperResult.err(0, "browser_dispose_timeout"),
+        PurgeReaperResult.ok(1),
+    )?
+    assert report.sse_streams_closed == 4
+    assert report.browser_sessions_disposed == 0
+    assert report.caches_cleared == 1
+    assert report.partial_errors.len() == 1
+    assert report.partial_errors[0] == "browser_dispose_timeout"
+}
+
+test "scope purge ledger is idempotent per session/scope/epoch key" {
+    let ledger = ScopePurgeLedger.new()
+    let key = purge_target_key(mk_target(.ScopeSwitch, .Some("/L8/u1/L9/c1"), 10))
+    let (ledger2, first) = ledger.begin(key.clone())
+    let (ledger3, second) = ledger2.begin(key.clone())
+    assert first
+    assert !second
+    let ledger4 = ledger3.finish(key.clone())
+    let (_ledger5, third) = ledger4.begin(key.clone())
+    assert !third
+}
+
+test "ledger plus purge plan compose into idempotent scoped purge" {
+    let ledger = ScopePurgeLedger.new()
+    let target = mk_target(.ScopeSwitch, .Some("/L8/u1"), 20)
+    let key = purge_target_key(target.clone())
+    let (ledger2, first) = ledger.begin(key.clone())
+    assert first
+    let report = execute_purge_plan(
+        target.clone(),
+        PurgeReaperResult.ok(3),
+        PurgeReaperResult.ok(2),
+        PurgeReaperResult.ok(1),
+    )?
+    let ledger3 = ledger2.finish(key.clone())
+    assert report.next_world_epoch == 20
+    assert report.sse_streams_closed == 3
+    assert report.browser_sessions_disposed == 2
+    assert report.caches_cleared == 1
+
+    let (_ledger4, second) = ledger3.begin(key.clone())
+    assert !second
+}
+
+test "scope purge isolates other sessions and scopes by key" {
+    let a = purge_target_key(mk_target(.ScopeSwitch, .Some("/L8/u1"), 11))
+    let b = PurgeTarget {
+        tenant_id: "t1",
+        user_id: "u1",
+        session_id: "s2",
+        prior_scope_id: .Some("/L8/u1"),
+        next_world_epoch: 11,
+        reason: .ScopeSwitch,
+    }
+    let c = mk_target(.ScopeSwitch, .Some("/L8/u1/L9/other"), 11)
+    assert a != purge_target_key(b)
+    assert a != purge_target_key(c)
+}
+
+test "logout full-wipe target has no prior scope" {
+    let target = mk_target(.Logout, .None, 12)
+    let key = purge_target_key(target)
+    assert key.contains("|s1|*|12")
+    assert PURGE_TIMEOUT_MS == 3000
+}
+
+test "double logout is idempotent for same session epoch" {
+    let ledger = ScopePurgeLedger.new()
+    let target = mk_target(.Logout, .None, 33)
+    let key = purge_target_key(target.clone())
+    let (ledger2, first) = ledger.begin(key.clone())
+    assert first
+    let report = execute_purge_plan(
+        target.clone(),
+        PurgeReaperResult.ok(2),
+        PurgeReaperResult.ok(1),
+        PurgeReaperResult.ok(2),
+    )?
+    let ledger3 = ledger2.finish(key.clone())
+    assert report.next_world_epoch == 33
+    assert report.partial_errors.len() == 0
+    assert ledger3.completed.len() == 1
+    assert ledger3.in_flight.len() == 0
+
+    let (_ledger4, second) = ledger3.begin(key.clone())
+    assert !second
+}
+
+test "partial browser disposal failure still purges sse and cache" {
+    let target = mk_target(.Logout, .None, 34)
+    let report = execute_purge_plan(
+        target,
+        PurgeReaperResult.ok(5),
+        PurgeReaperResult.err(0, "browser_dispose_timeout"),
+        PurgeReaperResult.ok(4),
+    )?
+    assert report.sse_streams_closed == 5
+    assert report.browser_sessions_disposed == 0
+    assert report.caches_cleared == 4
+    assert report.partial_errors.len() == 1
+    assert report.partial_errors[0] == "browser_dispose_timeout"
+}
+
+test "bounded reaper marks timeout when elapsed exceeds 3000ms budget" {
+    let ok = bounded_reaper_result(100, 3099, PURGE_TIMEOUT_MS, 2, "browser_dispose_timeout")
+    match ok.error {
+        .Some(_) => assert false
+        .None => assert ok.count == 2
+    }
+    let timed = bounded_reaper_result(100, 4101, PURGE_TIMEOUT_MS, 0, "browser_dispose_timeout")
+    match timed.error {
+        .Some(msg) => assert msg == "browser_dispose_timeout"
+        .None => assert false
+    }
+    assert timed.count == 0
+}
+
+test "purge isolates session A from session B" {
+    let ledger = ScopePurgeLedger.new()
+    let a = mk_target(.Logout, .None, 40)
+    let b = PurgeTarget {
+        tenant_id: "t1",
+        user_id: "u1",
+        session_id: "s2",
+        prior_scope_id: .None,
+        next_world_epoch: 40,
+        reason: .Logout,
+    }
+    let key_a = purge_target_key(a.clone())
+    let key_b = purge_target_key(b.clone())
+    assert key_a != key_b
+
+    let (ledger2, first_a) = ledger.begin(key_a.clone())
+    assert first_a
+    let _report_a = execute_purge_plan(
+        a,
+        PurgeReaperResult.ok(3),
+        PurgeReaperResult.ok(1),
+        PurgeReaperResult.ok(2),
+    )?
+    let ledger3 = ledger2.finish(key_a.clone())
+    assert ledger3.completed.len() == 1
+
+    let (ledger4, first_b) = ledger3.begin(key_b.clone())
+    assert first_b
+    let ledger5 = ledger4.finish(key_b.clone())
+    assert ledger5.completed.len() == 2
+}
