@@ -1,0 +1,189 @@
+namespace cosmos.contracts
+
+/// Canonical browser engine identifiers matching HTTP routes (`"chromium" | "blood"`).
+@derive(Copy, Eq, Show, std.Json)
+pub enum BrowserEngineKind {
+    Chromium
+    Blood
+}
+
+pub fn BrowserEngineKind.as_wire(k: BrowserEngineKind) -> str {
+    match k {
+        .Chromium => "chromium"
+        .Blood => "blood"
+    }
+}
+
+pub fn BrowserEngineKind.from_wire(raw: str) -> BrowserEngineKind fails { AppError } {
+    match raw.trim() {
+        "chromium" => .Chromium
+        "blood" => .Blood
+        _ => {
+            fail AppError.validation(
+                "invalid browser engine identifier",
+                "use_chromium_or_blood_engine",
+            )
+        }
+    }
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct BrowserCapabilities {
+    pub engine_kind: BrowserEngineKind
+    pub supports_js: bool
+    pub supports_screenshot: bool
+    pub supports_dom_mutation: bool
+    pub supports_axtree: bool
+    pub supports_cookies: bool
+    pub supports_tls_audited: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CreateBrowserSessionReq {
+    pub owner_user_id: str
+    pub scope_id: str
+    pub card_id: Option<str> = .None
+    pub profile_partition: str
+    pub allowed_origins: Vec<str> = []
+    pub viewport_width: u32 = 1280
+    pub viewport_height: u32 = 720
+    pub headless: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BrowserSessionInfo {
+    pub session_id: str
+    pub engine_kind: BrowserEngineKind
+    pub scope_id: str
+    pub current_url: str
+    pub created_at_ms: i64
+    pub last_active_ms: i64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BrowserCookie {
+    pub name: str
+    pub value: str
+    pub domain: str
+    pub path: str
+    pub secure: bool
+    pub http_only: bool
+    pub same_site: str
+    pub expires_epoch_s: Option<i64> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NavigateResult {
+    pub url: str
+    pub status_code: u16
+    pub title: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct SnapshotOpts {
+    pub include_axtree: bool = true
+    pub max_bytes: u64 = 1048576
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DomSnapshotResult {
+    pub url: str
+    pub html: str
+    pub axtree_json: Option<str> = .None
+    pub truncated: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ActionResult {
+    pub ok: bool
+    pub url: str
+    pub detail: str
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct ScreenshotOpts {
+    pub full_page: bool = false
+    pub max_bytes: u64 = 4194304
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScreenshotResult {
+    pub mime_type: str
+    pub bytes_base64: str
+    pub width: u32
+    pub height: u32
+}
+
+@derive(Eq, Show, std.Json)
+pub enum BrowserError {
+    UnsupportedCapability { capability: str, remediation_action: str }
+    DisallowedOrigin { url: str, policy: str }
+    SessionNotFound { session_id: str }
+    TargetChanged { reason: str }
+    NavigationFailed { url: str, reason: str }
+    ElementNotFound { selector: str }
+    Timeout { op: str, timeout_ms: u64 }
+    AdmissionLimitExceeded { limit_name: str, cap_bytes: u64 }
+    TransportClosed { detail: str }
+}
+
+/// Strips query strings, fragments, and userinfo (`user:pass@`) before surfacing URLs in errors.
+pub fn redact_url_for_error(raw: str) -> str {
+    let trimmed = raw.trim()
+    let cut = trimmed.len()
+    if ((trimmed.find("?") catch { NotFound => cut }) < cut) {
+        cut = trimmed.find("?") catch { NotFound => cut }
+    }
+    if ((trimmed.find("#") catch { NotFound => cut }) < cut) {
+        cut = trimmed.find("#") catch { NotFound => cut }
+    }
+    let no_qf = trimmed[0..cut]
+    let sep = no_qf.find("://") catch { NotFound => { return no_qf.clone() } }
+    let after_scheme = sep + 3
+    let rest = no_qf[after_scheme..no_qf.len()]
+    let path_idx = rest.find("/") catch { NotFound => rest.len() }
+    let authority = rest[0..path_idx]
+    let at_idx = authority.find("@") catch { NotFound => { return no_qf.clone() } }
+    let host_part = authority[(at_idx + 1)..authority.len()]
+    let path_part = rest[path_idx..rest.len()]
+    let out = no_qf[0..after_scheme].clone()
+    out.push("<redacted>@")
+    out.push(host_part)
+    out.push(path_part)
+    out
+}
+
+pub fn BrowserError.to_app_error(err: BrowserError) -> AppError {
+    match err {
+        .UnsupportedCapability { capability, remediation_action } => {
+            let rem = if (remediation_action.trim().is_empty()) { "switch_to_chromium_engine" } else { remediation_action.clone() }
+            AppError.new(.UnsupportedCapability, "unsupported browser capability: $capability", rem)
+        }
+        .DisallowedOrigin { url, policy } => {
+            let safe = redact_url_for_error(url)
+            AppError.new(.Forbidden, "origin denied by policy ($policy): $safe", "add_origin_to_session_allowlist")
+        }
+        .SessionNotFound { session_id } => {
+            AppError.new(.NotFound, "browser session not found: $session_id", "create_browser_session")
+        }
+        .TargetChanged { reason } => {
+            AppError.new(.Conflict, "browser target changed: $reason", "refresh_dom_snapshot_and_retry")
+        }
+        .NavigationFailed { url, reason } => {
+            let safe = redact_url_for_error(url)
+            AppError.new(.UpstreamUnavailable, "navigation failed for $safe: $reason", "verify_url_and_retry_navigation")
+        }
+        .ElementNotFound { selector } => {
+            AppError.new(.NotFound, "browser element not found: $selector", "inspect_dom_snapshot_for_selector")
+        }
+        .Timeout { op, timeout_ms } => {
+            AppError.new(.UpstreamUnavailable, "browser op timed out ($op after ${timeout_ms}ms)", "increase_timeout_or_retry")
+        }
+        .AdmissionLimitExceeded { limit_name, cap_bytes } => {
+            AppError.new(.ResourceLimitExceeded, "browser limit exceeded: $limit_name (cap=$cap_bytes)", "reduce_request_or_viewport_size")
+        }
+        .TransportClosed { detail } => {
+            AppError.new(.UpstreamUnavailable, "browser transport closed: $detail", "recreate_browser_session")
+        }
+    }
+}
