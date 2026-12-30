@@ -1,0 +1,93 @@
+name: CI
+
+on:
+  pull_request:
+    branches: ["main", "day/**"]
+  push:
+    branches: ["main", "day/**"]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BLOOD_JOBS: "2"
+  BLOOD_JOBSERVER_SLOTS: "2"
+  NODE_OPTIONS: "--max-old-space-size=2560"
+
+jobs:
+  static-guards:
+    name: Static Guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run static guard scripts
+        run: |
+          node scripts/check-lines.mjs
+          node scripts/check-tokens.mjs
+          node scripts/check-brand-leaks.mjs
+          node scripts/check-blood-safety.mjs
+          node scripts/check-secrets.mjs
+
+      - name: Run static guard unit tests
+        run: node --test scripts/tests/static_guards.test.mjs
+
+  blood-check-lint:
+    name: Blood Check & Lint
+    needs: static-guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run blood check and lint
+        run: BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check && blood lint
+
+  blood-test:
+    name: Blood Test
+    needs: blood-check-lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Run blood test
+        run: BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test
+
+  frontend-check:
+    name: Frontend Typecheck & Build
+    needs: blood-test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "10"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Typecheck and build frontend
+        run: |
+          if [ ! -f frontend/package.json ]; then
+            echo "frontend/package.json not present yet; skipping frontend check."
+            exit 0
+          fi
+          pnpm install --frozen-lockfile
+          NODE_OPTIONS="--max-old-space-size=2560" pnpm --filter frontend typecheck && pnpm --filter frontend build
