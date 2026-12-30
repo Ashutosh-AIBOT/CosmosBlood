@@ -1,0 +1,151 @@
+namespace cosmos.identity
+
+@derive(Copy, Eq, Ord, Show, std.Json)
+pub enum LayerId {
+    L1,
+    L2,
+    L3,
+    L4,
+    L5,
+    L6,
+    L7,
+    L8,
+    L9,
+    L10,
+    L11,
+    L12,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WorldKind {
+    Earth,
+    VoidPlans,
+    System,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WorkDomain {
+    President,
+    Pm,
+    Dm,
+    Research,
+    Trading,
+    Jobs,
+    Security,
+    Content,
+    General,
+}
+
+@derive(Eq, Show, std.Json)
+pub enum AccessScope {
+    Absolute,
+    Level {
+        level: LayerId
+        scope_id: Option<str>
+        person_id: Option<str>
+        world: Option<WorldKind>
+        label: Option<str>
+    },
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeEntity {
+    pub id: str
+    pub tenant_id: str
+    pub owner_user_id: str
+    pub level: LayerId
+    pub parent_id: Option<str>
+    pub path_prefix: str
+    pub kind: Option<str>
+    pub title: str
+    pub card_type: Option<str>
+    pub work_domain: Option<WorkDomain>
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LayerMeta {
+    pub level: LayerId
+    pub rank: u8
+    pub name: str
+    pub code: str
+}
+
+pub fn level_rank(l: LayerId) -> u8 {
+    match l {
+        .L1 => 1u8
+        .L2 => 2u8
+        .L3 => 3u8
+        .L4 => 4u8
+        .L5 => 5u8
+        .L6 => 6u8
+        .L7 => 7u8
+        .L8 => 8u8
+        .L9 => 9u8
+        .L10 => 10u8
+        .L11 => 11u8
+        .L12 => 12u8
+    }
+}
+
+pub fn level_code(l: LayerId) -> str {
+    match l {
+        .L1 => "L1"
+        .L2 => "L2"
+        .L3 => "L3"
+        .L4 => "L4"
+        .L5 => "L5"
+        .L6 => "L6"
+        .L7 => "L7"
+        .L8 => "L8"
+        .L9 => "L9"
+        .L10 => "L10"
+        .L11 => "L11"
+        .L12 => "L12"
+    }
+}
+
+pub fn child_level(l: LayerId) -> Option<LayerId> {
+    match l {
+        .L1 => .Some(.L2)
+        .L2 => .Some(.L3)
+        .L3 => .Some(.L4)
+        .L4 => .Some(.L5)
+        .L5 => .Some(.L6)
+        .L6 => .Some(.L7)
+        .L7 => .Some(.L8)
+        .L8 => .Some(.L9)
+        .L9 => .Some(.L10)
+        .L10 => .Some(.L11)
+        .L11 => .Some(.L12)
+        .L12 => .None
+    }
+}
+
+pub fn base_levels() -> Vec<LayerMeta> {
+    [
+        LayerMeta { level: .L1, rank: 1u8, name: "The Void", code: "L1" },
+        LayerMeta { level: .L2, rank: 2u8, name: "Void Instance", code: "L2" },
+        LayerMeta { level: .L3, rank: 3u8, name: "Galaxy", code: "L3" },
+        LayerMeta { level: .L4, rank: 4u8, name: "Spiral Arm", code: "L4" },
+        LayerMeta { level: .L5, rank: 5u8, name: "Star System", code: "L5" },
+        LayerMeta { level: .L6, rank: 6u8, name: "Celestial Body", code: "L6" },
+        LayerMeta { level: .L7, rank: 7u8, name: "Observatory Place", code: "L7" },
+        LayerMeta { level: .L8, rank: 8u8, name: "Identity", code: "L8" },
+        LayerMeta { level: .L9, rank: 9u8, name: "Workspace/Company", code: "L9" },
+        LayerMeta { level: .L10, rank: 10u8, name: "Profile/Account", code: "L10" },
+        LayerMeta { level: .L11, rank: 11u8, name: "Profile Home", code: "L11" },
+        LayerMeta { level: .L12, rank: 12u8, name: "Project Card", code: "L12" },
+    ]
+}
+
+// Default un-elevated session scope is always L8 (never silent Absolute).
+pub fn default_access_scope(person_id: Option<str>) -> AccessScope {
+    AccessScope.Level {
+        level: .L8,
+        scope_id: .None,
+        person_id: person_id.clone(),
+        world: .None,
+        label: .None,
+    }
+}
