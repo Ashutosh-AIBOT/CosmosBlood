@@ -125,3 +125,36 @@ pub fn all_cli_providers() -> Vec<CliProviderId> {
         .Kilo,
     ]
 }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum LayerId {
+    L1,
+    L2,
+    L3,
+    L4,
+    L5,
+    L6,
+    L7,
+    L8,
+    L9,
+    L10,
+    L11,
+    L12,
+}
+
+pub fn layer_rank(layer: LayerId) -> u8 {
+    match layer {
+        .L1 => 1u8
+        .L2 => 2u8
+        .L3 => 3u8
+        .L4 => 4u8
+        .L5 => 5u8
+        .L6 => 6u8
+        .L7 => 7u8
+        .L8 => 8u8
+        .L9 => 9u8
+        .L10 => 10u8
+        .L11 => 11u8
+        .L12 => 12u8
+    }
+}
