@@ -1,0 +1,186 @@
+namespace cosmos.browser
+
+pub const MAX_BLOOD_FETCH_BYTES: u64 = 8388608  // 8 MiB response cap
+
+@derive(Eq, Show)
+pub struct BloodStubSession {
+    pub info: cosmos.contracts.BrowserSessionInfo
+    pub allowed_origins: Vec<str>
+    pub cookies: Vec<cosmos.contracts.BrowserCookie>
+    pub last_body_len: u64
+}
+
+pub fn blood_adapter_capabilities() -> cosmos.contracts.BrowserCapabilities {
+    cosmos.contracts.BrowserCapabilities {
+        engine_kind: .Blood,
+        supports_js: false,
+        supports_screenshot: false,
+        supports_dom_mutation: false,
+        supports_axtree: false,
+        supports_cookies: true,
+        supports_tls_audited: false,
+    }
+}
+
+pub fn unsupported_switch_to_chromium(capability: str) -> cosmos.contracts.BrowserError {
+    cosmos.contracts.BrowserError.UnsupportedCapability {
+        capability: capability.clone(),
+        remediation_action: "switch_to_chromium",
+    }
+}
+
+pub fn blood_click_unsupported() -> cosmos.contracts.ActionResult fails { cosmos.contracts.BrowserError } {
+    fail unsupported_switch_to_chromium("dom_mutation_click")
+}
+
+pub fn blood_fill_unsupported() -> cosmos.contracts.ActionResult fails { cosmos.contracts.BrowserError } {
+    fail unsupported_switch_to_chromium("dom_mutation_fill")
+}
+
+pub fn blood_screenshot_unsupported() -> cosmos.contracts.ScreenshotResult fails { cosmos.contracts.BrowserError } {
+    fail unsupported_switch_to_chromium("screenshot")
+}
+
+pub fn is_loopback_http_origin(origin: str) -> bool {
+    let lower = std.text.ascii_lower_str(origin.trim())
+    lower.starts_with("http://127.0.0.1")
+        || lower.starts_with("http://localhost")
+        || lower.starts_with("http://[::1]")
+}
+
+@derive(Copy)
+pub struct BloodFetchSecurity {
+    pub has_secret_headers: bool = false
+    pub allow_insecure_local_only: bool = false
+    pub has_audited_tls: bool = false
+}
+
+pub fn validate_blood_fetch_target(
+    url: str,
+    allowed_origins: [str],
+    security: BloodFetchSecurity,
+) -> str fails { cosmos.contracts.BrowserError } {
+    let origin = check_origin_policy(url, allowed_origins)?
+    let lower = std.text.ascii_lower_str(url.trim())
+    if (lower.starts_with("https://") && !security.has_audited_tls) {
+        fail unsupported_switch_to_chromium("audited_tls")
+    }
+    if (lower.starts_with("http://") && security.has_secret_headers && !security.allow_insecure_local_only) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(url),
+            policy: "insecure_secret_fetch_denied",
+        }
+    }
+    if (lower.starts_with("http://") && !is_loopback_http_origin(origin) && !security.allow_insecure_local_only) {
+        fail unsupported_switch_to_chromium("audited_tls")
+    }
+    origin
+}
+
+pub fn check_blood_response_size(body_len: u64) fails { cosmos.contracts.BrowserError } {
+    if (body_len > MAX_BLOOD_FETCH_BYTES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "blood_fetch_response_bytes",
+            cap_bytes: MAX_BLOOD_FETCH_BYTES,
+        }
+    }
+}
+
+pub fn blood_static_snapshot(
+    url: str,
+    body_len: u64,
+) -> CdpDomSnapshotResult fails { cosmos.contracts.BrowserError } {
+    check_blood_response_size(body_len)?
+    let root = CompactDomNode {
+        index: 0u32,
+        parent_index: -1,
+        node_type: 9,
+        node_name: "#document",
+        node_value_length: if (body_len > std.u32.MAX.to_u64()) { std.u32.MAX } else { body_len.to_u32() },
+        attribute_names: [],
+    }
+    CdpDomSnapshotResult {
+        url: url.clone(),
+        title: "",
+        nodes: [root],
+        ax_nodes: [],
+        completeness: SnapshotCompleteness {
+            dom_status: "truncated",
+            axtree_status: "not_requested",
+            cycles_broken: 0u32,
+            excluded_disallowed_origin: 0u32,
+            excluded_fields: ["js_runtime", "html5_parser", "axtree"],
+            retained_bytes: body_len,
+        },
+        evidence_id: .None,
+        truncated_for_delivery: false,
+    }
+}
+
+pub fn should_strip_auth_on_redirect(from_url: str, to_url: str) -> bool fails { cosmos.contracts.BrowserError } {
+    let from_origin = extract_origin(from_url)?
+    let to_origin = extract_origin(to_url)?
+    from_origin != to_origin
+}
+
+pub struct BloodStubStore {
+    pub sessions: Vec<BloodStubSession> = []
+}
+
+pub fn BloodStubStore.new() -> BloodStubStore {
+    BloodStubStore {}
+}
+
+pub fn BloodStubStore.create_session(
+    mut store: BloodStubStore,
+    req: cosmos.contracts.CreateBrowserSessionReq,
+    session_id: str,
+    now_ms: i64,
+) -> cosmos.contracts.BrowserSessionInfo fails { cosmos.contracts.BrowserError } {
+    validate_session_request(req)?
+    let info = cosmos.contracts.BrowserSessionInfo {
+        session_id: session_id.clone(),
+        engine_kind: .Blood,
+        scope_id: req.scope_id.clone(),
+        current_url: "about:blank",
+        created_at_ms: now_ms,
+        last_active_ms: now_ms,
+    }
+    store.sessions.push(BloodStubSession {
+        info: info.clone(),
+        allowed_origins: req.allowed_origins.clone(),
+        cookies: [],
+        last_body_len: 0,
+    })
+    info
+}
+
+pub fn BloodStubStore.set_cookie(
+    mut store: BloodStubStore,
+    session_id: str,
+    move cookie: cosmos.contracts.BrowserCookie,
+) -> bool {
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].info.session_id == session_id) {
+            store.sessions[i].cookies.push(cookie)
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn BloodStubStore.dispose_scope(mut store: BloodStubStore, scope_id: str) -> u32 {
+    let kept: Vec<BloodStubSession> = []
+    let removed: u32 = 0u32
+    for s in store.sessions {
+        if (s.info.scope_id == scope_id) {
+            removed += 1u32
+        } else {
+            kept.push(s.clone())
+        }
+    }
+    store.sessions = kept
+    removed
+}

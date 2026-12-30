@@ -1,0 +1,153 @@
+namespace cosmos.browser
+
+test "blood_adapter_capabilities accurately reports unsupported features and engine kind" {
+    let caps = blood_adapter_capabilities()
+    assert caps.engine_kind == .Blood
+    assert cosmos.contracts.BrowserEngineKind.as_wire(caps.engine_kind) == "blood"
+    assert !caps.supports_js
+    assert !caps.supports_screenshot
+    assert !caps.supports_dom_mutation
+    assert !caps.supports_axtree
+    assert caps.supports_cookies
+    assert !caps.supports_tls_audited
+}
+
+test "click, fill, and screenshot fail with switch_to_chromium" {
+    let c_ok = try { let _r = blood_click_unsupported()?; false } catch {
+        cosmos.contracts.BrowserError.UnsupportedCapability { remediation_action, .. } => {
+            remediation_action == "switch_to_chromium"
+        }
+        cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert c_ok
+
+    let f_ok = try { let _r = blood_fill_unsupported()?; false } catch {
+        cosmos.contracts.BrowserError.UnsupportedCapability { remediation_action, .. } => {
+            remediation_action == "switch_to_chromium"
+        }
+        cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert f_ok
+
+    let s_ok = try { let _r = blood_screenshot_unsupported()?; false } catch {
+        cosmos.contracts.BrowserError.UnsupportedCapability { remediation_action, .. } => {
+            remediation_action == "switch_to_chromium"
+        }
+        cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert s_ok
+}
+
+test "validate_blood_fetch_target refuses unaudited HTTPS and insecure secret HTTP" {
+    let https_refused = try {
+        let _o = validate_blood_fetch_target("https://example.com", ["https://example.com"], BloodFetchSecurity {})?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.UnsupportedCapability { capability, remediation_action } => {
+            capability == "audited_tls" && remediation_action == "switch_to_chromium"
+        }
+        cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert https_refused
+
+    let secret_refused = try {
+        let _o = validate_blood_fetch_target(
+            "http://127.0.0.1:8080/api",
+            ["http://127.0.0.1:8080"],
+            BloodFetchSecurity { has_secret_headers: true },
+        )?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.DisallowedOrigin { policy, .. } => {
+            policy == "insecure_secret_fetch_denied"
+        }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert secret_refused
+
+    assert validate_blood_fetch_target("http://127.0.0.1:8080/ok", ["http://127.0.0.1:8080"], BloodFetchSecurity {})? == "http://127.0.0.1:8080"
+    assert should_strip_auth_on_redirect("http://127.0.0.1:8080/a", "http://127.0.0.1:9090/b")?
+}
+
+test "blood_static_snapshot bounds size and BloodStubStore purges scope cookies" {
+    let snap = blood_static_snapshot("http://127.0.0.1:8080/", 1024)?
+    assert snap.nodes.len() == 1
+    assert snap.completeness.dom_status == "truncated"
+    assert snap.completeness.axtree_status == "not_requested"
+
+    let too_big = try { check_blood_response_size(MAX_BLOOD_FETCH_BYTES + 1)?; false } catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert too_big
+
+    let store = BloodStubStore.new()
+    let req_a = cosmos.contracts.CreateBrowserSessionReq {
+        owner_user_id: "u1",
+        scope_id: "scope-a",
+        profile_partition: "p1",
+        allowed_origins: ["http://127.0.0.1:8080"],
+    }
+    let req_b = cosmos.contracts.CreateBrowserSessionReq {
+        owner_user_id: "u1",
+        scope_id: "scope-b",
+        profile_partition: "p2",
+        allowed_origins: ["http://127.0.0.1:8080"],
+    }
+    let _sa = store.create_session(req_a, "s-a", 1000)?
+    let _sb = store.create_session(req_b, "s-b", 1000)?
+    assert store.set_cookie("s-a", cosmos.contracts.BrowserCookie {
+        name: "sid",
+        value: "tok-a",
+        domain: "127.0.0.1",
+        path: "/",
+        secure: false,
+        http_only: true,
+        same_site: "Lax",
+    })
+    assert store.dispose_scope("scope-a") == 1u32
+    assert store.sessions.len() == 1
+    assert store.sessions[0].info.session_id == "s-b"
+}
