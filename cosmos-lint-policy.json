@@ -1,0 +1,16 @@
+{
+  "unwired_export": "deny",
+  "silent_clone": "warn",
+  "trap_guards": {
+    "unchecked_index_in_server": "deny",
+    "unseeded_map_on_untrusted_input": "deny"
+  },
+  "banned_modules": [
+    "crypto.Unaudited",
+    "std.crypto",
+    "pkg/tls",
+    "pkg/jwt"
+  ],
+  "max_source_lines": 300,
+  "max_test_lines": 400
+}

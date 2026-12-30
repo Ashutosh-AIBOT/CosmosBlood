@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+branch="$(git rev-parse --abbrev-ref HEAD)"
+if [[ "$branch" == "main" ]]; then
+  echo "ERROR: Direct commits on 'main' are blocked. Use scripts/worktree-agent.sh." >&2
+  exit 1
+fi
+
+max_source_lines=300
+max_test_lines=400
+
+while IFS= read -r file; do
+  [[ -z "$file" || ! -f "$file" ]] && continue
+  lines="$(wc -l < "$file" | tr -d ' ')"
+
+  case "$file" in
+    *.test.*|*_test.*|*/tests/*|tests/*)
+      if (( lines > max_test_lines )); then
+        echo "ERROR: Test file '$file' has $lines lines (max $max_test_lines)." >&2
+        exit 1
+      fi
+      ;;
+    *.blood|*.rs|*.ts|*.tsx|*.js|*.jsx|*.mjs|*.cjs|*.sh|*.css)
+      if (( lines > max_source_lines )); then
+        echo "ERROR: Source file '$file' has $lines lines (max $max_source_lines)." >&2
+        exit 1
+      fi
+      ;;
+  esac
+done < <(git diff --cached --name-only --diff-filter=ACM)
+
+# Guard against accidental secrets in staged additions (never print matched line).
+secret_re='(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)'
+if git diff --cached -U0 -- . ':!.githooks/pre-commit' | grep -E '^\+' | grep -vE '^\+\+\+' | grep -Eq "$secret_re"; then
+  echo "ERROR: Potential secret detected in staged diff. Remove it before committing." >&2
+  exit 1
+fi
+
+exit 0
