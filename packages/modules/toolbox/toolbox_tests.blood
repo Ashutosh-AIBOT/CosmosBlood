@@ -1,0 +1,105 @@
+namespace cosmos.modules.toolbox
+
+fn sample_state() -> ToolboxScopeState {
+    ToolboxScopeState {
+        tenant_id: "t1",
+        scope_id: "s1",
+        enabled: true,
+        default_tools: [
+            ToolboxToolState { key: "browser", on: true, inherited: true },
+            ToolboxToolState { key: "host_shell", on: false, inherited: true },
+            ToolboxToolState { key: "web_search", on: true, inherited: true },
+        ],
+        card_overrides: [],
+        indexed_at_ms: 10,
+        catalog: [
+            CatalogEntry { kind: .Api, name: "Weather API", category: "Weather", description: "Forecast data", auth: .Some("none"), https: true, official: false, runs: .None, language: .None },
+            CatalogEntry { kind: .Api, name: "Payments API", category: "Finance", description: "Pay", auth: .Some("key"), https: true, official: false, runs: .None, language: .None },
+            CatalogEntry { kind: .Api, name: "Cat Facts", category: "Weather", description: "Fun cats", auth: .Some("none"), https: false, official: false, runs: .None, language: .None },
+            CatalogEntry { kind: .Mcp, name: "Repo MCP", category: "Dev", description: "Code tools", auth: .None, https: false, official: true, runs: .Some("local"), language: .Some("ts") },
+            CatalogEntry { kind: .Connector, name: "Slack", category: "Chat", description: "Messages", auth: .Some("oauth"), https: true, official: true, runs: .None, language: .None },
+        ],
+    }
+}
+
+fn member_auth() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Member, active_scope_id: "s1", active_level: "L8", session_id: "sess1" }
+}
+
+test "browse clamps limit and returns deterministic ranking" {
+    let state = sample_state()
+    let q = ToolboxBrowseQuery { kind: .Api, query: "weather", category: .None, auth: .None, https_only: false, official_only: false, runs: .None, language: .None, offset: 0, limit: 0 }
+    let r = browse_catalog(state, q)
+    assert r.total == 2
+    assert r.results.len() == 1
+    assert r.results[0].name == "Weather API"
+    assert r.categories.len() == 1
+    assert r.categories[0].category == "Weather"
+    assert r.categories[0].count == 2
+}
+
+test "browse applies kind-specific filters and pagination" {
+    let state = sample_state()
+    let q = ToolboxBrowseQuery { kind: .Api, query: "", category: .Some("weather"), auth: .Some("none"), https_only: true, official_only: false, runs: .None, language: .None, offset: 0, limit: 100000 }
+    let r = browse_catalog(state, q)
+    assert r.total == 1
+    assert r.results[0].name == "Weather API"
+
+    let q2 = ToolboxBrowseQuery { kind: .Api, query: "", category: .None, auth: .None, https_only: false, official_only: false, runs: .None, language: .None, offset: 1, limit: 1 }
+    let r2 = browse_catalog(state, q2)
+    assert r2.results.len() == 1
+    assert r2.total == 3
+}
+
+test "card overrides inherit then override per scope" {
+    let state = sample_state()
+    let view0 = build_view(state, .Some("card-a"))
+    assert view0.enabled == true
+    assert view0.counts.api == 3
+    assert view0.counts.mcp == 1
+    assert view0.counts.connector == 1
+    assert view0.tools[0].key == "browser"
+    assert view0.tools[0].on == true
+    assert view0.tools[0].inherited == true
+
+    let next = apply_settings(state, .None, .Some("card-a"), .Some("browser"), .Some(false), [])?
+    let view = build_view(next, .Some("card-a"))
+    assert view.tools[0].on == false
+    assert view.tools[0].inherited == false
+    let view_other = build_view(next, .Some("card-b"))
+    assert view_other.tools[0].on == true
+    assert view_other.tools[0].inherited == true
+}
+
+test "L12-style denied tool cannot be enabled and scope isolation holds" {
+    let state = sample_state()
+    let denied: Vec<str> = ["browser", "host_shell"]
+    let blocked = match (try { apply_settings(state.clone(), .None, .Some("card-x"), .Some("browser"), .Some(true), denied.view_of())? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Forbidden && err.message == "tool_denied_by_role_policy"
+    }
+    assert blocked
+
+    let wrong_scope = cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Member, active_scope_id: "s-other", active_level: "L8", session_id: "sess1" }
+    let leak = match (try { assert_scope_state_access(wrong_scope, state)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Forbidden
+    }
+    assert leak
+}
+
+test "import rejects oversized payload and supports markdown rows" {
+    let state = sample_state()
+    let md = "| name | category | description | auth | https |\n| --- | --- | --- | --- | --- |\n| GitHub | Dev | Repos | oauth | true |\n"
+    let (next, count) = import_catalog(state, .Api, md)?
+    assert count == 1
+    let view = build_view(next, .None)
+    assert view.counts.api == 1
+    assert view.counts.mcp == 1
+
+    let rejected = match (try { validate_import_size(MAX_IMPORT_BYTES + 1)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .ResourceLimitExceeded
+    }
+    assert rejected
+}

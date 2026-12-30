@@ -1,0 +1,89 @@
+namespace cosmos.api.routes
+
+layer TestRouteCsrfSigner: cosmos.security.CsrfSigner {
+    fn sign_hmac_sha256_hex(secret: std.Redacted<str>, message: str) -> str fails { cosmos.contracts.AppError } {
+        let out = "test-route-hmac:"
+        out.push(message)
+        out.push(":${secret.expose().to_owned().len()}")
+        out
+    }
+}
+
+fn member_auth() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Member, active_scope_id: "s1", active_level: "L8", session_id: "s1" }
+}
+
+fn sample_state() -> cosmos.modules.toolbox.ToolboxScopeState {
+    cosmos.modules.toolbox.ToolboxScopeState {
+        tenant_id: "t1", scope_id: "s1", enabled: true,
+        default_tools: [cosmos.modules.toolbox.ToolboxToolState { key: "browser", on: true, inherited: true }],
+        card_overrides: [], indexed_at_ms: 1, catalog: [],
+    }
+}
+
+test "toolbox route policy roles and csrf" {
+    let .Some(v) = toolbox_route_policy("GET", "/api/v1/toolbox/view") else { assert false; return }
+    assert v.required_role == .Viewer && !v.require_csrf
+    let .Some(b) = toolbox_route_policy("GET", "/api/v1/toolbox/browse") else { assert false; return }
+    assert b.required_role == .Viewer && !b.require_csrf
+    let .Some(s) = toolbox_route_policy("PUT", "/api/v1/toolbox/settings") else { assert false; return }
+    assert s.required_role == .Member && s.require_csrf
+    let .Some(i) = toolbox_route_policy("POST", "/api/v1/toolbox/catalogs/import") else { assert false; return }
+    assert i.required_role == .Admin && i.require_csrf
+}
+
+test "toolbox settings rejects cross-scope stale/mismatched access and role-denied tool" {
+    provide { TestRouteCsrfSigner } {
+        let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+        let auth = member_auth()
+        let state = sample_state()
+        let tok = cosmos.security.mint_csrf_token("s1", secret)?
+        let req = cosmos.api.IncomingRequest {
+            method: "PUT", path: "/api/v1/toolbox/settings",
+            has_session_cookie: true, has_bearer_token: false,
+            csrf_cookie: .Some(tok.clone()), csrf_header: .Some(tok),
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        let body = ToolboxSettingsRequest { enabled: .None, card_id: .Some("c1"), tool_key: .Some("browser"), on: .Some(true) }
+        let denied_tools: Vec<str> = ["browser"]
+        let blocked = match (try { handle_toolbox_settings_put(req, .Some(auth), state, body, denied_tools.view_of(), ["https://app.example.com"], secret)? }) {
+            .Ok(_) => false
+            .Err(err) => err.code == .Forbidden && err.message == "tool_denied_by_role_policy"
+        }
+        assert blocked
+
+        let bad_auth = cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Member, active_scope_id: "s-other", active_level: "L8", session_id: "s1" }
+        let tok2 = cosmos.security.mint_csrf_token("s1", secret)?
+        let req2 = cosmos.api.IncomingRequest {
+            method: "GET", path: "/api/v1/toolbox/view",
+            has_session_cookie: true, has_bearer_token: false,
+            csrf_cookie: .Some(tok2.clone()), csrf_header: .Some(tok2),
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        let cross = match (try { handle_toolbox_view_get(req2, .Some(bad_auth), state, .Some("c1"), ["https://app.example.com"], secret)? }) {
+            .Ok(_) => false
+            .Err(err) => err.code == .Forbidden
+        }
+        assert cross
+    }
+}
+
+test "toolbox import enforces admin role and size admission" {
+    provide { TestRouteCsrfSigner } {
+        let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+        let member = member_auth()
+        let tok = cosmos.security.mint_csrf_token("s1", secret)?
+        let req = cosmos.api.IncomingRequest {
+            method: "POST", path: "/api/v1/toolbox/catalogs/import",
+            has_session_cookie: true, has_bearer_token: false,
+            csrf_cookie: .Some(tok.clone()), csrf_header: .Some(tok),
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        let body = ToolboxImportRequest { kind: cosmos.modules.toolbox.ToolboxKind.Api, markdown_or_json: "[]" }
+        let denied = match (try { handle_toolbox_import_post(req, .Some(member), sample_state(), body, ["https://app.example.com"], secret)? }) {
+            .Ok(_) => false
+            .Err(err) => err.code == .Forbidden
+        }
+        assert denied
+    }
+}
