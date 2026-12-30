@@ -97,6 +97,43 @@ test "logout full-wipe target has no prior scope" {
     assert PURGE_TIMEOUT_MS == 3000
 }
 
+test "double logout is idempotent for same session epoch" {
+    let ledger = ScopePurgeLedger.new()
+    let target = mk_target(.Logout, .None, 33)
+    let key = purge_target_key(target.clone())
+    let (ledger2, first) = ledger.begin(key.clone())
+    assert first
+    let report = execute_purge_plan(
+        target.clone(),
+        PurgeReaperResult.ok(2),
+        PurgeReaperResult.ok(1),
+        PurgeReaperResult.ok(2),
+    )?
+    let ledger3 = ledger2.finish(key.clone())
+    assert report.next_world_epoch == 33
+    assert report.partial_errors.len() == 0
+    assert ledger3.completed.len() == 1
+    assert ledger3.in_flight.len() == 0
+
+    let (_ledger4, second) = ledger3.begin(key.clone())
+    assert !second
+}
+
+test "partial browser disposal failure still purges sse and cache" {
+    let target = mk_target(.Logout, .None, 34)
+    let report = execute_purge_plan(
+        target,
+        PurgeReaperResult.ok(5),
+        PurgeReaperResult.err(0, "browser_dispose_timeout"),
+        PurgeReaperResult.ok(4),
+    )?
+    assert report.sse_streams_closed == 5
+    assert report.browser_sessions_disposed == 0
+    assert report.caches_cleared == 4
+    assert report.partial_errors.len() == 1
+    assert report.partial_errors[0] == "browser_dispose_timeout"
+}
+
 test "bounded reaper marks timeout when elapsed exceeds 3000ms budget" {
     let ok = bounded_reaper_result(100, 3099, PURGE_TIMEOUT_MS, 2, "browser_dispose_timeout")
     match ok.error {
@@ -109,4 +146,36 @@ test "bounded reaper marks timeout when elapsed exceeds 3000ms budget" {
         .None => assert false
     }
     assert timed.count == 0
+}
+
+test "purge isolates session A from session B" {
+    let ledger = ScopePurgeLedger.new()
+    let a = mk_target(.Logout, .None, 40)
+    let b = PurgeTarget {
+        tenant_id: "t1",
+        user_id: "u1",
+        session_id: "s2",
+        prior_scope_id: .None,
+        next_world_epoch: 40,
+        reason: .Logout,
+    }
+    let key_a = purge_target_key(a.clone())
+    let key_b = purge_target_key(b.clone())
+    assert key_a != key_b
+
+    let (ledger2, first_a) = ledger.begin(key_a.clone())
+    assert first_a
+    let _report_a = execute_purge_plan(
+        a,
+        PurgeReaperResult.ok(3),
+        PurgeReaperResult.ok(1),
+        PurgeReaperResult.ok(2),
+    )?
+    let ledger3 = ledger2.finish(key_a.clone())
+    assert ledger3.completed.len() == 1
+
+    let (ledger4, first_b) = ledger3.begin(key_b.clone())
+    assert first_b
+    let ledger5 = ledger4.finish(key_b.clone())
+    assert ledger5.completed.len() == 2
 }
