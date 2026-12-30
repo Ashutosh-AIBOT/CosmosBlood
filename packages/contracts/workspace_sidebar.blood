@@ -1,0 +1,87 @@
+namespace cosmos.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ThreadStatus {
+    New
+    Working
+    NeedsYou
+    Idle
+    Interrupted
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SidebarProjectDto {
+    pub id: str
+    pub title: str
+    pub card_type: str
+    pub scope_level: str
+    pub scope_id: str
+    pub workspace_dir: Option<str> = .None
+    pub powers: Vec<str> = []
+    pub revision: u64 = 1
+    pub updated_at_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThreadSummary {
+    pub id: str
+    pub project_id: str
+    pub parent_thread_id: Option<str> = .None
+    pub forked_from_id: Option<str> = .None
+    pub title: str
+    pub status: ThreadStatus = .New
+    pub pinned: bool = false
+    pub archived: bool = false
+    pub is_default: bool = false
+    pub provider: Option<str> = .None
+    pub model_id: Option<str> = .None
+    pub connection_id: Option<str> = .None
+    pub work_context: Option<str> = .None
+    pub position: i64 = 0
+    pub revision: u64 = 1
+    pub updated_at_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SidebarSectionDto {
+    pub id: str
+    pub scope_key: str
+    pub name: str
+    pub collapsed: bool = false
+    pub position: i64 = 0
+    pub project_ids: Vec<str> = []
+    pub revision: u64 = 1
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SidebarOrderUpdate {
+    pub scope_key: str
+    pub pinned_project_ids: Vec<str> = []
+    pub agent_order: Vec<str> = []
+    pub expected_rev: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DeletePreflight {
+    pub project_id: str
+    pub folder_backed: bool = false
+    pub can_delete_folder: bool = false
+    pub file_count: u64 = 0
+    pub is_git_repo: bool = false
+    pub uncommitted_count: u64 = 0
+    pub active_turn: bool = false
+    pub blocking_workflows: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DeleteProjectReq {
+    pub confirm_title: str
+    pub delete_folder: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThreadReparentReq {
+    pub thread_id: str
+    pub new_parent_id: Option<str> = .None
+    pub expected_rev: u64
+}
