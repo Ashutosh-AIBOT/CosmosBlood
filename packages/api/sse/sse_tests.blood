@@ -1,0 +1,125 @@
+namespace cosmos.api.sse
+
+fn mk_auth(tenant_id: str, session_id: str, scope_id: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: "u1",
+        tenant_id: tenant_id.clone(),
+        role: .Member,
+        active_scope_id: scope_id.clone(),
+        active_level: "L9",
+        session_id: session_id.clone(),
+    }
+}
+
+test "sse coalesces consecutive TurnTextDelta events up to 64 KiB" {
+    provide { std.sys.Random.Fixed } {
+        let q = PendingEvents.new()
+        let i: u64 = 0
+        while (i < 50) {
+            let ev = cosmos.contracts.StreamEnvelope {
+                cursor: i + 1,
+                tenant_id: "t1",
+                scope_id: "/L8/u1",
+                root_thread_id: "r1",
+                thread_id: "th1",
+                kind: .TurnTextDelta,
+                payload_json: "x",
+                timestamp_ms: 1000 + i,
+            }
+            assert q.push_or_resync(ev)
+            i += 1
+        }
+        assert q.items.len() == 1
+        assert q.items[0].cursor == 50
+        assert q.items[0].payload_json.len() == 50
+    }
+}
+
+test "sse emits ResyncRequired when pending queue exceeds 16 MiB" {
+    let big = ""
+    let chunk = ""
+    let j: u64 = 0
+    while (j < 1024) {
+        chunk.push("a")
+        j += 1
+    }
+    let k: u64 = 0
+    while (k < 64) {
+        big.push(chunk)
+        k += 1
+    }
+    // 64 KiB * 257 > 16 MiB
+    let q = PendingEvents.new()
+    let overflowed = false
+    let n: u64 = 0
+    while (n < 258) {
+        let ev = cosmos.contracts.StreamEnvelope {
+            cursor: n + 1,
+            tenant_id: "t1",
+            scope_id: "/L8/u1",
+            root_thread_id: "r1",
+            thread_id: "th1",
+            kind: .TaskUpdated,
+            payload_json: big.clone(),
+            timestamp_ms: n,
+        }
+        if (!q.push_or_resync(ev)) {
+            overflowed = true
+            break
+        }
+        n += 1
+    }
+    assert overflowed
+    assert q.closed_resync
+    assert q.items.len() == 1
+    assert q.items[0].kind == .ResyncRequired
+    assert q.items[0].payload_json.contains("slow_consumer")
+}
+
+test "sse replay, cursor ordering, scope isolation, and close_scope_streams" {
+    provide { std.sys.Random.Fixed } {
+        let hub = SseHubState.new()?
+        let a1 = mk_auth("t1", "s1", "/L8/u1")
+        let a2 = mk_auth("t2", "s2", "/L8/u2")
+        let _c1 = hub.publish(a1, "th1", "r1", .TurnStarted, "{}", 1)?
+        let _c2 = hub.publish(a1, "th1", "r1", .TurnTextDelta, "he", 2)?
+        let _c3 = hub.publish(a1, "th1", "r1", .TurnTextDelta, "llo", 3)?
+        let _c4 = hub.publish(a2, "th9", "r9", .TurnStarted, "{}", 4)?
+
+        let sub1 = hub.subscribe("sub-1", a1, .Some("r1"), .Some(1))?
+        assert sub1.queue.items.len() == 1
+        assert sub1.queue.items[0].cursor == 3
+        assert sub1.queue.items[0].payload_json == "hello"
+
+        let _sub2 = hub.subscribe("sub-2", a2, .None, .None)?
+        let closed = hub.close_scope_streams("t1", "s1", "/L8/u1")
+        assert closed == 1
+        assert hub.subscribers.contains_str("sub-2")
+        assert !hub.subscribers.contains_str("sub-1")
+    }
+}
+
+test "sse parses Last-Event-ID safely and formats required headers" {
+    assert (parse_after_cursor(.Some("42"), .Some("10"))?) == .Some(42)
+    assert (parse_after_cursor(.None, .Some("10"))?) == .Some(10)
+    assert (parse_after_cursor(.None, .None)?).is_none()
+
+    let bad = false
+    let _r = parse_after_cursor(.Some("not-a-number"), .None) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            bad = true
+            .None
+        }
+    }
+    assert bad
+
+    assert sse_initial_frame() == ":connected\n\n"
+    let hdrs = sse_response_headers()
+    assert hdrs.len() == 4
+    let frame = format_sse_frame(cosmos.contracts.StreamEnvelope {
+        cursor: 7, tenant_id: "t1", scope_id: "s1", root_thread_id: "r1", thread_id: "th1",
+        kind: .TurnTextDelta, payload_json: "hi", timestamp_ms: 9,
+    })
+    assert frame == "id: 7\nevent: turn.text_delta\ndata: hi\n\n"
+}

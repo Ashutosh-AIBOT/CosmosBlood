@@ -1,0 +1,149 @@
+namespace cosmos.api.sse
+
+@derive(Eq, Show)
+pub struct Subscriber {
+    pub id: str
+    pub tenant_id: str
+    pub session_id: str
+    pub scope_id: str
+    pub root_thread_id: Option<str> = .None
+    pub queue: PendingEvents
+    pub closed: bool = false
+}
+
+pub struct SseHubState {
+    pub next_cursor: u64 = 1
+    pub replay: Vec<cosmos.contracts.StreamEnvelope> = []
+    pub subscribers: std.SecureMap<str, Subscriber>
+}
+
+pub fn SseHubState.new() -> SseHubState
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let subs: std.SecureMap<str, Subscriber> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "sse_hub_init_failed", "retry_request")
+        }
+    }
+    SseHubState { subscribers: subs }
+}
+
+pub fn envelope_matches_sub(sub: Subscriber, ev: cosmos.contracts.StreamEnvelope) -> bool {
+    if (sub.closed) { return false }
+    if (sub.tenant_id != ev.tenant_id || sub.scope_id != ev.scope_id) { return false }
+    if (sub.root_thread_id is .Some(rt)) {
+        if (ev.root_thread_id != rt) { return false }
+    }
+    true
+}
+
+pub fn SseHubState.oldest_cursor(hub: SseHubState) -> u64 {
+    if (hub.replay.len() == 0) {
+        hub.next_cursor
+    } else {
+        hub.replay[0].cursor
+    }
+}
+
+pub fn SseHubState.publish(
+    mut hub: SseHubState,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+    root_thread_id: str,
+    kind: cosmos.contracts.StreamEventKind,
+    payload_json: str,
+    timestamp_ms: u64,
+) -> u64 fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.active_scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let cursor = hub.next_cursor
+    hub.next_cursor += 1
+    let ev = cosmos.contracts.StreamEnvelope {
+        cursor,
+        tenant_id: auth.tenant_id.clone(),
+        scope_id: auth.active_scope_id.clone(),
+        root_thread_id: root_thread_id.clone(),
+        thread_id: thread_id.clone(),
+        kind,
+        payload_json: payload_json.clone(),
+        timestamp_ms,
+    }
+    if (hub.replay.len() >= REPLAY_RING_CAP) {
+        hub.replay = hub.replay.slice(1, hub.replay.len())
+    }
+    hub.replay.push(ev.clone())
+
+    let keys = hub.subscribers.keys()
+    for k in keys {
+        if (hub.subscribers.get_cloned_str(k) is .Some(sub)) {
+            if (envelope_matches_sub(sub, ev)) {
+                let updated = sub.clone()
+                let ok = updated.queue.push_or_resync(ev)
+                if (!ok) {
+                    updated.closed = true
+                }
+                hub.subscribers.insert(k.clone(), updated)
+            }
+        }
+    }
+    cursor
+}
+
+pub fn SseHubState.subscribe(
+    mut hub: SseHubState,
+    sub_id: str,
+    auth: cosmos.repo.AuthContext,
+    root_thread_id: Option<str>,
+    after_cursor: Option<u64>,
+) -> Subscriber fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.active_scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let sub = Subscriber {
+        id: sub_id.clone(),
+        tenant_id: auth.tenant_id.clone(),
+        session_id: auth.session_id.clone(),
+        scope_id: auth.active_scope_id.clone(),
+        root_thread_id: root_thread_id.clone(),
+        queue: PendingEvents.new(),
+        closed: false,
+    }
+    if (after_cursor is .Some(after)) {
+        let oldest = hub.oldest_cursor()
+        if (hub.replay.len() > 0 && after < oldest - 1) {
+            let resync = make_resync_envelope(hub.next_cursor, auth.tenant_id, auth.active_scope_id, "cursor_evicted", oldest)
+            let _ok = sub.queue.push_or_resync(resync)
+            sub.closed = true
+        } else {
+            for ev in hub.replay {
+                if (ev.cursor > after && envelope_matches_sub(sub, ev)) {
+                    let ok = sub.queue.push_or_resync(ev)
+                    if (!ok) { sub.closed = true }
+                }
+            }
+        }
+    }
+    hub.subscribers.insert(sub_id.clone(), sub.clone())
+    sub
+}
+
+pub fn SseHubState.close_scope_streams(
+    mut hub: SseHubState,
+    tenant_id: str,
+    session_id: str,
+    scope_id: str,
+) -> u64 {
+    let closed_count: u64 = 0
+    let keys = hub.subscribers.keys()
+    for k in keys {
+        if (hub.subscribers.get_cloned_str(k) is .Some(sub)) {
+            if (sub.tenant_id == tenant_id && sub.session_id == session_id && sub.scope_id == scope_id) {
+                let _removed = hub.subscribers.remove(k)
+                closed_count += 1
+            }
+        }
+    }
+    closed_count
+}
