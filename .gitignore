@@ -1,0 +1,24 @@
+# Secrets & local env
+.env
+.env.*
+*.env
+!*.env.example
+auth.json
+.credentials.json
+*.pem
+*.key
+
+# Build & runtime artifacts
+target/
+dist/
+build/
+node_modules/
+*.log
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+.tmp/
+.worktrees/
+playwright-report/
+test-results/
