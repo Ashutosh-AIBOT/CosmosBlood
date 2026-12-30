@@ -14,6 +14,8 @@ permissions:
   contents: read
 
 env:
+  BLOOD_VERSION: "0.0.27"
+  BLOOD_SHA256: "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a"
   BLOOD_JOBS: "2"
   BLOOD_JOBSERVER_SLOTS: "2"
   NODE_OPTIONS: "--max-old-space-size=2560"
@@ -50,8 +52,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install blood v0.0.27 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="/tmp/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          dest="${HOME}/.blood/toolchains/v${BLOOD_VERSION}"
+          mkdir -p "${dest}"
+          curl -fsSL -o "${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${dest}"
+          rm -f "${archive}"
+          blood_bin="$(find "${dest}" -maxdepth 2 -type f -name blood -executable | head -n 1)"
+          test -n "${blood_bin}"
+          echo "$(dirname "${blood_bin}")" >> "${GITHUB_PATH}"
+
       - name: Run blood check and lint
-        run: BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check && blood lint
+        run: |
+          blood --version
+          BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check && blood lint
 
   blood-test:
     name: Blood Test
@@ -61,12 +80,28 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Install blood v0.0.27 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="/tmp/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          dest="${HOME}/.blood/toolchains/v${BLOOD_VERSION}"
+          mkdir -p "${dest}"
+          curl -fsSL -o "${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${dest}"
+          rm -f "${archive}"
+          blood_bin="$(find "${dest}" -maxdepth 2 -type f -name blood -executable | head -n 1)"
+          test -n "${blood_bin}"
+          echo "$(dirname "${blood_bin}")" >> "${GITHUB_PATH}"
+
       - name: Run blood test
         run: BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test
 
   frontend-check:
     name: Frontend Typecheck & Build
     needs: blood-test
+    if: hashFiles('frontend/package.json') != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -85,9 +120,5 @@ jobs:
 
       - name: Typecheck and build frontend
         run: |
-          if [ ! -f frontend/package.json ]; then
-            echo "frontend/package.json not present yet; skipping frontend check."
-            exit 0
-          fi
           pnpm install --frozen-lockfile
           NODE_OPTIONS="--max-old-space-size=2560" pnpm --filter frontend typecheck && pnpm --filter frontend build
