@@ -1,0 +1,163 @@
+namespace cosmos.security
+
+// Explicit TEST-ONLY layers for deterministic unit tests (never for production).
+layer TestPasswordHasher: PasswordHasher {
+    fn hash_password(password: std.Redacted<str>) -> str fails { cosmos.contracts.AppError } {
+        let out = "test-argon2id:"
+        out.push(password.expose().to_owned())
+        out
+    }
+    fn verify_password(password: std.Redacted<str>, phc_hash: str) -> bool fails { cosmos.contracts.AppError } {
+        let expected = "test-argon2id:"
+        expected.push(password.expose().to_owned())
+        let a = std.bytes.of_str(expected)
+        let b = std.bytes.of_str(phc_hash)
+        constant_time_eq(a.view_of(), b.view_of())
+    }
+}
+
+layer TestTokenDigest: TokenDigest {
+    fn sha256_hex(input: str) -> str fails { cosmos.contracts.AppError } {
+        let out = "test-sha256:"
+        out.push(input)
+        out
+    }
+}
+
+test "password policy rejects short and oversized Argon2 DoS passwords" {
+    let too_short = false
+    validate_password_policy(std.Redacted.new("short")) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            too_short = true
+        }
+    }
+    assert too_short
+
+    let long_pw = ""
+    let i: u64 = 0
+    while (i < 257) {
+        long_pw.push("a")
+        i += 1
+    }
+    let too_long = false
+    validate_password_policy(std.Redacted.new(long_pw)) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            too_long = true
+        }
+    }
+    assert too_long
+
+    validate_password_policy(std.Redacted.new("correct horse battery"))?
+}
+
+test "first-run registration assigns Owner and subsequent requires invite" {
+    assert (authorize_registration(RegistrationContext { existing_user_count: 0, open_registration: false, valid_invite: false })?) == .Owner
+    assert (authorize_registration(RegistrationContext { existing_user_count: 1, open_registration: true, valid_invite: false })?) == .Member
+    assert (authorize_registration(RegistrationContext { existing_user_count: 1, open_registration: false, valid_invite: true })?) == .Member
+    let blocked = false
+    let _r = authorize_registration(RegistrationContext { existing_user_count: 1, open_registration: false, valid_invite: false }) catch {
+        cosmos.contracts.AppError { code, message, .. } => {
+            assert code == .Forbidden
+            assert message == "invite_required"
+            blocked = true
+            cosmos.contracts.UserRole.Viewer
+        }
+    }
+    assert blocked
+    let st = build_auth_status(0, false, .None, .None)
+    assert !st.initialized
+    assert st.registration_open
+    assert !st.authenticated
+}
+
+test "generate_session_token, cookies, expiry, and sliding window" {
+    provide { std.sys.Random.Fixed, TestTokenDigest } {
+        let tok = generate_session_token()?
+        assert tok.raw_token.expose().to_owned().len() == 64
+        assert tok.token_hash.expose().to_owned() != tok.raw_token.expose().to_owned()
+        let shown = std.text.show(tok)
+        assert !shown.contains(tok.raw_token.expose().to_owned())
+        assert !shown.contains(tok.csrf_token.expose().to_owned())
+
+        let cookie = build_session_cookie(tok.raw_token, 604800, true)
+        assert cookie.contains("HttpOnly")
+        assert cookie.contains("SameSite=Lax")
+        assert cookie.contains("Path=/")
+        assert cookie.contains("Secure")
+
+        let cleared = build_clear_session_cookie(true)
+        assert cleared.contains("Max-Age=0")
+
+        let now: u64 = 1000000
+        let sess = cosmos.repo.SessionRecord {
+            id: "s1",
+            tenant_id: "t1",
+            user_id: "u1",
+            token_hash: tok.token_hash.expose().to_owned(),
+            expires_at_ms: compute_session_expiry(now),
+            revoked_at_ms: .None,
+        }
+        verify_session_token(tok.raw_token.expose().to_owned(), sess, now + 1000)?
+        assert should_slide_session(now, now + SESSION_SLIDING_AFTER_MS)
+        assert !should_slide_session(now, now + 1000)
+
+        let revoked = cosmos.repo.SessionRecord {
+            id: "s1",
+            tenant_id: "t1",
+            user_id: "u1",
+            token_hash: tok.token_hash.expose().to_owned(),
+            expires_at_ms: compute_session_expiry(now),
+            revoked_at_ms: .Some(now + 500),
+        }
+        let denied = false
+        verify_session_token(tok.raw_token.expose().to_owned(), revoked, now + 1000) catch {
+            cosmos.contracts.AppError { code, message, .. } => {
+                assert code == .Unauthorized
+                assert message == "session_invalid_or_expired"
+                denied = true
+            }
+        }
+        assert denied
+    }
+}
+
+test "verify_password_change validates current password and rotates hash" {
+    provide { TestPasswordHasher } {
+        let initial = PasswordHasher.hash_password(std.Redacted.new("old-strong-password"))?
+        let req = PasswordChangeRequest {
+            current_password: std.Redacted.new("old-strong-password"),
+            new_password: std.Redacted.new("new-stronger-password"),
+        }
+        let rotated = verify_password_change(req, initial)?
+        assert rotated != initial
+        assert PasswordHasher.verify_password(std.Redacted.new("new-stronger-password"), rotated)?
+
+        let bad_req = PasswordChangeRequest {
+            current_password: std.Redacted.new("wrong-current-pass"),
+            new_password: std.Redacted.new("another-strong-pass"),
+        }
+        let rejected = false
+        let _r = verify_password_change(bad_req, initial) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Unauthorized
+                rejected = true
+                ""
+            }
+        }
+        assert rejected
+    }
+}
+
+test "identifier_prefers_email and constant_time_eq behave deterministically" {
+    assert identifier_prefers_email("user@example.com")
+    assert !identifier_prefers_email("ashutosh")
+    let a = std.bytes.of_str("abcdef")
+    let b = std.bytes.of_str("abcdef")
+    let c = std.bytes.of_str("abcdeg")
+    let d = std.bytes.of_str("abc")
+    assert constant_time_eq(a.view_of(), b.view_of())
+    assert !constant_time_eq(a.view_of(), c.view_of())
+    assert !constant_time_eq(a.view_of(), d.view_of())
+}
