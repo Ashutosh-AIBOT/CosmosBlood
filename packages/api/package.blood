@@ -8,5 +8,6 @@ Package {
         Dep { name: "cosmos.repo", caps: [.Clock] }
         Dep { name: "cosmos.security", caps: [.Clock, .Random] }
         Dep { name: "cosmos.identity", caps: [.Clock] }
+        Dep { name: "cosmos.modules", caps: [.Clock, .Random] }
     ]
 }

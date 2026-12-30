@@ -1,0 +1,135 @@
+namespace cosmos.modules.skills
+
+@derive(Eq, Show, std.Json)
+pub struct SkillCandidate {
+    pub id: str
+    pub scope_id: str
+    pub origin_card_id: str
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub trajectory_closed: bool
+    pub fell_back: bool
+    pub verified_runs: u32
+    pub closed_trajectories: u32
+    pub child_card_ids: Vec<str>
+    pub domain_general: bool
+    pub contains_private_person_data: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PromotionChecks {
+    pub has_cue_lesson_evidence: bool
+    pub trajectory_closed: bool
+    pub non_trivial: bool
+    pub no_fallback_regression: bool
+    pub verified_evidence_bar: bool
+    pub no_private_leak: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PromotionGateResult {
+    pub passed: bool
+    pub target_layer: cosmos.contracts.LayerId
+    pub checks: PromotionChecks
+    pub reasons: Vec<str>
+}
+
+pub fn target_requires_generalization(target: cosmos.contracts.LayerId) -> bool {
+    cosmos.contracts.layer_rank(target) <= cosmos.contracts.layer_rank(.L10)
+}
+
+pub fn unique_non_empty_count(items: Vec<str>) -> u32 {
+    let seen: Vec<str> = []
+    let count: u32 = 0
+    for item in items {
+        let v = item.trim()
+        if (v.is_empty()) { continue }
+        let dup = false
+        for s in seen {
+            if (s == v) { dup = true; break }
+        }
+        if (!dup) {
+            seen.push(v.clone())
+            count += 1
+        }
+    }
+    count
+}
+
+fn strip_trailing_punct(s: str) -> str {
+    let t = s.trim().clone()
+    let done = false
+    while (!done) {
+        if (t.ends_with(".") || t.ends_with("!") || t.ends_with("?")) {
+            if (t.len() == 0) { done = true }
+            else { t = t[0..(t.len() - 1)].trim().clone() }
+        } else {
+            done = true
+        }
+    }
+    t
+}
+
+pub fn normalize_lesson(lesson: str) -> str {
+    let lowered = std.text.ascii_lower_str(lesson.trim())
+    strip_trailing_punct(lowered).trim().clone()
+}
+
+pub fn is_trivial_lesson(lesson: str) -> bool {
+    let n = normalize_lesson(lesson)
+    n == "be careful" || n == "try harder" || n == "do better" || n == "check logs" || n == "fix error" || n == "retry again" || n == "pay attention"
+}
+
+pub fn evaluate_promotion_bar(
+    candidate: SkillCandidate,
+    target_layer: cosmos.contracts.LayerId,
+) -> PromotionGateResult {
+    let reasons: Vec<str> = []
+
+    let has_cue_lesson_evidence = candidate.cue.trim().len() >= 8
+        && candidate.lesson.trim().len() >= 12
+        && candidate.evidence.trim().len() >= 8
+    if (!has_cue_lesson_evidence) { reasons.push("gate1_structured_triad_required") }
+
+    let trajectory_closed = candidate.trajectory_closed
+    if (!trajectory_closed) { reasons.push("gate2_trajectory_must_be_closed") }
+
+    let lesson_trim = candidate.lesson.trim()
+    let non_trivial = lesson_trim.len() >= 16 && !is_trivial_lesson(lesson_trim.clone())
+    if (!non_trivial) { reasons.push("gate3_lesson_trivial_or_too_short") }
+
+    let no_fallback_regression = !candidate.fell_back
+    if (!no_fallback_regression) { reasons.push("gate4_fallback_or_regression_detected") }
+
+    let unique_children = unique_non_empty_count(candidate.child_card_ids)
+    let above_l11 = target_requires_generalization(target_layer)
+    let no_private_leak = !above_l11 || !candidate.contains_private_person_data
+    let verified_evidence_bar = if (target_layer == .L11) {
+        candidate.verified_runs >= 1
+    } else if (above_l11) {
+        candidate.domain_general && !candidate.contains_private_person_data && (unique_children >= 2 || candidate.closed_trajectories >= 3)
+    } else {
+        true
+    }
+    if (!verified_evidence_bar) {
+        if (target_layer == .L11) { reasons.push("gate5_verified_runs_required_for_l11") }
+        else { reasons.push("gate5_generalization_or_privacy_bar_failed") }
+    }
+    if (above_l11 && candidate.contains_private_person_data) { reasons.push("gate5_private_person_data_blocked") }
+
+    let passed = has_cue_lesson_evidence && trajectory_closed && non_trivial && no_fallback_regression && verified_evidence_bar && no_private_leak
+    PromotionGateResult {
+        passed,
+        target_layer,
+        checks: PromotionChecks {
+            has_cue_lesson_evidence,
+            trajectory_closed,
+            non_trivial,
+            no_fallback_regression,
+            verified_evidence_bar,
+            no_private_leak,
+        },
+        reasons,
+    }
+}
