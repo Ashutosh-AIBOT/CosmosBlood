@@ -1,0 +1,6 @@
+Package {
+    name: "cosmos.config"
+    src: "."
+    caps: [.Fs, .Env]
+    test_caps: [.Clock, .Random]
+}
