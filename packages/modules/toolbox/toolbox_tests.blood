@@ -74,7 +74,7 @@ test "card overrides inherit then override per scope" {
 test "L12-style denied tool cannot be enabled and scope isolation holds" {
     let state = sample_state()
     let denied: Vec<str> = ["browser", "host_shell"]
-    let blocked = match (try { apply_settings(state.clone(), .None, .Some("card-x"), .Some("browser"), .Some(true), denied.view_of())? }) {
+    let blocked = match (try { apply_settings(state, .None, .Some("card-x"), .Some("browser"), .Some(true), denied.view_of())? }) {
         .Ok(_) => false
         .Err(err) => err.code == .Forbidden && err.message == "tool_denied_by_role_policy"
     }
