@@ -1,0 +1,111 @@
+namespace cosmos.security
+
+layer TestCsrfSigner: CsrfSigner {
+    fn sign_hmac_sha256_hex(secret: std.Redacted<str>, message: str) -> str fails { cosmos.contracts.AppError } {
+        let out = "test-hmac:"
+        out.push(message)
+        out.push(":")
+        let n = secret.expose().to_owned().len()
+        out.push("$n")
+        out
+    }
+}
+
+test "guard RBAC enforces role hierarchy and isolates ExternalMcp tokens" {
+    let owner = cosmos.repo.AuthContext {
+        user_id: "u1", tenant_id: "t1", role: .Owner, active_scope_id: "s1", active_level: "L8", session_id: "sid1",
+    }
+    let viewer = cosmos.repo.AuthContext {
+        user_id: "u2", tenant_id: "t1", role: .Viewer, active_scope_id: "s1", active_level: "L8", session_id: "sid2",
+    }
+    let mcp = cosmos.repo.AuthContext {
+        user_id: "m1", tenant_id: "t1", role: .ExternalMcp, active_scope_id: "s1", active_level: "L12", session_id: "sid3",
+    }
+    check_rbac(owner, .Admin)?
+    check_rbac(viewer, .Viewer)?
+    check_rbac(mcp, .ExternalMcp)?
+
+    let denied_viewer = false
+    check_rbac(viewer, .Member) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .Forbidden
+            denied_viewer = true
+        }
+    }
+    assert denied_viewer
+
+    let denied_mcp = false
+    check_rbac(mcp, .Viewer) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .Forbidden
+            denied_mcp = true
+        }
+    }
+    assert denied_mcp
+}
+
+test "guard CSRF double-submit verifies HMAC-bound cookie and header tokens" {
+    provide { TestCsrfSigner } {
+        let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+        let tok = mint_csrf_token("sess-42", secret)?
+        verify_csrf_double_submit(tok, tok, "sess-42", secret)?
+
+        let wrong_sess = false
+        verify_csrf_double_submit(tok, tok, "sess-99", secret) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Forbidden
+                wrong_sess = true
+            }
+        }
+        assert wrong_sess
+
+        let mismatch = false
+        verify_csrf_double_submit(tok, "forged-token", "sess-42", secret) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Forbidden
+                mismatch = true
+            }
+        }
+        assert mismatch
+    }
+}
+
+test "guard origin and WebSocket origin checks reject forged and wildcard origins" {
+    let trusted = ["https://app.example.com", "http://127.0.0.1:5173"]
+    check_request_origin(.Some("https://app.example.com"), .Some("same-origin"), trusted, true)?
+    check_ws_origin(.Some("tauri://localhost"), trusted, true)?
+    check_ws_origin(.Some("http://127.0.0.1:5173"), trusted, false)?
+
+    let bad_cross = false
+    check_request_origin(.Some("https://app.example.com"), .Some("cross-site"), trusted, true) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .Forbidden
+            bad_cross = true
+        }
+    }
+    assert bad_cross
+
+    let bad_ws = false
+    check_ws_origin(.Some("https://evil.example"), ["*"], false) catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .Forbidden
+            bad_ws = true
+        }
+    }
+    assert bad_ws
+}
+
+test "guard parse_headers_secure uses SipHash SecureMap safely" {
+    provide { std.sys.Random.Fixed } {
+        let headers: Vec<(str, str)> = [
+            ("X-Cosmos-CSRF", "tok-1"),
+            ("Origin", "https://app.example.com"),
+            ("Authorization", "Bearer abc"),
+        ]
+        let parsed = parse_headers_secure(headers.view_of())?
+        assert parsed.get_cloned_str("x-cosmos-csrf") == .Some("tok-1")
+        assert parsed.get_cloned_str("origin") == .Some("https://app.example.com")
+        assert parsed.get_cloned_str("authorization") == .Some("Bearer abc")
+        assert parsed.get_cloned_str("missing").is_none()
+    }
+}
