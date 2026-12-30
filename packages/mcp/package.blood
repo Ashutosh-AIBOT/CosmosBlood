@@ -1,0 +1,9 @@
+Package {
+    name: "cosmos.mcp"
+    src: "."
+    caps: [.Fs, .Clock, .Random]
+    test_caps: [.Fs, .Env, .Clock, .Random]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}

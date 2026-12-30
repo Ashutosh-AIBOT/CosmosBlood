@@ -1,0 +1,137 @@
+namespace cosmos.mcp.evidence
+
+pub const CACHE_DIR_MODE: u16 = 448u16   // 0700
+pub const CACHE_FILE_MODE: u16 = 384u16  // 0600
+
+pub fn is_lowercase_hex64(s: str) -> bool {
+    if (s.len() != 64) {
+        return false
+    }
+    let bs = std.bytes.of_str(s)
+    for b in bs {
+        let is_digit = b >= 48u8 && b <= 57u8
+        let is_hex = b >= 97u8 && b <= 102u8
+        if (!is_digit && !is_hex) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn parse_evidence_hex(evidence_id: str) -> str fails { cosmos.contracts.AppError } {
+    if (!evidence_id.starts_with("ev_") || evidence_id.len() != 67) {
+        fail cosmos.contracts.AppError.validation(
+            "invalid evidence_id format",
+            "provide_ev_sha256_id",
+        )
+    }
+    let hex_view = cosmos.contracts.safe_slice_str(evidence_id, 3, 67)?
+    let hex = hex_view.to_owned()
+    if (!is_lowercase_hex64(hex)) {
+        fail cosmos.contracts.AppError.validation(
+            "evidence_id digest must be 64 lowercase hex chars",
+            "provide_ev_sha256_id",
+        )
+    }
+    hex
+}
+
+pub fn is_path_inside_workspace(cache_dir: str, workspace_root: str) -> bool {
+    let ws = workspace_root.trim()
+    if (ws.is_empty()) {
+        return false
+    }
+    let c = std.path.normalize(cache_dir)
+    let w = std.path.normalize(ws)
+    if (c == w) {
+        return true
+    }
+    let prefix = if (w.ends_with("/")) { w.clone() } else { "${w}/" }
+    c.starts_with(prefix)
+}
+
+pub fn validate_cache_dir(
+    cache_dir: str,
+    workspace_root: str,
+    enforce_mode: bool,
+) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = cache_dir.trim()
+    if (dir.is_empty() || !dir.starts_with("/")) {
+        fail cosmos.contracts.AppError.validation(
+            "cache_dir must be an absolute path",
+            "set_valid_state_root",
+        )
+    }
+    if (is_path_inside_workspace(dir, workspace_root)) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "evidence cache dir must not reside inside workspace root",
+            "move_cache_outside_workspace",
+        )
+    }
+    let exists = std.sys.Fs.exists(dir) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .Forbidden,
+                "failed to check evidence cache dir: ${io_err}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            io_err => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "failed to create evidence cache dir: ${io_err}",
+                    "check_state_root_permissions",
+                )
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .Forbidden,
+                "failed to lstat evidence cache dir: ${io_err}",
+                "use_non_symlink_cache_dir",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "evidence cache dir is a symlink or not a directory",
+            "replace_symlink_with_0700_dir",
+        )
+    }
+    if (enforce_mode && st.mode != 0u16 && (st.mode & 511u16) != CACHE_DIR_MODE) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "evidence cache dir mode must be 0700",
+            "chmod_cache_dir_0700",
+        )
+    }
+}
+
+pub fn check_entry_not_symlink(
+    entry_path: str,
+) -> std.sys.Stat needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let st = std.sys.Fs.lstat(entry_path) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .NotFound,
+                "evidence entry missing: ${io_err}",
+                "refetch_evidence",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "evidence cache entry is a symlink or non-regular file",
+            "remove_unsafe_cache_entry",
+        )
+    }
+    st
+}

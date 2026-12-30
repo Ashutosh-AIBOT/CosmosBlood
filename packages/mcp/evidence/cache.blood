@@ -1,0 +1,180 @@
+namespace cosmos.mcp.evidence
+
+pub const DEFAULT_CACHE_MAX_BYTES: u64 = 268435456   // 256 MiB
+pub const DEFAULT_CACHE_TTL_MS: u64 = 604800000      // 7 days
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum EvidenceConfidence {
+    Observed,
+    Derived,
+    Inferred,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum EvidenceCompletenessState {
+    Captured,
+    NotRequested,
+    Missing,
+    Truncated,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EvidenceRecord {
+    pub evidence_id: str
+    pub tenant_id: str
+    pub scope_key: str
+    pub confidence: EvidenceConfidence
+    pub completeness: EvidenceCompletenessState
+    pub payload_json: str
+    pub created_at_ms: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct EvictionStats {
+    pub ttl_deleted: u64
+    pub lru_deleted: u64
+    pub skipped_renewed: u64
+    pub remaining_bytes: u64
+}
+
+// Pluggable digest service (production binds crypto.awslc.Live; zero banned modules here).
+pub service EvidenceDigest {
+    fn sha256_hex(bytes: [u8]) -> str
+}
+
+// Pure algebraic cache contract implemented by local disk + test backends.
+pub service EvidenceCache {
+    fn put(
+        tenant_id: str,
+        scope_key: str,
+        canonical_payload: str,
+    ) -> EvidenceRecord fails { cosmos.contracts.AppError }
+    fn get(
+        tenant_id: str,
+        scope_key: str,
+        evidence_id: str,
+    ) -> Option<EvidenceRecord> fails { cosmos.contracts.AppError }
+    fn evict_now() -> EvictionStats fails { cosmos.contracts.AppError }
+    fn purge_scope(tenant_id: str, scope_key: str) -> u64 fails { cosmos.contracts.AppError }
+}
+
+pub fn entry_path_for(cache_dir: str, hex_digest: str) -> str {
+    std.path.join(cache_dir, "${hex_digest}.json")
+}
+
+pub struct CachePaths {
+    pub cache_dir: str
+    pub workspace_root: str
+}
+
+pub struct ScopeKey {
+    pub tenant_id: str
+    pub scope_key: str
+}
+
+pub fn put_record_atomic(
+    paths: CachePaths,
+    scope: ScopeKey,
+    canonical_payload: str,
+    confidence: EvidenceConfidence,
+    completeness: EvidenceCompletenessState,
+    now_ms: u64,
+    hex_digest: str,
+) -> EvidenceRecord needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    validate_cache_dir(paths.cache_dir, paths.workspace_root, false)?
+    if (!is_lowercase_hex64(hex_digest)) {
+        fail cosmos.contracts.AppError.validation(
+            "digest must be 64 lowercase hex chars",
+            "provide_valid_sha256_digest",
+        )
+    }
+    let rec = EvidenceRecord {
+        evidence_id: "ev_${hex_digest}",
+        tenant_id: scope.tenant_id.clone(),
+        scope_key: scope.scope_key.clone(),
+        confidence,
+        completeness,
+        payload_json: canonical_payload.clone(),
+        created_at_ms: now_ms,
+    }
+    let encoded = std.json.encode<EvidenceRecord>(rec)
+    let target = entry_path_for(paths.cache_dir, hex_digest)
+    std.sys.Fs.write_atomic(target, std.bytes.of_str(encoded)) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "failed to write evidence cache entry: ${io_err}",
+                "check_cache_disk_space",
+            )
+        }
+    }
+    rec
+}
+
+pub fn get_record_verified(
+    paths: CachePaths,
+    scope: ScopeKey,
+    evidence_id: str,
+    expected_payload_digest: str,
+) -> Option<EvidenceRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    validate_cache_dir(paths.cache_dir, paths.workspace_root, false)?
+    let hex = parse_evidence_hex(evidence_id)?
+    let target = entry_path_for(paths.cache_dir, hex)
+    let exists = std.sys.Fs.exists(target) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .Forbidden,
+                "failed to check evidence entry: ${io_err}",
+                "check_cache_permissions",
+            )
+        }
+    }
+    if (!exists) {
+        return .None
+    }
+    let _st = check_entry_not_symlink(target)?
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(target, DEFAULT_CACHE_MAX_BYTES) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .Forbidden,
+                "failed to read evidence entry safely: ${io_err}",
+                "remove_unsafe_cache_entry",
+            )
+        }
+    }
+    let rec: EvidenceRecord = cosmos.contracts.decode_bounded_json(
+        raw.view_of(),
+        DEFAULT_CACHE_MAX_BYTES,
+    ) catch {
+        cosmos.contracts.AppError { .. } => {
+            let _rm = std.sys.Fs.remove(target) catch {
+                io_err => {
+                    fail cosmos.contracts.AppError.new(
+                        .InternalError,
+                        "failed to unlink corrupt evidence entry: ${io_err}",
+                        "check_cache_permissions",
+                    )
+                }
+            }
+            return .None
+        }
+    }
+    // Verify digest integrity before returning bytes.
+    if (rec.evidence_id != evidence_id || expected_payload_digest != hex) {
+        let _rm = std.sys.Fs.remove(target) catch {
+            io_err => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "failed to unlink tampered evidence entry: ${io_err}",
+                    "check_cache_permissions",
+                )
+            }
+        }
+        return .None
+    }
+    // Cross-tenant / cross-scope cache probing returns .None.
+    if (rec.tenant_id != scope.tenant_id || rec.scope_key != scope.scope_key) {
+        return .None
+    }
+    .Some(rec)
+}

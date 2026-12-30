@@ -1,0 +1,181 @@
+namespace cosmos.mcp.evidence
+
+@derive(Eq, Show)
+pub struct CacheEntryMeta {
+    pub path: str
+    pub size_bytes: u64
+    pub mtime_ns: i64
+}
+
+pub fn stat_mtime_ms(st: std.sys.Stat) -> u64 {
+    if (st.modified.ns <= 0) {
+        return 0
+    }
+    st.modified.ns.to_u64() / 1000000
+}
+
+pub fn collect_entries(
+    cache_dir: str,
+) -> Vec<CacheEntryMeta> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let entries = std.sys.Fs.list(cache_dir) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "failed to list evidence cache dir: ${io_err}",
+                "check_cache_permissions",
+            )
+        }
+    }
+    let out: Vec<CacheEntryMeta> = []
+    for e in entries {
+        if (!e.name.ends_with(".json")) {
+            continue
+        }
+        let full = std.path.join(cache_dir, e.name)
+        let st = std.sys.Fs.lstat(full) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        if (st.kind != .File) {
+            continue
+        }
+        out.push(CacheEntryMeta {
+            path: full,
+            size_bytes: st.len,
+            mtime_ns: st.modified.ns,
+        })
+    }
+    out
+}
+
+pub fn unlink_if_unchanged(
+    entry: CacheEntryMeta,
+    latest_mtime_ns: i64,
+) -> bool needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    // mtime race guard: skip deletion if entry was concurrently renewed.
+    if (latest_mtime_ns > entry.mtime_ns) {
+        return false
+    }
+    std.sys.Fs.remove(entry.path) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "failed to unlink expired evidence entry: ${io_err}",
+                "check_cache_permissions",
+            )
+        }
+    }
+    true
+}
+
+pub fn plan_eviction_counts(
+    entries: [CacheEntryMeta],
+    now_ms: u64,
+    ttl_ms: u64,
+    max_bytes: u64,
+) -> (Vec<CacheEntryMeta>, Vec<CacheEntryMeta>, u64) {
+    let ttl_drop: Vec<CacheEntryMeta> = []
+    let survivors: Vec<CacheEntryMeta> = []
+    let total: u64 = 0
+    for e in entries {
+        let entry_ms: u64 = if (e.mtime_ns <= 0) { 0 } else { e.mtime_ns.to_u64() / 1000000 }
+        let expired = now_ms > entry_ms && (now_ms - entry_ms) > ttl_ms
+        if (expired) {
+            ttl_drop.push(e.clone())
+        } else {
+            survivors.push(e.clone())
+            total = total.saturating_add(e.size_bytes)
+        }
+    }
+    survivors.sort_by(|a, b| {
+        if (a.mtime_ns < b.mtime_ns) {
+            Ordering.Less
+        } else if (a.mtime_ns > b.mtime_ns) {
+            Ordering.Greater
+        } else {
+            Ordering.Equal
+        }
+    })
+    let lru_drop: Vec<CacheEntryMeta> = []
+    let remaining = total
+    for s in survivors {
+        if (remaining <= max_bytes) {
+            break
+        }
+        lru_drop.push(s.clone())
+        remaining = remaining.saturating_sub(s.size_bytes)
+    }
+    (ttl_drop, lru_drop, remaining)
+}
+
+pub fn evict_cache_dir(
+    cache_dir: str,
+    now_ms: u64,
+    ttl_ms: u64,
+    max_bytes: u64,
+) -> EvictionStats needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let entries = collect_entries(cache_dir)?
+    let (ttl_drop, lru_drop, remaining) = plan_eviction_counts(entries, now_ms, ttl_ms, max_bytes)
+    let ttl_deleted: u64 = 0
+    let lru_deleted: u64 = 0
+    let skipped_renewed: u64 = 0
+    for e in ttl_drop {
+        let st = std.sys.Fs.lstat(e.path) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        if (unlink_if_unchanged(e, st.modified.ns)?) {
+            ttl_deleted += 1
+        } else {
+            skipped_renewed += 1
+        }
+    }
+    for e in lru_drop {
+        let st = std.sys.Fs.lstat(e.path) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        if (unlink_if_unchanged(e, st.modified.ns)?) {
+            lru_deleted += 1
+        } else {
+            skipped_renewed += 1
+        }
+    }
+    EvictionStats {
+        ttl_deleted,
+        lru_deleted,
+        skipped_renewed,
+        remaining_bytes: remaining,
+    }
+}
+
+pub fn purge_scope_dir(
+    cache_dir: str,
+    tenant_id: str,
+    scope_key: str,
+) -> u64 needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let entries = collect_entries(cache_dir)?
+    let removed: u64 = 0
+    for e in entries {
+        let raw = std.sys.Fs.read_regular_bounded_nofollow(e.path, DEFAULT_CACHE_MAX_BYTES) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        let rec_opt: Option<EvidenceRecord> = try {
+            .Some(cosmos.contracts.decode_bounded_json<EvidenceRecord>(raw.view_of(), DEFAULT_CACHE_MAX_BYTES)?)
+        } catch {
+            cosmos.contracts.AppError { .. } => .None
+        }
+        if (rec_opt is .Some(rec)) {
+            if (rec.tenant_id == tenant_id && rec.scope_key == scope_key) {
+                std.sys.Fs.remove(e.path) catch {
+                    io_err => {
+                        fail cosmos.contracts.AppError.new(
+                            .InternalError,
+                            "failed to purge scoped evidence: ${io_err}",
+                            "check_cache_permissions",
+                        )
+                    }
+                }
+                removed += 1
+            }
+        }
+    }
+    removed
+}
