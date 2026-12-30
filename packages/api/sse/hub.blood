@@ -116,11 +116,15 @@ pub fn SseHubState.subscribe(
             let resync = make_resync_envelope(hub.next_cursor, auth.tenant_id, auth.active_scope_id, "cursor_evicted", oldest)
             let _ok = sub.queue.push_or_resync(resync)
             sub.closed = true
+            return sub
         } else {
             for ev in hub.replay {
                 if (ev.cursor > after && envelope_matches_sub(sub, ev)) {
                     let ok = sub.queue.push_or_resync(ev)
-                    if (!ok) { sub.closed = true }
+                    if (!ok) {
+                        sub.closed = true
+                        return sub
+                    }
                 }
             }
         }
