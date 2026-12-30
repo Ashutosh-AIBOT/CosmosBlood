@@ -1,0 +1,135 @@
+namespace cosmos.security
+
+@derive(Copy, Eq, Show)
+pub struct GuardPolicy {
+    pub required_role: cosmos.contracts.UserRole
+    pub require_csrf: bool = true
+    pub allow_mcp_token: bool = false
+}
+
+/// Pluggable HMAC-SHA256 signer/verifier boundary.
+/// Production runtime MUST bind an audited `crypto/awslc` HMAC-SHA256 layer.
+pub service CsrfSigner {
+    fn sign_hmac_sha256_hex(secret: std.Redacted<str>, message: str) -> str fails { cosmos.contracts.AppError }
+}
+
+/// Role hierarchy: Owner (4) > Admin (3) > Member (2) > Viewer (1) > ExternalMcp (0).
+pub fn role_rank(role: cosmos.contracts.UserRole) -> u8 {
+    match role {
+        .Owner => 4u8
+        .Admin => 3u8
+        .Member => 2u8
+        .Viewer => 1u8
+        .ExternalMcp => 0u8
+    }
+}
+
+pub fn check_rbac(auth: cosmos.repo.AuthContext, required: cosmos.contracts.UserRole) -> () fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.session_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "missing_auth_context", "sign_in_again")
+    }
+    if (auth.role == .ExternalMcp && required != .ExternalMcp) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "mcp_token_restricted_to_mcp_routes", "use_user_session")
+    }
+    if (role_rank(auth.role) < role_rank(required)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "insufficient_role_privilege", "request_elevated_role")
+    }
+}
+
+pub fn mint_csrf_token(session_id: str, secret: std.Redacted<str>) -> str
+    needs { CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    if (session_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("session_id must not be empty", "sign_in_again")
+    }
+    let msg = "cosmos-csrf-v1:"
+    msg.push(session_id.trim())
+    CsrfSigner.sign_hmac_sha256_hex(secret, msg)?
+}
+
+pub fn verify_csrf_double_submit(
+    cookie_token: str,
+    header_token: str,
+    session_id: str,
+    secret: std.Redacted<str>,
+) -> ()
+    needs { CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let c = cookie_token.trim()
+    let h = header_token.trim()
+    if (c.is_empty() || h.is_empty()) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "missing_csrf_token", "reload_and_retry")
+    }
+    let expected = mint_csrf_token(session_id, secret)?
+    let exp_b = std.bytes.of_str(expected)
+    let c_b = std.bytes.of_str(c)
+    let h_b = std.bytes.of_str(h)
+    if (!constant_time_eq(exp_b.view_of(), c_b.view_of()) || !constant_time_eq(exp_b.view_of(), h_b.view_of())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "invalid_csrf_token", "reload_and_retry")
+    }
+}
+
+pub fn is_state_mutating_method(method: str) -> bool {
+    match std.text.ascii_upper_str(method.trim()) {
+        "POST" | "PUT" | "PATCH" | "DELETE" => true
+        _ => false
+    }
+}
+
+pub fn check_request_origin(
+    origin_hdr: Option<str>,
+    sec_fetch_site: Option<str>,
+    trusted_origins: [str],
+    is_state_mutating: bool,
+) -> () fails { cosmos.contracts.AppError } {
+    if (sec_fetch_site is .Some(site)) {
+        let s = std.text.ascii_lower_str(site.trim())
+        if (s == "cross-site" && is_state_mutating) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "cross_site_request_denied", "verify_trusted_origin")
+        }
+    }
+    if (origin_hdr is .Some(orig)) {
+        let needle = std.text.ascii_lower_str(orig.trim())
+        if (needle.is_empty()) {
+            return
+        }
+        for allowed in trusted_origins {
+            if (std.text.ascii_lower_str(allowed.trim()) == needle) {
+                return
+            }
+        }
+        fail cosmos.contracts.AppError.new(.Forbidden, "untrusted_origin", "verify_trusted_origin")
+    }
+}
+
+/// HashDoS-safe HTTP header parser using SipHash-seeded `std.SecureMap`.
+pub fn parse_headers_secure(raw_headers: [(str, str)]) -> std.SecureMap<str, str>
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let out: std.SecureMap<str, str> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "secure_map_init_failed", "retry_request")
+        }
+    }
+    for pair in raw_headers {
+        let (k, v) = pair
+        let key = std.text.ascii_lower_str(k.trim())
+        if (!key.is_empty()) {
+            out.insert(key, v.trim())
+        }
+    }
+    out
+}
+
+pub fn is_public_route(path: str) -> bool {
+    match path.trim() {
+        "/api/v1/health"
+        | "/api/v1/auth/status"
+        | "/api/v1/auth/login"
+        | "/api/v1/auth/register" => true
+        _ => false
+    }
+}

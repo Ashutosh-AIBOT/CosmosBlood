@@ -1,0 +1,46 @@
+namespace cosmos.api
+
+@derive(Show)
+pub struct IncomingRequest {
+    pub method: str
+    pub path: str
+    pub has_session_cookie: bool
+    pub has_bearer_token: bool
+    pub csrf_cookie: Option<str> = .None
+    pub csrf_header: Option<str> = .None
+    pub origin_hdr: Option<str> = .None
+    pub sec_fetch_site: Option<str> = .None
+}
+
+/// Default-deny HTTP middleware guard combining public allowlist, RBAC, Origin, and CSRF.
+pub fn enforce_guard(
+    req: IncomingRequest,
+    policy: cosmos.security.GuardPolicy,
+    auth: Option<cosmos.repo.AuthContext>,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> ()
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    if (cosmos.security.is_public_route(req.path)) {
+        return
+    }
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    if (ctx.role == .ExternalMcp && !policy.allow_mcp_token) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "mcp_token_restricted_to_mcp_routes", "use_user_session")
+    }
+    cosmos.security.check_rbac(ctx, policy.required_role)?
+
+    let mutating = cosmos.security.is_state_mutating_method(req.method)
+    cosmos.security.check_request_origin(req.origin_hdr, req.sec_fetch_site, trusted_origins, mutating)?
+
+    // Browser cookie requests always enforce double-submit CSRF even if Bearer is also attached.
+    if (mutating && policy.require_csrf && req.has_session_cookie) {
+        let cookie_tok = req.csrf_cookie ?? ""
+        let header_tok = req.csrf_header ?? ""
+        cosmos.security.verify_csrf_double_submit(cookie_tok, header_tok, ctx.session_id, csrf_secret)?
+    }
+}
