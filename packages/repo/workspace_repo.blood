@@ -1,0 +1,159 @@
+namespace cosmos.repo
+
+@derive(Eq, Show, std.Json)
+pub struct ThreadNode {
+    pub id: str
+    pub tenant_id: str
+    pub project_id: str
+    pub title: str
+    pub revision: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TurnRecord {
+    pub id: str
+    pub tenant_id: str
+    pub thread_id: str
+    pub role: str
+    pub body_json: str
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SettingsBlob {
+    pub tenant_id: str
+    pub user_id: str
+    pub section: str
+    pub payload_json: str
+    pub revision: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AccountConnection {
+    pub id: str
+    pub tenant_id: str
+    pub user_id: str
+    pub provider: cosmos.contracts.CliProviderId
+    pub label: str
+    pub status: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultSecretMeta {
+    pub id: str
+    pub tenant_id: str
+    pub key_name: str
+    pub key_version: u32
+    pub updated_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VaultCipherEntry {
+    pub id: str
+    pub tenant_id: str
+    pub key_name: str
+    pub key_version: u32
+    pub ciphertext_b64: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostEvent {
+    pub id: str
+    pub tenant_id: str
+    pub provider: cosmos.contracts.CliProviderId
+    pub micro_usd: u64
+    pub recorded_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostOverview {
+    pub tenant_id: str
+    pub total_micro_usd: u64
+    pub event_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotifDevice {
+    pub id: str
+    pub tenant_id: str
+    pub user_id: str
+    pub channel: str
+    pub enabled: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotifPrefs {
+    pub tenant_id: str
+    pub user_id: str
+    pub digest_enabled: bool
+    pub quiet_hours_json: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AuditEntry {
+    pub id: str
+    pub tenant_id: str
+    pub actor_user_id: str
+    pub action: str
+    pub detail_json: str
+    pub created_at_ms: u64
+}
+
+// 3. ProjectRepo
+pub service ProjectRepo {
+    fn list_projects(auth: AuthContext) -> Vec<ProjectRecord> fails { RepoError }
+    fn create_project(auth: AuthContext, p: ProjectRecord) -> ProjectRecord fails { RepoError }
+    fn delete_project(auth: AuthContext, id: str, expected_rev: u64) -> bool fails { RepoError }
+}
+
+// 4. ThreadRepo
+pub service ThreadRepo {
+    fn list_threads(auth: AuthContext, project_id: str) -> Vec<ThreadNode> fails { RepoError }
+    fn append_turn(auth: AuthContext, turn: TurnRecord) -> TurnRecord fails { RepoError }
+}
+
+// 5. SettingsRepo
+pub service SettingsRepo {
+    fn get_settings(auth: AuthContext, section: str) -> Option<SettingsBlob> fails { RepoError }
+    fn put_settings(
+        auth: AuthContext,
+        section: str,
+        body: str,
+        expected_rev: u64,
+    ) -> u64 fails { RepoError }
+}
+
+// 6. AccountRepo
+pub service AccountRepo {
+    fn list_accounts(auth: AuthContext) -> Vec<AccountConnection> fails { RepoError }
+    fn upsert_account(auth: AuthContext, acc: AccountConnection) -> AccountConnection fails { RepoError }
+}
+
+// 7. VaultRepo
+pub service VaultRepo {
+    fn list_vault_meta(auth: AuthContext) -> Vec<VaultSecretMeta> fails { RepoError }
+    fn put_vault_cipher(auth: AuthContext, entry: VaultCipherEntry) -> str fails { RepoError }
+}
+
+// 8. CostRepo
+pub service CostRepo {
+    fn append_cost_event(auth: AuthContext, ev: CostEvent) -> str fails { RepoError }
+    fn query_cost_overview(auth: AuthContext, from_ms: u64, to_ms: u64) -> CostOverview fails { RepoError }
+}
+
+// 9. ScheduleRepo
+pub service ScheduleRepo {
+    fn claim_schedule_lease(auth: AuthContext, id: str, now_ms: u64, ttl_ms: u64) -> bool fails { RepoError }
+}
+
+// 10. NotifRepo
+pub service NotifRepo {
+    fn list_notif_devices(auth: AuthContext) -> Vec<NotifDevice> fails { RepoError }
+    fn put_notif_prefs(auth: AuthContext, prefs: NotifPrefs) -> bool fails { RepoError }
+}
+
+// 11. AuditLogRepo
+pub service AuditLogRepo {
+    fn append_audit(auth: AuthContext, ev: AuditEntry) -> str fails { RepoError }
+    fn list_audit(auth: AuthContext, limit: u64) -> Vec<AuditEntry> fails { RepoError }
+}

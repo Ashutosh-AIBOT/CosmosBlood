@@ -1,0 +1,214 @@
+namespace cosmos.repo
+
+@derive(Eq, Show)
+pub struct Migration {
+    pub version: u32
+    pub name: str
+    pub sql: str
+}
+
+pub fn migrations() -> Vec<Migration> {
+    [
+        Migration {
+            version: 1u32,
+            name: "V001_core_auth.sql",
+            sql: """
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  applied_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS tenants (
+  id TEXT PRIMARY KEY,
+  slug TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL,
+  password_hash TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at_ms BIGINT NOT NULL,
+  revoked_at_ms BIGINT
+);
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id TEXT PRIMARY KEY,
+  email TEXT NOT NULL,
+  succeeded INTEGER NOT NULL,
+  attempted_at_ms BIGINT NOT NULL
+);
+""",
+        },
+        Migration {
+            version: 2u32,
+            name: "V002_identity_scope.sql",
+            sql: """
+CREATE TABLE IF NOT EXISTS scope_nodes (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  owner_user_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  parent_id TEXT,
+  path_prefix TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  title TEXT NOT NULL,
+  metadata_json TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scope_grants (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS scope_role_policies (
+  tenant_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  level TEXT NOT NULL,
+  permissions_json TEXT NOT NULL,
+  PRIMARY KEY (tenant_id, role, level)
+);
+""",
+        },
+        Migration {
+            version: 3u32,
+            name: "V003_workspace_settings.sql",
+            sql: """
+CREATE TABLE IF NOT EXISTS projects (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  scope_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  revision BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sidebar_sections (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  sort_order INTEGER NOT NULL,
+  collapsed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS threads (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  revision BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  project_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  mode TEXT NOT NULL,
+  split_enabled INTEGER NOT NULL,
+  split_ratio INTEGER NOT NULL,
+  revision BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS app_settings (
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  section TEXT NOT NULL,
+  payload_json TEXT NOT NULL,
+  revision BIGINT NOT NULL,
+  PRIMARY KEY (tenant_id, user_id, section)
+);
+CREATE TABLE IF NOT EXISTS provider_connections (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  label TEXT NOT NULL,
+  status TEXT NOT NULL
+);
+""",
+        },
+        Migration {
+            version: 4u32,
+            name: "V004_modules_logs.sql",
+            sql: """
+CREATE TABLE IF NOT EXISTS vault_entries (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  key_name TEXT NOT NULL,
+  key_version INTEGER NOT NULL,
+  ciphertext_b64 TEXT NOT NULL,
+  updated_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS cost_ledger (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  provider TEXT NOT NULL,
+  micro_usd BIGINT NOT NULL,
+  recorded_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS schedules (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  lease_owner TEXT,
+  lease_until_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS notifications (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  channel TEXT NOT NULL,
+  enabled INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS system_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  actor_user_id TEXT NOT NULL,
+  action TEXT NOT NULL,
+  detail_json TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS card_run_logs (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  card_id TEXT NOT NULL,
+  level TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at_ms BIGINT NOT NULL
+);
+""",
+        },
+    ]
+}
+
+pub fn validate_migration_sql(m: Migration) fails { RepoError } {
+    if (m.name.trim().is_empty() || m.sql.trim().is_empty()) {
+        fail RepoError.ConstraintViolation { detail: "migration name and sql must be non-empty" }
+    }
+    let upper = std.text.ascii_upper_str(m.sql)
+    let forbidden: Vec<str> = [
+        "WITH RECURSIVE",
+        "EXPLAIN",
+        "RIGHT JOIN",
+        "FULL JOIN",
+        "NATURAL JOIN",
+        "JSON_GROUP_ARRAY",
+        "INSERT INTO",
+        "SPLIT_MODE",
+    ]
+    for tok in forbidden {
+        if (upper.contains(tok)) {
+            fail RepoError.ConstraintViolation {
+                detail: "migration '${m.name}' contains forbidden token '${tok}'",
+            }
+        }
+    }
+}
