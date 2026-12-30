@@ -1,0 +1,139 @@
+namespace cosmos.browser
+
+fn valid_png_bytes(width: u32, height: u32) -> Vec<u8> {
+    [
+        0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8,
+        0x49u8, 0x48u8, 0x44u8, 0x52u8,
+        ((width >> 24u32) & 0xffu32).to_u8(),
+        ((width >> 16u32) & 0xffu32).to_u8(),
+        ((width >> 8u32) & 0xffu32).to_u8(),
+        (width & 0xffu32).to_u8(),
+        ((height >> 24u32) & 0xffu32).to_u8(),
+        ((height >> 16u32) & 0xffu32).to_u8(),
+        ((height >> 8u32) & 0xffu32).to_u8(),
+        (height & 0xffu32).to_u8(),
+        8u8,
+        6u8,
+    ]
+}
+
+test "parse_png_ihdr validates signature, chunk, and dimension bounds" {
+    let hdr = parse_png_ihdr(valid_png_bytes(1280u32, 720u32))?
+    assert hdr.width == 1280u32
+    assert hdr.height == 720u32
+    assert hdr.bit_depth == 8u8
+    assert hdr.color_type == 6u8
+
+    let truncated: Vec<u8> = [0x89u8, 0x50u8, 0x4eu8]
+    let bad_short = try { let _h = parse_png_ihdr(truncated)?; false } catch {
+        cosmos.contracts.BrowserError.NavigationFailed { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert bad_short
+
+    let too_wide = try { let _h = parse_png_ihdr(valid_png_bytes(9000u32, 720u32))?; false } catch {
+        cosmos.contracts.BrowserError.NavigationFailed { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert too_wide
+}
+
+test "verify_capture_result aborts on navigation or viewport shift" {
+    let layout = LayoutMetrics { width: 1280.0, height: 720.0, page_x: 0.0, page_y: 0.0 }
+    let shifted = LayoutMetrics { width: 1295.0, height: 720.0, page_x: 0.0, page_y: 0.0 }
+    assert viewport_matches(layout, LayoutMetrics { width: 1280.5, height: 720.0, page_x: 0.0, page_y: 0.0 })
+    assert !viewport_matches(layout, shifted)
+
+    let nav_race = CaptureAttempt {
+        url: "https://approved.local/page",
+        before_gen: 1,
+        after_gen: 2,
+        before_layout: layout,
+        after_layout: layout,
+        png_bytes: valid_png_bytes(1280u32, 720u32),
+        encoded_base64: "iVBORw0KGgo=",
+        evidence_id: "ev_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        retried_with_clip: false,
+    }
+    let caught_nav = try {
+        let _r = verify_capture_result(nav_race, ["https://approved.local"], CdpScreenshotOpts {})?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.TargetChanged { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert caught_nav
+
+    let vp_race = CaptureAttempt {
+        url: "https://approved.local/page",
+        before_gen: 1,
+        after_gen: 1,
+        before_layout: layout,
+        after_layout: shifted,
+        png_bytes: valid_png_bytes(1280u32, 720u32),
+        encoded_base64: "iVBORw0KGgo=",
+        evidence_id: "ev_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        retried_with_clip: true,
+    }
+    let caught_vp = try {
+        let _r = verify_capture_result(vp_race, ["https://approved.local"], CdpScreenshotOpts {})?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.TargetChanged { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert caught_vp
+}
+
+test "verify_capture_result omits inline_base64 over delivery budget" {
+    let layout = LayoutMetrics { width: 1280.0, height: 720.0, page_x: 0.0, page_y: 0.0 }
+    let attempt = CaptureAttempt {
+        url: "https://approved.local/ok",
+        before_gen: 3,
+        after_gen: 3,
+        before_layout: layout,
+        after_layout: layout,
+        png_bytes: valid_png_bytes(1280u32, 720u32),
+        encoded_base64: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        evidence_id: "ev_cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        retried_with_clip: true,
+    }
+    let res = verify_capture_result(
+        attempt,
+        ["https://approved.local"],
+        CdpScreenshotOpts { inline_budget_bytes: 16 },
+    )?
+    assert res.inline_base64 == .None
+    assert res.retried_with_clip
+    assert res.width == 1280u32
+    assert res.height == 720u32
+}

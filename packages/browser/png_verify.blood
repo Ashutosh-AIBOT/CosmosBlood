@@ -1,0 +1,72 @@
+namespace cosmos.browser
+
+pub const MAX_PNG_DIM: u32 = 8192u32
+pub const MIN_PNG_HEADER_BYTES: u64 = 26
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PngHeaderInfo {
+    pub width: u32
+    pub height: u32
+    pub bit_depth: u8
+    pub color_type: u8
+}
+
+priv fn safe_byte(bytes: [u8], idx: u64) -> u8 fails { cosmos.contracts.BrowserError } {
+    cosmos.contracts.safe_get_elem(bytes, idx) catch {
+        cosmos.contracts.AppError { .. } => {
+            fail cosmos.contracts.BrowserError.NavigationFailed {
+                url: "screenshot",
+                reason: "truncated PNG header",
+            }
+        }
+    }
+}
+
+priv fn read_u32_be(bytes: [u8], offset: u64) -> u32 fails { cosmos.contracts.BrowserError } {
+    let b0 = safe_byte(bytes, offset)?.to_u32()
+    let b1 = safe_byte(bytes, offset + 1)?.to_u32()
+    let b2 = safe_byte(bytes, offset + 2)?.to_u32()
+    let b3 = safe_byte(bytes, offset + 3)?.to_u32()
+    (b0 << 24u32) | (b1 << 16u32) | (b2 << 8u32) | b3
+}
+
+pub fn parse_png_ihdr(bytes: [u8]) -> PngHeaderInfo fails { cosmos.contracts.BrowserError } {
+    if (bytes.len() < MIN_PNG_HEADER_BYTES) {
+        fail cosmos.contracts.BrowserError.NavigationFailed {
+            url: "screenshot",
+            reason: "PNG buffer too short for IHDR",
+        }
+    }
+    let sig: Vec<u8> = [0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8]
+    let i: u64 = 0
+    while (i < 8) {
+        if (safe_byte(bytes, i)? != sig[i]) {
+            fail cosmos.contracts.BrowserError.NavigationFailed {
+                url: "screenshot",
+                reason: "invalid PNG magic signature",
+            }
+        }
+        i += 1
+    }
+    // Check "IHDR" chunk type at bytes 12..16.
+    if (safe_byte(bytes, 12)? != 0x49u8
+        || safe_byte(bytes, 13)? != 0x48u8
+        || safe_byte(bytes, 14)? != 0x44u8
+        || safe_byte(bytes, 15)? != 0x52u8) {
+        fail cosmos.contracts.BrowserError.NavigationFailed {
+            url: "screenshot",
+            reason: "missing PNG IHDR chunk",
+        }
+    }
+    let width = read_u32_be(bytes, 16)?
+    let height = read_u32_be(bytes, 20)?
+    if (width == 0u32 || height == 0u32 || width > MAX_PNG_DIM || height > MAX_PNG_DIM) {
+        fail cosmos.contracts.BrowserError.NavigationFailed {
+            url: "screenshot",
+            reason: "PNG dimensions out of allowed bounds 1..8192",
+        }
+    }
+    let bit_depth = safe_byte(bytes, 24)?
+    let color_type = safe_byte(bytes, 25)?
+    PngHeaderInfo { width, height, bit_depth, color_type }
+}
