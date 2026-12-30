@@ -1,0 +1,114 @@
+namespace cosmos.repo.pg
+
+test "PgConfig defaults to VerifyFull, test_on_checkout, and Lru stmt cache" {
+    let cfg = PgConfig { url: std.Redacted.new("postgres://app:secret@127.0.0.1:5432/cosmos") }
+    assert cfg.ssl_mode == .VerifyFull
+    assert cfg.test_on_checkout == true
+    assert effective_stmt_cache(cfg) == .Lru
+    let dsn = validate_pg_config(cfg)?
+    assert dsn.host == "127.0.0.1"
+    assert dsn.port == 5432
+    assert dsn.database == "cosmos"
+    assert dsn.is_loopback_ipv4 == true
+    assert !std.text.show(cfg).contains("secret")
+}
+
+test "IPv6 Postgres host is rejected with configure_ipv4_postgres_host" {
+    let cfg = PgConfig { url: std.Redacted.new("postgres://user:pass@[::1]:5432/cosmos") }
+    let rejected = false
+    let _r = validate_pg_config(cfg) catch {
+        cosmos.repo.RepoError.Driver { detail } => {
+            assert detail.contains("configure_ipv4_postgres_host")
+            assert !detail.contains("pass")
+            rejected = true
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. } => {
+            assert false
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+    }
+    assert rejected
+}
+
+test "SslMode.Disable is rejected on non-loopback host and allowed on 127.0.0.1" {
+    let remote = PgConfig {
+        url: std.Redacted.new("postgres://user:pw@db.example.com:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let denied = false
+    let _r = validate_pg_config(remote) catch {
+        cosmos.repo.RepoError.Forbidden { reason } => {
+            assert !reason.contains("pw")
+            denied = true
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => {
+            assert false
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+    }
+    assert denied
+
+    let local = PgConfig {
+        url: std.Redacted.new("postgres://user:pw@127.0.0.1:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let ok = validate_pg_config(local)?
+    assert ok.is_loopback_ipv4 == true
+}
+
+test "PgBouncer compat disables prepared statement cache and redact_dsn strips secrets" {
+    let cfg = PgConfig {
+        url: std.Redacted.new("postgres://admin:topsecret@10.0.0.5:6432/cosmos?sslmode=verify-full"),
+        pgbouncer_compat: true,
+    }
+    assert effective_stmt_cache(cfg) == .Off
+    let safe = redact_dsn(cfg.url.expose().to_owned())
+    assert !safe.contains("topsecret")
+    assert !safe.contains("admin")
+    assert !safe.contains("sslmode")
+    assert safe == "postgres://<redacted>@10.0.0.5:6432/cosmos"
+}
+
+test "positional $N SQL parity and tenant/revision isolation" {
+    assert get_user_pg_sql().contains("WHERE tenant_id = $1 AND id = $2")
+    assert get_card_pg_sql().contains("WHERE tenant_id = $1 AND id = $2")
+    assert list_projects_pg_sql().contains("WHERE tenant_id = $1 AND scope_id = $2")
+    assert upsert_setting_pg_sql().contains("WHERE app_settings.revision = $6")
+    assert prune_system_logs_pg_sql().contains("WHERE tenant_id = $1")
+    assert subtree_scope_pg_sql().contains("LIKE $3 ESCAPE")
+    assert (build_subtree_like_pattern("/L1/t%a_b")?) == "/L1/t\\%a\\_b/%"
+
+    let auth = cosmos.repo.AuthContext {
+        user_id: "u1",
+        tenant_id: "tenant-a",
+        role: .Member,
+        active_scope_id: "s1",
+        active_level: "L8",
+        session_id: "sess1",
+    }
+    assert (assert_pg_tenant_isolation(auth, "tenant-a")?) == "tenant-a"
+    assert (apply_setting_revision(auth, 1, 1)?) == 2
+    let cross = false
+    let _t = assert_pg_tenant_isolation(auth, "tenant-b") catch {
+        cosmos.repo.RepoError.Forbidden { .. } => {
+            cross = true
+            ""
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => {
+            assert false
+            ""
+        }
+    }
+    assert cross
+}

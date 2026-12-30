@@ -1,0 +1,40 @@
+namespace cosmos.repo.pg
+
+/// Prepared Postgres repository query descriptors with positional `$1..$N` tenant predicates.
+pub fn get_user_pg_sql() -> str {
+    "SELECT id, tenant_id, email, display_name, role, password_hash, created_at_ms FROM users WHERE tenant_id = $1 AND id = $2"
+}
+
+pub fn get_card_pg_sql() -> str {
+    "SELECT id, tenant_id, project_id, title, mode, split_enabled, split_ratio, revision FROM cards WHERE tenant_id = $1 AND id = $2"
+}
+
+pub fn list_projects_pg_sql() -> str {
+    "SELECT id, tenant_id, scope_id, title, revision FROM projects WHERE tenant_id = $1 AND scope_id = $2 ORDER BY id ASC"
+}
+
+pub fn upsert_setting_pg_sql() -> str {
+    "INSERT INTO app_settings (tenant_id, user_id, section, payload_json, revision) VALUES ($1, $2, $3, $4, $5) ON CONFLICT(tenant_id, user_id, section) DO UPDATE SET payload_json = EXCLUDED.payload_json, revision = EXCLUDED.revision WHERE app_settings.revision = $6"
+}
+
+pub fn prune_system_logs_pg_sql() -> str {
+    "DELETE FROM system_logs WHERE tenant_id = $1 AND id IN (SELECT id FROM system_logs WHERE tenant_id = $1 AND created_at_ms < $2 ORDER BY created_at_ms ASC LIMIT $3)"
+}
+
+pub fn apply_setting_revision(
+    auth: cosmos.repo.AuthContext,
+    expected_rev: u64,
+    actual_rev: u64,
+) -> u64 fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_authenticated(auth)?
+    cosmos.repo.check_expected_rev(expected_rev, actual_rev)?
+    actual_rev + 1
+}
+
+pub fn assert_pg_tenant_isolation(
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+) -> str fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    auth.tenant_id.clone()
+}
