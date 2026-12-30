@@ -1,0 +1,125 @@
+@layer components {
+  :where(.cosmos-auth-screen) {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    padding: var(--space-4, 16px);
+    background: var(--surface-bg);
+    color: var(--text-primary);
+  }
+
+  :where(.cosmos-auth-card) {
+    width: min(100%, 420px);
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4, 16px);
+    padding: var(--space-6, 24px);
+    border-radius: var(--radius-lg, 12px);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-elevated);
+    box-shadow: var(--shadow-lg);
+  }
+
+  :where(.cosmos-auth-header) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1, 4px);
+  }
+
+  :where(.cosmos-auth-title) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 20px);
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  :where(.cosmos-auth-subtitle) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    color: var(--text-secondary);
+  }
+
+  :where(.cosmos-auth-tabs) {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-1, 4px);
+    padding: 4px;
+    border-radius: var(--radius-md, 8px);
+    background: var(--surface-bg);
+    border: 1px solid var(--border-subtle);
+  }
+
+  :where(.cosmos-auth-tab) {
+    border: 0;
+    border-radius: var(--radius-sm, 6px);
+    padding: 8px 12px;
+    background: transparent;
+    color: var(--text-secondary);
+    cursor: pointer;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+  }
+
+  :where(.cosmos-auth-tab[data-active='true']) {
+    background: var(--surface-elevated);
+    color: var(--text-primary);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-auth-error) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 8px);
+    border: 1px solid var(--status-danger);
+    color: var(--status-danger);
+    background: var(--surface-bg);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+  }
+
+  :where(.cosmos-auth-remediation) {
+    color: var(--text-secondary);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+
+  :where(.cosmos-auth-form) {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3, 12px);
+  }
+
+  :where(.cosmos-auth-label) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    color: var(--text-secondary);
+  }
+
+  :where(.cosmos-auth-input) {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--radius-md, 8px);
+    border: 1px solid var(--border-subtle);
+    background: var(--surface-bg);
+    color: var(--text-primary);
+    font-size: calc(var(--ui-scale, 1) * 14px);
+  }
+
+  :where(.cosmos-auth-submit) {
+    margin-top: var(--space-1, 4px);
+    padding: 10px 14px;
+    border: 0;
+    border-radius: var(--radius-md, 8px);
+    background: var(--accent-primary);
+    color: var(--text-on-accent);
+    font-weight: 600;
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-auth-submit:disabled) {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
+}
