@@ -1,0 +1,160 @@
+namespace cosmos.modules.toolbox
+
+fn contains_ci(hay: str, needle: str) -> bool {
+    if (needle.is_empty()) { return true }
+    std.text.ascii_lower_str(hay).contains(std.text.ascii_lower_str(needle))
+}
+
+fn opt_eq_ci(actual: Option<str>, expected: Option<str>) -> bool {
+    match expected {
+        .None => true
+        .Some(exp) => {
+            let e = normalize_key(exp)
+            if (e.is_empty()) { return true }
+            match actual { .None => false, .Some(a) => normalize_key(a) == e }
+        }
+    }
+}
+
+pub fn validate_kind(kind: ToolboxKind, q_kind: ToolboxKind) -> bool { kind == q_kind }
+
+fn entry_matches(move q: ToolboxBrowseQuery, move e: CatalogEntry) -> bool {
+    if (!validate_kind(e.kind, q.kind)) { return false }
+    if (!contains_ci(e.name, q.query) && !contains_ci(e.description, q.query) && !contains_ci(e.category, q.query)) { return false }
+    if (!opt_eq_ci(.Some(e.category), q.category)) { return false }
+    if (!opt_eq_ci(e.auth, q.auth)) { return false }
+    if (q.https_only && !e.https) { return false }
+    if (q.official_only && !e.official) { return false }
+    if (!opt_eq_ci(e.runs, q.runs)) { return false }
+    if (!opt_eq_ci(e.language, q.language)) { return false }
+    true
+}
+
+fn rank_entry(query: str, move e: CatalogEntry) -> u8 {
+    let q = normalize_key(query)
+    if (q.is_empty()) { return 0u8 }
+    let name = normalize_key(e.name)
+    if (name == q) { return 3u8 }
+    if (name.contains(q)) { return 2u8 }
+    if (normalize_key(e.category).contains(q) || normalize_key(e.description).contains(q)) { return 1u8 }
+    0u8
+}
+
+fn sort_entries(move items_in: Vec<CatalogEntry>, query: str) -> Vec<CatalogEntry> {
+    let items = items_in
+    let i: u64 = 1
+    while (i < items.len()) {
+        let key = items[i].clone()
+        let key_rank = rank_entry(query, key.clone())
+        let j: u64 = i
+        while (j > 0) {
+            let prev = items[j - 1].clone()
+            let prev_rank = rank_entry(query, prev.clone())
+            let swap = if (key_rank > prev_rank) { true }
+                else if (key_rank == prev_rank) { normalize_key(key.name) < normalize_key(prev.name) }
+                else { false }
+            if (!swap) { break }
+            items[j] = prev
+            j = j - 1
+        }
+        items[j] = key
+        i = i + 1
+    }
+    items
+}
+
+fn category_counts(items: [CatalogEntry]) -> Vec<CategoryCount> {
+    let out: Vec<CategoryCount> = []
+    for e in items {
+        let cat = e.category.trim()
+        if (cat.is_empty()) { continue }
+        let found = false
+        let i: u64 = 0
+        while (i < out.len()) {
+            if (normalize_key(out[i].category) == normalize_key(cat)) {
+                out[i] = CategoryCount { category: out[i].category.clone(), count: out[i].count + 1 }
+                found = true
+                break
+            }
+            i = i + 1
+        }
+        if (!found) { out.push(CategoryCount { category: cat.clone(), count: 1 }) }
+    }
+    out
+}
+
+pub fn browse_catalog(state: ToolboxScopeState, q: ToolboxBrowseQuery) -> BrowseResult {
+    let limit = clamp_limit(q.limit)
+    let offset = q.offset
+    let matched: Vec<CatalogEntry> = []
+    for e in state.catalog {
+        if (entry_matches(q.clone(), e.clone())) { matched.push(e.clone()) }
+    }
+    let sorted = sort_entries(matched, q.query)
+    let cats = category_counts(sorted.view_of())
+    let total = sorted.len()
+    let out: Vec<CatalogEntry> = []
+    let idx: u64 = 0
+    let start = offset.to_u64()
+    let end = start + (limit.to_u64())
+    for e in sorted {
+        if (idx >= start && idx < end) { out.push(e.clone()) }
+        idx = idx + 1
+        if (idx >= end) { break }
+    }
+    BrowseResult { indexed_at_ms: state.indexed_at_ms, total, categories: cats, results: out }
+}
+
+fn parse_json_catalog(kind: ToolboxKind, raw: str) -> Vec<CatalogEntry> fails { cosmos.contracts.AppError } {
+    let entries: Vec<CatalogEntry> = cosmos.contracts.decode_bounded_json(std.bytes.of_str(raw), MAX_IMPORT_BYTES)?
+    let out: Vec<CatalogEntry> = []
+    for e in entries { out.push(CatalogEntry { kind, ..e.clone() }) }
+    out
+}
+
+fn parse_md_line(move kind: ToolboxKind, line: str) -> Option<CatalogEntry> {
+    let t = line.trim()
+    if (!t.starts_with("|")) { return Option<CatalogEntry>.None }
+    if (t.starts_with("|---") || t.starts_with("| ---")) { return Option<CatalogEntry>.None }
+    let raw_parts = t.split("|")
+    let parts: Vec<str> = []
+    for p in raw_parts { parts.push(p.trim()) }
+    if (parts.len() < 5) { return Option<CatalogEntry>.None }
+    let name = parts[1].clone()
+    let category = if (parts.len() > 2) { parts[2].clone() } else { "" }
+    let desc = if (parts.len() > 3) { parts[3].clone() } else { "" }
+    if (name.is_empty() || normalize_key(name) == "name") { return Option<CatalogEntry>.None }
+    let auth = if (parts.len() > 4 && !parts[4].trim().is_empty()) { Option<str>.Some(parts[4].trim()) } else { Option<str>.None }
+    let flag = if (parts.len() > 5) { normalize_key(parts[5].trim()) } else { "" }
+    let https = flag == "true" || flag == "yes" || flag == "https"
+    let official = https || flag == "official"
+    Option<CatalogEntry>.Some(CatalogEntry { kind, name, category, description: desc, auth, https, official, runs: Option<str>.None, language: Option<str>.None })
+}
+
+pub fn import_catalog(
+    state: ToolboxScopeState,
+    kind: ToolboxKind,
+    markdown_or_json: str,
+) -> (ToolboxScopeState, u64) fails { cosmos.contracts.AppError } {
+    validate_import_size(markdown_or_json.len())?
+    let trimmed = markdown_or_json.trim()
+    if (trimmed.is_empty()) { fail cosmos.contracts.AppError.validation("import_payload_empty", "provide_catalog_payload") }
+    let imported: Vec<CatalogEntry> = if (trimmed.starts_with("[")) {
+        parse_json_catalog(kind, trimmed)?
+    } else {
+        let out: Vec<CatalogEntry> = []
+        for line in trimmed.split("\n") {
+            let maybe = parse_md_line(kind, line)
+            if (maybe is .Some(e)) { out.push(e) }
+        }
+        out
+    }
+    let next = state.clone()
+    let kept: Vec<CatalogEntry> = []
+    for e in next.catalog { if (e.kind != kind) { kept.push(e.clone()) } }
+    let count = imported.len()
+    for e in imported { kept.push(e.clone()) }
+    next.catalog = kept
+    next.indexed_at_ms = next.indexed_at_ms + 1
+    (next, count)
+}

@@ -1,0 +1,205 @@
+namespace cosmos.modules.toolbox
+
+pub const MAX_IMPORT_BYTES: u64 = 4_194_304
+pub const MAX_BROWSE_LIMIT: u32 = 100
+pub const DEFAULT_BROWSE_LIMIT: u32 = 25
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ToolboxKind { Api, Mcp, Connector }
+
+pub fn kind_key(k: ToolboxKind) -> str {
+    match k { .Api => "api", .Mcp => "mcp", .Connector => "connector" }
+}
+
+pub fn kind_from_str(raw: str) -> Option<ToolboxKind> {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "api" => .Some(.Api), "mcp" => .Some(.Mcp), "connector" => .Some(.Connector), _ => .None
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ToolboxBrowseQuery {
+    pub kind: ToolboxKind
+    pub query: str = ""
+    pub category: Option<str> = .None
+    pub auth: Option<str> = .None
+    pub https_only: bool = false
+    pub official_only: bool = false
+    pub runs: Option<str> = .None
+    pub language: Option<str> = .None
+    pub offset: u32 = 0
+    pub limit: u32 = 25
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ToolboxToolState { pub key: str, pub on: bool, pub inherited: bool }
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct ToolboxCounts { pub api: u64, pub mcp: u64, pub connector: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct ToolboxView { pub enabled: bool, pub counts: ToolboxCounts, pub tools: Vec<ToolboxToolState> }
+
+@derive(Eq, Show, std.Json)
+pub struct CatalogEntry {
+    pub kind: ToolboxKind
+    pub name: str
+    pub category: str
+    pub description: str = ""
+    pub auth: Option<str> = .None
+    pub https: bool = false
+    pub official: bool = false
+    pub runs: Option<str> = .None
+    pub language: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CategoryCount { pub category: str, pub count: u64 }
+
+@derive(Eq, Show, std.Json)
+pub struct BrowseResult {
+    pub indexed_at_ms: u64
+    pub total: u64
+    pub categories: Vec<CategoryCount>
+    pub results: Vec<CatalogEntry>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CardToolOverride { pub tool_key: str, pub on: bool }
+
+@derive(Eq, Show)
+pub struct ToolboxScopeState {
+    pub tenant_id: str
+    pub scope_id: str
+    pub enabled: bool = true
+    pub default_tools: Vec<ToolboxToolState> = []
+    pub card_overrides: Vec<(str, Vec<CardToolOverride>)> = []
+    pub indexed_at_ms: u64 = 0
+    pub catalog: Vec<CatalogEntry> = []
+}
+
+pub fn clamp_limit(limit: u32) -> u32 {
+    if (limit == 0) { return 1 }
+    if (limit > MAX_BROWSE_LIMIT) { return MAX_BROWSE_LIMIT }
+    limit
+}
+
+pub fn normalize_key(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+pub fn validate_import_size(bytes_len: u64) -> () fails { cosmos.contracts.AppError } {
+    if (bytes_len > MAX_IMPORT_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "catalog_import_too_large", "reduce_import_bytes")
+    }
+}
+
+pub fn assert_scope_state_access(auth: cosmos.repo.AuthContext, state: ToolboxScopeState) -> () fails { cosmos.contracts.AppError } {
+    cosmos.repo.assert_scope_match(auth, state.tenant_id, state.scope_id) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+}
+
+fn find_card_overrides(state: ToolboxScopeState, card_id: str) -> Option<Vec<CardToolOverride>> {
+    let needle = card_id.trim()
+    for pair in state.card_overrides {
+        let (cid, ovs) = pair
+        if (cid == needle) { return .Some(ovs.clone()) }
+    }
+    .None
+}
+
+fn override_for(overrides: Option<Vec<CardToolOverride>>, tool_key: str) -> Option<bool> {
+    let .Some(ovs) = overrides else { return .None }
+    let needle = normalize_key(tool_key)
+    for ov in ovs { if (normalize_key(ov.tool_key) == needle) { return .Some(ov.on) } }
+    .None
+}
+
+pub fn counts_for(state: ToolboxScopeState) -> ToolboxCounts {
+    let api: u64 = 0
+    let mcp: u64 = 0
+    let connector: u64 = 0
+    for e in state.catalog {
+        match e.kind { .Api => { api = api + 1 }, .Mcp => { mcp = mcp + 1 }, .Connector => { connector = connector + 1 } }
+    }
+    ToolboxCounts { api, mcp, connector }
+}
+
+pub fn build_view(state: ToolboxScopeState, card_id: Option<str>) -> ToolboxView {
+    let card_ovs = match card_id {
+        .Some(id) => find_card_overrides(state, id),
+        .None => Option<Vec<CardToolOverride>>.None
+    }
+    let tools: Vec<ToolboxToolState> = []
+    for t in state.default_tools {
+        let ov = override_for(card_ovs, t.key)
+        match ov {
+            .Some(on) => { tools.push(ToolboxToolState { key: t.key.clone(), on, inherited: false }) }
+            .None => { tools.push(ToolboxToolState { key: t.key.clone(), on: state.enabled && t.on, inherited: true }) }
+        }
+    }
+    ToolboxView { enabled: state.enabled, counts: counts_for(state), tools }
+}
+
+fn is_denied_tool(tool_key: str, denied_tools: [str]) -> bool {
+    let needle = normalize_key(tool_key)
+    for d in denied_tools { if (normalize_key(d) == needle) { return true } }
+    false
+}
+
+pub fn apply_settings(
+    state: ToolboxScopeState,
+    enabled: Option<bool>,
+    card_id: Option<str>,
+    tool_key: Option<str>,
+    on: Option<bool>,
+    denied_tools: [str],
+) -> ToolboxScopeState fails { cosmos.contracts.AppError } {
+    let next = state.clone()
+    if (enabled is .Some(v)) { next.enabled = v }
+    let .Some(key_raw) = tool_key else { return next }
+    let key = normalize_key(key_raw)
+    if (key.is_empty()) { fail cosmos.contracts.AppError.validation("tool_key must not be empty", "provide_tool_key") }
+    let turn_on = match on { .Some(v) => v, .None => true }
+    if (turn_on && is_denied_tool(key, denied_tools)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tool_denied_by_role_policy", "request_allowed_tool")
+    }
+    match card_id {
+        .None => {
+            let found = false
+            let i: u64 = 0
+            while (i < next.default_tools.len()) {
+                if (normalize_key(next.default_tools[i].key) == key) {
+                    next.default_tools[i] = ToolboxToolState { key: next.default_tools[i].key.clone(), on: turn_on, inherited: true }
+                    found = true
+                    break
+                }
+                i = i + 1
+            }
+            if (!found) { next.default_tools.push(ToolboxToolState { key: key.clone(), on: turn_on, inherited: true }) }
+        }
+        .Some(cid_raw) => {
+            let cid = cid_raw.trim()
+            if (cid.is_empty()) { fail cosmos.contracts.AppError.validation("card_id must not be empty", "provide_card_id") }
+            let card_found = false
+            let i: u64 = 0
+            while (i < next.card_overrides.len()) {
+                let (ecid, ovs) = next.card_overrides[i].clone()
+                if (ecid == cid) {
+                    let ov_found = false
+                    let new_ovs: Vec<CardToolOverride> = []
+                    for ov in ovs {
+                        if (normalize_key(ov.tool_key) == key) { new_ovs.push(CardToolOverride { tool_key: ov.tool_key.clone(), on: turn_on }); ov_found = true }
+                        else { new_ovs.push(ov.clone()) }
+                    }
+                    if (!ov_found) { new_ovs.push(CardToolOverride { tool_key: key.clone(), on: turn_on }) }
+                    next.card_overrides[i] = (ecid, new_ovs)
+                    card_found = true
+                    break
+                }
+                i = i + 1
+            }
+            if (!card_found) { next.card_overrides.push((cid.clone(), [CardToolOverride { tool_key: key.clone(), on: turn_on }])) }
+        }
+    }
+    next
+}
