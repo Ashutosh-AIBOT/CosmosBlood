@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cosmos.local/schemas/api-v1/enums.schema.json",
+  "title": "CosmosSharedEnums",
+  "$defs": {
+    "UserRole": {
+      "type": "string",
+      "enum": [
+        "Owner",
+        "Admin",
+        "Member",
+        "Viewer",
+        "ExternalMcp"
+      ]
+    },
+    "AppMode": {
+      "type": "string",
+      "enum": [
+        "Advanced",
+        "Profile",
+        "Ai",
+        "Settings"
+      ]
+    },
+    "CardMode": {
+      "type": "string",
+      "description": "Independent from split_enabled: Split is a toggle, not a mode.",
+      "enum": [
+        "Normal",
+        "Agent",
+        "System"
+      ]
+    },
+    "SettingsSectionId": {
+      "type": "string",
+      "enum": [
+        "Profile",
+        "Services",
+        "AiAccounts",
+        "Browser",
+        "McpServers",
+        "PluginsSkills",
+        "Secrets",
+        "UsersAccess",
+        "ConnectedServers",
+        "RemoteControl",
+        "Costs",
+        "Notifications",
+        "Chat",
+        "Voice",
+        "Appearance",
+        "About",
+        "SystemMaintenance"
+      ]
+    },
+    "CliProviderId": {
+      "type": "string",
+      "enum": [
+        "Claude",
+        "Codex",
+        "CursorAgent",
+        "Pi",
+        "Muse",
+        "Agy",
+        "Opencode",
+        "Kilo"
+      ]
+    }
+  }
+}

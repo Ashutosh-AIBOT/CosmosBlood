@@ -1,0 +1,255 @@
+namespace cosmos.contracts
+
+test "AppError maps ErrorCode to HTTP status and retryable flags" {
+    let e_val = AppError.new(.ValidationFailed, "bad input", "fix_input")
+    assert e_val.http_status == 400u16
+    assert !e_val.retryable
+    assert e_val.retry_after_ms == .None
+
+    let e_unauth = AppError.new(.Unauthorized, "auth needed", "sign_in")
+    assert e_unauth.http_status == 401u16
+    assert !e_unauth.retryable
+
+    let e_forb = AppError.new(.Forbidden, "denied", "request_access")
+    assert e_forb.http_status == 403u16
+    assert !e_forb.retryable
+
+    let e_nf = AppError.new(.NotFound, "missing", "check_id")
+    assert e_nf.http_status == 404u16
+    assert !e_nf.retryable
+
+    let e_conf = AppError.new(.Conflict, "dup", "reload_state")
+    assert e_conf.http_status == 409u16
+    assert !e_conf.retryable
+
+    let e_rl = AppError.with_retry_after(AppError.new(.RateLimited, "slow down", "retry_later"), 2500)
+    assert e_rl.http_status == 429u16
+    assert e_rl.retryable
+    assert e_rl.retry_after_ms == .Some(2500)
+
+    let e_cap = AppError.new(.UnsupportedCapability, "no cap", "upgrade")
+    assert e_cap.http_status == 501u16
+    assert !e_cap.retryable
+
+    let e_lim = AppError.resource_limit("too big")
+    assert e_lim.http_status == 413u16
+    assert !e_lim.retryable
+    assert e_lim.remediation_action == "reduce_payload_bytes"
+
+    let e_up = AppError.new(.UpstreamUnavailable, "down", "retry_later")
+    assert e_up.http_status == 503u16
+    assert e_up.retryable
+
+    let e_int = AppError.new(.InternalError, "boom", "contact_support")
+    assert e_int.http_status == 500u16
+    assert !e_int.retryable
+}
+
+test "shared enums encode exact expected wire format and round-trip" {
+    assert std.json.encode<ErrorCode>(.ValidationFailed) == "\"ValidationFailed\""
+    assert std.json.encode<ErrorCode>(.ResourceLimitExceeded) == "\"ResourceLimitExceeded\""
+    assert std.json.encode<UserRole>(.Owner) == "\"Owner\""
+    assert std.json.encode<UserRole>(.ExternalMcp) == "\"ExternalMcp\""
+    assert std.json.encode<AppMode>(.Advanced) == "\"Advanced\""
+    assert std.json.encode<AppMode>(.Settings) == "\"Settings\""
+    assert std.json.encode<CardMode>(.Normal) == "\"Normal\""
+    assert std.json.encode<CardMode>(.Agent) == "\"Agent\""
+    assert std.json.encode<CardMode>(.System) == "\"System\""
+
+    let roles: Vec<UserRole> = [.Owner, .Admin, .Member, .Viewer, .ExternalMcp]
+    assert roles.len() == 5
+    for r in roles {
+        let j = std.json.encode<UserRole>(r)
+        let back: UserRole = decode_bounded_json(std.bytes.of_str(j), DEFAULT_MAX_JSON_BYTES)?
+        assert back == r
+    }
+
+    let modes: Vec<AppMode> = [.Advanced, .Profile, .Ai, .Settings]
+    assert modes.len() == 4
+    for m in modes {
+        let j = std.json.encode<AppMode>(m)
+        let back: AppMode = decode_bounded_json(std.bytes.of_str(j), DEFAULT_MAX_JSON_BYTES)?
+        assert back == m
+    }
+
+    let card_modes: Vec<CardMode> = [.Normal, .Agent, .System]
+    assert card_modes.len() == 3
+    for cm in card_modes {
+        let j = std.json.encode<CardMode>(cm)
+        let back: CardMode = decode_bounded_json(std.bytes.of_str(j), DEFAULT_MAX_JSON_BYTES)?
+        assert back == cm
+    }
+
+    let sections = all_settings_sections()
+    assert sections.len() == 17
+    for s in sections {
+        let j = std.json.encode<SettingsSectionId>(s)
+        let back: SettingsSectionId = decode_bounded_json(std.bytes.of_str(j), DEFAULT_MAX_JSON_BYTES)?
+        assert back == s
+    }
+
+    let clis = all_cli_providers()
+    assert clis.len() == 8
+    for c in clis {
+        let j = std.json.encode<CliProviderId>(c)
+        let back: CliProviderId = decode_bounded_json(std.bytes.of_str(j), DEFAULT_MAX_JSON_BYTES)?
+        assert back == c
+    }
+}
+
+test "ApiEnvelope and PaginatedResult round-trip through JSON" {
+    let ok_env: ApiEnvelope<CardMode> = envelope_ok(.Agent, "req-001")
+    let ok_json = std.json.encode<ApiEnvelope<CardMode>>(ok_env)
+    assert ok_json == "{\"ok\":true,\"data\":\"Agent\",\"error\":null,\"request_id\":\"req-001\"}"
+    let ok_back: ApiEnvelope<CardMode> = decode_bounded_json(std.bytes.of_str(ok_json), DEFAULT_MAX_JSON_BYTES)?
+    assert ok_back == ok_env
+
+    let err_env: ApiEnvelope<CardMode> = envelope_err(AppError.new(.NotFound, "card missing", "check_card_id"), "req-002")
+    let err_json = std.json.encode<ApiEnvelope<CardMode>>(err_env)
+    assert err_json == "{\"ok\":false,\"data\":null,\"error\":{\"code\":\"NotFound\",\"message\":\"card missing\",\"remediation_action\":\"check_card_id\",\"retryable\":false,\"http_status\":404,\"retry_after_ms\":null},\"request_id\":\"req-002\"}"
+    let err_back: ApiEnvelope<CardMode> = decode_bounded_json(std.bytes.of_str(err_json), DEFAULT_MAX_JSON_BYTES)?
+    assert err_back == err_env
+
+    let page: PaginatedResult<CliProviderId> = PaginatedResult {
+        items: [.Claude, .Codex],
+        next_cursor: .Some("cur-2"),
+        total_hint: .Some(8),
+    }
+    let page_json = std.json.encode<PaginatedResult<CliProviderId>>(page)
+    assert page_json == "{\"items\":[\"Claude\",\"Codex\"],\"next_cursor\":\"cur-2\",\"total_hint\":8}"
+    let page_back: PaginatedResult<CliProviderId> = decode_bounded_json(std.bytes.of_str(page_json), DEFAULT_MAX_JSON_BYTES)?
+    assert page_back == page
+}
+
+test "safe_slice_str rejects mid-codepoint UTF-8 and OOB without trapping" {
+    let word = "élan"
+    let first = safe_slice_str(word, 0, 2)?
+    assert first == "é"
+    let rest = safe_slice_str(word, 2, 5)?
+    assert rest == "lan"
+    let empty = safe_slice_str(word, 2, 2)?
+    assert empty == ""
+
+    let _mid = safe_slice_str(word, 0, 1) catch {
+        err => {
+            assert err.code == .ValidationFailed
+            assert err.http_status == 400u16
+            return
+        }
+    }
+    assert false
+}
+
+test "safe_slice_str rejects reversed and out-of-range indices" {
+    let got_rev = try { safe_slice_str("abc", 2, 1)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert got_rev
+
+    let got_oob = try { safe_slice_str("abc", 0, 10)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert got_oob
+}
+
+test "safe_checked_add_u64 rejects overflow without trapping" {
+    assert safe_checked_add_u64(40, 2)? == 42
+    let caught = try { safe_checked_add_u64(std.u64.MAX, 1)?; false } catch {
+        err => { err.code == .ValidationFailed && err.http_status == 400u16 }
+    }
+    assert caught
+}
+
+test "safe_utf8 rejects invalid byte sequences without trapping" {
+    assert safe_utf8(std.bytes.of_str("cosmos-utf8-✓"))? == "cosmos-utf8-✓"
+    let bad1: Vec<u8> = [0xffu8, 0xfeu8]
+    let caught1 = try { safe_utf8(bad1)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert caught1
+    let bad2: Vec<u8> = [0xc3u8]
+    let caught2 = try { safe_utf8(bad2)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert caught2
+}
+
+test "safe_get_elem rejects out-of-bounds access without trapping" {
+    let nums: Vec<u64> = [10, 20, 30]
+    let el = safe_get_elem(nums, 1)?
+    assert el == 20
+    let caught = try { safe_get_elem(nums, 3)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert caught
+    let empty: Vec<u64> = []
+    let caught_empty = try { safe_get_elem(empty, 0)?; false } catch {
+        err => { err.code == .ValidationFailed }
+    }
+    assert caught_empty
+}
+
+test "decode_bounded_json enforces max_bytes before decoding" {
+    let big = std.bytes.of_str("\"0123456789abcdef\"")
+    let caught = try { decode_bounded_json<str>(big, 8)?; false } catch {
+        err => {
+            err.code == .ResourceLimitExceeded
+                && err.http_status == 413u16
+                && err.remediation_action == "reduce_payload_bytes"
+        }
+    }
+    assert caught
+
+    let malformed = std.bytes.of_str("{not-json")
+    let caught_bad = try { decode_bounded_json<AppError>(malformed, DEFAULT_MAX_JSON_BYTES)?; false } catch {
+        err => { err.code == .ValidationFailed && err.http_status == 400u16 }
+    }
+    assert caught_bad
+}
+
+test "1000-iteration fuzz of safe_parse helpers never traps" {
+    let i: u64 = 0
+    let ok_or_typed: u64 = 0
+    while (i < 1000) {
+        let t = std.tape.fresh(i + 1)
+        let s = t.utf8(24)
+        let a = t.uint_span(0, s.len() + 4)
+        let b = t.uint_span(0, s.len() + 4)
+        let sr = try { safe_slice_str(s, a, b)?; true } catch {
+            e => { e.code == .ValidationFailed && !e.remediation_action.is_empty() && e.http_status == 400u16 }
+        }
+        assert sr
+
+        let bs = t.bytes(32)
+        let ur = try { safe_utf8(bs)?; true } catch {
+            e => { e.code == .ValidationFailed && !e.remediation_action.is_empty() && e.http_status == 400u16 }
+        }
+        assert ur
+
+        let x = if (i % 5 == 0) { std.u64.MAX - (i % 3) } else { t.pick_any() }
+        let y = if (i % 5 == 0) { i % 10 } else { t.pick_any() }
+        let ar = try { safe_checked_add_u64(x, y)?; true } catch {
+            e => { e.code == .ValidationFailed && !e.remediation_action.is_empty() && e.http_status == 400u16 }
+        }
+        assert ar
+
+        let idx = t.uint_span(0, bs.len() + 4)
+        let gr = try { safe_get_elem(bs, idx)?; true } catch {
+            e => { e.code == .ValidationFailed && !e.remediation_action.is_empty() && e.http_status == 400u16 }
+        }
+        assert gr
+
+        let max_b = t.uint_span(0, 64)
+        let jr = try { decode_bounded_json<AppError>(bs, max_b)?; true } catch {
+            e => {
+                (e.code == .ValidationFailed && e.http_status == 400u16)
+                    || (e.code == .ResourceLimitExceeded && e.http_status == 413u16)
+            }
+        }
+        assert jr
+
+        ok_or_typed += 1
+        i += 1
+    }
+    assert ok_or_typed == 1000
+}

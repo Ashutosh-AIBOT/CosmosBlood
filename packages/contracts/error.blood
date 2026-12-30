@@ -1,0 +1,84 @@
+namespace cosmos.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ErrorCode {
+    ValidationFailed,
+    Unauthorized,
+    Forbidden,
+    NotFound,
+    Conflict,
+    RateLimited,
+    UnsupportedCapability,
+    ResourceLimitExceeded,
+    UpstreamUnavailable,
+    InternalError,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AppError {
+    pub code: ErrorCode
+    pub message: str
+    pub remediation_action: str
+    pub retryable: bool
+    pub http_status: u16
+    pub retry_after_ms: Option<u64>
+}
+
+pub fn http_status_for(code: ErrorCode) -> u16 {
+    match code {
+        .ValidationFailed => 400u16
+        .Unauthorized => 401u16
+        .Forbidden => 403u16
+        .NotFound => 404u16
+        .Conflict => 409u16
+        .RateLimited => 429u16
+        .UnsupportedCapability => 501u16
+        .ResourceLimitExceeded => 413u16
+        .UpstreamUnavailable => 503u16
+        .InternalError => 500u16
+    }
+}
+
+pub fn is_retryable(code: ErrorCode) -> bool {
+    match code {
+        .RateLimited | .UpstreamUnavailable => true
+        .ValidationFailed
+        | .Unauthorized
+        | .Forbidden
+        | .NotFound
+        | .Conflict
+        | .UnsupportedCapability
+        | .ResourceLimitExceeded
+        | .InternalError => false
+    }
+}
+
+pub fn AppError.new(code: ErrorCode, message: str, remediation_action: str) -> AppError {
+    AppError {
+        code,
+        message: message.clone(),
+        remediation_action: remediation_action.clone(),
+        retryable: is_retryable(code),
+        http_status: http_status_for(code),
+        retry_after_ms: .None,
+    }
+}
+
+pub fn AppError.with_retry_after(move e: AppError, ms: u64) -> AppError {
+    AppError {
+        code: e.code,
+        message: e.message,
+        remediation_action: e.remediation_action,
+        retryable: e.retryable,
+        http_status: e.http_status,
+        retry_after_ms: .Some(ms),
+    }
+}
+
+pub fn AppError.validation(message: str, remediation_action: str) -> AppError {
+    AppError.new(.ValidationFailed, message, remediation_action)
+}
+
+pub fn AppError.resource_limit(message: str) -> AppError {
+    AppError.new(.ResourceLimitExceeded, message, "reduce_payload_bytes")
+}
