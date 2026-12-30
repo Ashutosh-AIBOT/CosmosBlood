@@ -1,0 +1,165 @@
+namespace cosmos.identity
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeState {
+    pub active_scope: AccessScope
+    pub world_epoch: u64
+    pub available_levels: Vec<LayerMeta>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeFilter {
+    pub level: Option<LayerId> = .None
+    pub parent_id: Option<str> = .None
+    pub world: Option<WorldKind> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeNodeView {
+    pub node: ScopeEntity
+    pub policy: ScopeRolePolicy
+    pub visible_person_id: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CreateScopeNode {
+    pub level: LayerId
+    pub parent_id: Option<str> = .None
+    pub title: str
+    pub path_prefix: str
+    pub kind: Option<str> = .None
+    pub card_type: Option<str> = .None
+    pub work_domain: Option<WorkDomain> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SwitchScopeRequest {
+    pub target_scope: AccessScope
+    pub expected_epoch: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SwitchScopeResult {
+    pub active_scope: AccessScope
+    pub world_epoch: u64
+    pub reset_view: bool
+}
+
+/// Validates stale tab `X-Cosmos-Scope-Id` headers against the active session scope.
+pub fn check_scope_epoch(expected_scope_id: str, header_scope_id: Option<str>) -> () fails { cosmos.contracts.AppError } {
+    if (header_scope_id is .Some(hdr)) {
+        let h = hdr.trim()
+        if (!h.is_empty() && h != expected_scope_id) {
+            fail cosmos.contracts.AppError.new(
+                .Conflict,
+                "scope_epoch_stale",
+                "reload_active_scope",
+            )
+        }
+    }
+}
+
+pub fn scope_requires_owner(scope: AccessScope) -> bool {
+    match scope {
+        .Absolute => true
+        .Level { level, .. } => level_rank(level) < level_rank(.L8)
+    }
+}
+
+/// Validates a scope switch strictly per-request (zero mutable process globals).
+pub fn authorize_scope_switch(
+    auth: cosmos.repo.AuthContext,
+    current_epoch: u64,
+    req: SwitchScopeRequest,
+) -> SwitchScopeResult fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.session_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    if (req.expected_epoch != current_epoch) {
+        fail cosmos.contracts.AppError.new(.Conflict, "scope_epoch_stale", "reload_active_scope")
+    }
+    if (scope_requires_owner(req.target_scope) && auth.role != .Owner) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "elevated_scope_requires_owner",
+            "owner_role_required",
+        )
+    }
+    SwitchScopeResult {
+        active_scope: req.target_scope.clone(),
+        world_epoch: current_epoch + 1,
+        reset_view: true,
+    }
+}
+
+/// Direct ID lookup guard: returns 404 for cross-tenant (no existence oracle) and 403 for out-of-scope same-tenant.
+pub fn resolve_node_view(
+    auth: cosmos.repo.AuthContext,
+    scope: AccessScope,
+    node: ScopeEntity,
+) -> ScopeNodeView fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    if (auth.tenant_id != node.tenant_id) {
+        fail cosmos.contracts.AppError.new(.NotFound, "scope_node_not_found", "verify_scope_node_id")
+    }
+    if (!can_access_node(auth, scope, node, false)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_node_out_of_scope", "switch_to_authorized_scope")
+    }
+    let visible_person_id = resolve_scope_identity(scope, node.level)
+    let policy = resolve_role_policy(node)
+    ScopeNodeView {
+        node: node.clone(),
+        policy,
+        visible_person_id,
+    }
+}
+
+pub fn filter_visible_nodes(
+    auth: cosmos.repo.AuthContext,
+    scope: AccessScope,
+    nodes: [ScopeEntity],
+    filter: ScopeFilter,
+) -> Vec<ScopeEntity> {
+    let out: Vec<ScopeEntity> = []
+    for n in nodes {
+        if (!can_access_node(auth, scope, n, false)) {
+            continue
+        }
+        if (filter.level is .Some(lv)) {
+            if (n.level != lv) { continue }
+        }
+        if (filter.parent_id is .Some(pid)) {
+            match n.parent_id {
+                .Some(npid) => { if (npid != pid) { continue } }
+                .None => { continue }
+            }
+        }
+        out.push(n.clone())
+    }
+    out
+}
+
+pub fn authorize_create_node(
+    auth: cosmos.repo.AuthContext,
+    req: CreateScopeNode,
+) -> () fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    if (req.title.trim().is_empty() || !req.path_prefix.trim().starts_with("/")) {
+        fail cosmos.contracts.AppError.validation("title and leading-slash path_prefix required", "fix_scope_node_input")
+    }
+    if (level_rank(req.level) < level_rank(.L8) && auth.role != .Owner) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "elevated_scope_requires_owner", "owner_role_required")
+    }
+    if (cosmos.repo.role_rank(auth.role) < cosmos.repo.role_rank(.Member)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "insufficient_role_privilege", "request_member_role")
+    }
+}
+
+/// Logout or grant revocation always resets back to safe L8 (never Absolute).
+pub fn next_scope_after_logout(person_id: Option<str>) -> AccessScope {
+    default_access_scope(person_id)
+}
