@@ -1,6 +1,7 @@
 namespace cosmos.identity
 
 pub const PURGE_TIMEOUT_MS: u64 = 3000
+pub const PURGE_TIMEOUT_NS: u64 = 3_000_000_000
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum PurgeReason {
@@ -54,6 +55,20 @@ pub fn bounded_reaper_result(
         PurgeReaperResult.err(count, timeout_message)
     } else {
         PurgeReaperResult.ok(count)
+    }
+}
+
+/// Real wall-clock deadline wait backed by `std.sync.WaitFlag.wait_timeout`.
+pub fn await_reaper_flag(
+    flag: std.sync.WaitFlag,
+    timeout_ns: u64,
+    count: u64,
+    timeout_message: str,
+) -> PurgeReaperResult {
+    if (std.sync.WaitFlag.wait_timeout(flag, timeout_ns)) {
+        PurgeReaperResult.ok(count)
+    } else {
+        PurgeReaperResult.err(0, timeout_message)
     }
 }
 
