@@ -1,0 +1,166 @@
+namespace cosmos.api.query
+
+@derive(Eq, Show)
+pub struct ActiveTurnState {
+    pub tenant_id: str
+    pub thread_id: str
+    pub turn_id: str
+    pub accepting: bool
+    pub steered_count: u64
+    pub unread_steered: bool
+}
+
+pub fn find_active_index(active: Vec<ActiveTurnState>, tenant_id: str, thread_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < active.len()) {
+        let a = active[i].clone()
+        if (a.tenant_id == tenant_id && a.thread_id == thread_id) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn close_turn_accepting(
+    move active: Vec<ActiveTurnState>,
+    tenant_id: str,
+    thread_id: str,
+) -> Vec<ActiveTurnState> {
+    let active = active
+    let idx = find_active_index(active.clone(), tenant_id.clone(), thread_id.clone())
+    if (idx is .Some(i)) {
+        let a = active[i].clone()
+        active[i] = ActiveTurnState {
+            tenant_id: a.tenant_id,
+            thread_id: a.thread_id,
+            turn_id: a.turn_id,
+            accepting: false,
+            steered_count: a.steered_count,
+            unread_steered: a.unread_steered,
+        }
+    }
+    active
+}
+
+pub fn clear_active_turn(
+    move active: Vec<ActiveTurnState>,
+    tenant_id: str,
+    thread_id: str,
+) -> Vec<ActiveTurnState> {
+    let out: Vec<ActiveTurnState> = []
+    for a in active {
+        if (!(a.tenant_id == tenant_id && a.thread_id == thread_id)) {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn interrupt_turn(
+    move turns: Vec<TurnRecord>,
+    move active: Vec<ActiveTurnState>,
+    move queues: Vec<cosmos.contracts.QueuedInput>,
+    auth: cosmos.repo.AuthContext,
+    thread_id: str,
+    resume_steered: bool,
+    now_ms: u64,
+) -> (Vec<TurnRecord>, Vec<ActiveTurnState>, Vec<cosmos.contracts.QueuedInput>, cosmos.contracts.InterruptResult)
+    fails { cosmos.contracts.AppError }
+{
+    let turns = turns
+    let active = active
+    let queues = queues
+    cosmos.repo.assert_authenticated(auth.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    if (thread_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("thread_id_required", "provide_thread_id")
+    }
+    // pause queued items for thread
+    queues = pause_queue_items(queues, auth.tenant_id.clone(), thread_id.clone(), true)
+
+    let idx = find_active_index(active.clone(), auth.tenant_id.clone(), thread_id.clone())
+    let interrupted_turn_id: Option<str> = .None
+    let continuation_turn_id: Option<str> = .None
+    if (idx is .Some(i)) {
+        let st = active[i].clone()
+        interrupted_turn_id = .Some(st.turn_id.clone())
+        turns = mark_turn_interrupted(turns, st.turn_id.clone(), now_ms)
+        let should_resume = resume_steered && st.unread_steered
+        active = clear_active_turn(active, auth.tenant_id.clone(), thread_id.clone())
+        if (should_resume) {
+            let cont_id = "turn-cont-${st.turn_id}"
+            let turn = TurnRecord {
+                id: cont_id.clone(),
+                tenant_id: auth.tenant_id.clone(),
+                thread_id: thread_id.clone(),
+                status: .Running,
+                steered_count: 0,
+                started_at_ms: now_ms,
+                finished_at_ms: .None,
+            }
+            turns.push(turn)
+            active.push(ActiveTurnState {
+                tenant_id: auth.tenant_id.clone(),
+                thread_id: thread_id.clone(),
+                turn_id: cont_id.clone(),
+                accepting: true,
+                steered_count: 0,
+                unread_steered: false,
+            })
+            continuation_turn_id = .Some(cont_id)
+        }
+    } else {
+        active = clear_active_turn(active, auth.tenant_id.clone(), thread_id.clone())
+    }
+
+    let res = cosmos.contracts.InterruptResult {
+        thread_id: thread_id.clone(),
+        paused: true,
+        interrupted_turn_id,
+        continuation_turn_id,
+    }
+    (turns, active, queues, res)
+}
+
+pub fn mark_turn_interrupted(move turns: Vec<TurnRecord>, turn_id: str, now_ms: u64) -> Vec<TurnRecord> {
+    let turns = turns
+    let i: u64 = 0
+    while (i < turns.len()) {
+        if (turns[i].id == turn_id) {
+            let t = turns[i].clone()
+            turns[i] = TurnRecord {
+                id: t.id, tenant_id: t.tenant_id, thread_id: t.thread_id,
+                status: .Interrupted, steered_count: t.steered_count,
+                started_at_ms: t.started_at_ms, finished_at_ms: .Some(now_ms),
+            }
+            return turns
+        }
+        i += 1
+    }
+    turns
+}
+
+pub fn recover_stranded_turns(move turns: Vec<TurnRecord>, now_ms: u64) -> (Vec<TurnRecord>, u64) {
+    let turns = turns
+    let changed: u64 = 0
+    let i: u64 = 0
+    while (i < turns.len()) {
+        let t = turns[i].clone()
+        let stranded = match t.status {
+            .Running | .Queued => true
+            .Completed | .Interrupted | .Failed => false
+        }
+        if (stranded) {
+            turns[i] = TurnRecord {
+                id: t.id, tenant_id: t.tenant_id, thread_id: t.thread_id,
+                status: .Interrupted, steered_count: t.steered_count,
+                started_at_ms: t.started_at_ms, finished_at_ms: .Some(now_ms),
+            }
+            changed += 1
+        }
+        i += 1
+    }
+    (turns, changed)
+}

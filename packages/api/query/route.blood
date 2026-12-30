@@ -1,0 +1,206 @@
+namespace cosmos.api.query
+
+pub fn query_route_policy(method: str, path: str) -> Option<cosmos.security.GuardPolicy> {
+    let m = std.text.ascii_upper_str(method.trim())
+    let p = path.trim()
+    if (m == "POST" && p == "/api/v1/query") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "GET" && p.ends_with("/queue") && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if ((m == "PATCH" || m == "DELETE" || m == "POST") && p.contains("/queue/") && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "POST" && p.contains("/interrupt") && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    if (m == "GET" && p.ends_with("/context") && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "POST" && p.ends_with("/compact") && p.starts_with("/api/v1/threads/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Member, require_csrf: true })
+    }
+    .None
+}
+
+pub fn handle_query_submit(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    idempotency_key: Option<str>,
+    move admissions: Vec<AdmissionRecord>,
+    move turns: Vec<TurnRecord>,
+    move queues: Vec<cosmos.contracts.QueuedInput>,
+    move active: Vec<ActiveTurnState>,
+    move body: cosmos.contracts.QuerySubmitRequest,
+    turn_id_seed: str,
+    queue_id_seed: str,
+    now_ms: u64,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> (Vec<AdmissionRecord>, Vec<TurnRecord>, Vec<cosmos.contracts.QueuedInput>, Vec<ActiveTurnState>, cosmos.contracts.QueryAdmissionResponse)
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let rid = idempotency_key ?? ""
+    submit_admission(
+        admissions, turns, queues, active, ctx, rid, move body,
+        turn_id_seed, queue_id_seed, now_ms,
+    )?
+}
+
+pub fn handle_interrupt(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move turns: Vec<TurnRecord>,
+    move active: Vec<ActiveTurnState>,
+    move queues: Vec<cosmos.contracts.QueuedInput>,
+    thread_id: str,
+    resume_steered: bool,
+    now_ms: u64,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> (Vec<TurnRecord>, Vec<ActiveTurnState>, Vec<cosmos.contracts.QueuedInput>, cosmos.contracts.InterruptResult)
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    interrupt_turn(turns, active, queues, ctx, thread_id, resume_steered, now_ms)?
+}
+
+pub fn handle_queue_list(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    thread_id: str,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> Vec<cosmos.contracts.QueuedInput>
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    list_queue_items(items, ctx, thread_id)?
+}
+
+pub fn handle_queue_edit(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    thread_id: str,
+    item_id: str,
+    text: str,
+    expected_rev: u64,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> (Vec<cosmos.contracts.QueuedInput>, cosmos.contracts.QueuedInput)
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    edit_queue_item(items, ctx, thread_id, item_id, text, expected_rev)?
+}
+
+pub fn handle_queue_delete(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move items: Vec<cosmos.contracts.QueuedInput>,
+    thread_id: str,
+    item_id: str,
+    expected_rev: u64,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> Vec<cosmos.contracts.QueuedInput>
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    delete_queue_item(items, ctx, thread_id, item_id, expected_rev)?
+}
+
+pub fn build_turn_started_payload(turn_id: str, thread_id: str) -> str {
+    "{${"\"turn_id\":\""}${turn_id}${"\",\"thread_id\":\""}${thread_id}${"\"}"}"
+}
+
+pub fn build_turn_interrupted_payload(turn_id: str, thread_id: str) -> str {
+    "{${"\"turn_id\":\""}${turn_id}${"\",\"thread_id\":\""}${thread_id}${"\"}"}"
+}
+
+pub fn handle_thread_context(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move thread_id: str,
+    context_tokens: u64,
+    compacted: bool,
+    revision: u64,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> cosmos.contracts.ThreadContextSnapshot
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(_ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    cosmos.contracts.ThreadContextSnapshot { thread_id, context_tokens, compacted, revision }
+}
+
+pub fn handle_compact_request(
+    req: cosmos.api.IncomingRequest,
+    auth: Option<cosmos.repo.AuthContext>,
+    move active: Vec<ActiveTurnState>,
+    move thread_id: str,
+    trusted_origins: [str],
+    csrf_secret: std.Redacted<str>,
+) -> cosmos.contracts.ThreadContextSnapshot
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let .Some(policy) = query_route_policy(req.method, req.path) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path")
+    }
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
+    let .Some(ctx) = auth else {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let idx = find_active_index(active, ctx.tenant_id.clone(), thread_id.clone())
+    if (idx is .Some(_)) {
+        fail cosmos.contracts.AppError.new(.Conflict, "active_turn_blocks_compaction", "wait_for_turn_end")
+    }
+    cosmos.contracts.ThreadContextSnapshot { thread_id, context_tokens: 0, compacted: true, revision: 1 }
+}

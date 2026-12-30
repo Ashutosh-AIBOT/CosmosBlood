@@ -1,0 +1,199 @@
+namespace cosmos.api.query
+
+layer TestQueryCsrf: cosmos.security.CsrfSigner {
+    fn sign_hmac_sha256_hex(secret: std.Redacted<str>, message: str) -> str fails { cosmos.contracts.AppError } {
+        let out = "qcsrf:"
+        out.push(message)
+        out.push(":${secret.expose().to_owned().len()}")
+        out
+    }
+}
+
+fn mk_auth() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: "u1", tenant_id: "t1", role: .Member,
+        active_scope_id: "/L8/u1", active_level: "L8", session_id: "s1",
+    }
+}
+
+fn mk_req(move method: str, move path: str, with_csrf: bool) -> (cosmos.api.IncomingRequest, std.Redacted<str>)
+    needs { cosmos.security.CsrfSigner }
+    fails { cosmos.contracts.AppError }
+{
+    let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+    if (!with_csrf) {
+        let req = cosmos.api.IncomingRequest {
+            method, path, has_session_cookie: true, has_bearer_token: false,
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        return (req, secret)
+    }
+    let tok = cosmos.security.mint_csrf_token("s1", secret)?
+    let req = cosmos.api.IncomingRequest {
+        method, path, has_session_cookie: true, has_bearer_token: false,
+        csrf_cookie: .Some(tok.clone()), csrf_header: .Some(tok),
+        origin_hdr: .Some("https://app.example.com"),
+    }
+    (req, secret)
+}
+
+fn base_submit() -> cosmos.contracts.QuerySubmitRequest {
+    cosmos.contracts.QuerySubmitRequest {
+        thread_id: "th1",
+        text: "hello",
+        delivery_mode: .Auto,
+        attachment_ids: [],
+        requested_skill_id: .None,
+        plan_mode: false,
+        provider_id: .None,
+        model_id: .None,
+        connection_id: .None,
+        limits: .None,
+    }
+}
+
+test "duplicate idempotency key returns deduplicated without second turn" {
+    provide { TestQueryCsrf } {
+        let auth = mk_auth()
+        let (req, secret) = mk_req("POST", "/api/v1/query", true)?
+        let admissions: Vec<AdmissionRecord> = []
+        let turns: Vec<TurnRecord> = []
+        let queues: Vec<cosmos.contracts.QueuedInput> = []
+        let active: Vec<ActiveTurnState> = []
+        let (a1, t1, q1, act1, r1) = handle_query_submit(
+            req, .Some(auth.clone()), .Some("req-1"),
+            admissions, turns, queues, active, base_submit(),
+            "turn-1", "q-1", 1000, ["https://app.example.com"], secret,
+        )?
+        assert r1.outcome == .StartedTurn
+        assert r1.turn_id == .Some("turn-1")
+        assert t1.len() == 1
+        let (a2, t2, q2, act2, r2) = handle_query_submit(
+            req, .Some(auth), .Some("req-1"),
+            a1, t1, q1, act1, base_submit(),
+            "turn-2", "q-2", 1001, ["https://app.example.com"], secret,
+        )?
+        assert r2.outcome == .Deduplicated
+        assert r2.turn_id == .Some("turn-1")
+        assert t2.len() == 1
+        assert a2.len() == 1
+        assert q2.len() == 0
+        assert act2.len() == 1
+    }
+}
+
+test "steer and queue modes route to active turn or queue" {
+    provide { TestQueryCsrf } {
+        let auth = mk_auth()
+        let (req, secret) = mk_req("POST", "/api/v1/query", true)?
+        let (a1, t1, q1, act1, r1) = handle_query_submit(
+            req, .Some(auth.clone()), .Some("req-a"),
+            [], [], [], [], base_submit(),
+            "turn-a", "q-a", 10, ["https://app.example.com"], secret,
+        )?
+        assert r1.outcome == .StartedTurn
+        let steer_req = cosmos.contracts.QuerySubmitRequest {
+            thread_id: "th1", text: "steer", delivery_mode: .Steer,
+            attachment_ids: [], requested_skill_id: .None, plan_mode: false,
+            provider_id: .None, model_id: .None, connection_id: .None, limits: .None,
+        }
+        let (_a2, t2, q2, act2, r2) = handle_query_submit(
+            req, .Some(auth.clone()), .Some("req-b"),
+            a1, t1, q1, act1, steer_req,
+            "turn-b", "q-b", 11, ["https://app.example.com"], secret,
+        )?
+        assert r2.outcome == .SteeredActiveTurn
+        assert q2.len() == 0
+        assert t2[0].steered_count == 1
+        assert act2[0].unread_steered
+
+        let queue_req = cosmos.contracts.QuerySubmitRequest {
+            thread_id: "th1", text: "later", delivery_mode: .Queue,
+            attachment_ids: [], requested_skill_id: .None, plan_mode: false,
+            provider_id: .None, model_id: .None, connection_id: .None, limits: .None,
+        }
+        let (a3, t3, q3, _act3, r3) = handle_query_submit(
+            req, .Some(auth), .Some("req-c"),
+            _a2, t2, q2, act2, queue_req,
+            "turn-c", "q-c", 12, ["https://app.example.com"], secret,
+        )?
+        assert r3.outcome == .Enqueued
+        assert r3.queue_item_id == .Some("q-c")
+        assert q3.len() == 1
+        assert t3.len() == 1
+        assert a3.len() == 3
+    }
+}
+
+test "stale queue edit returns conflict and interrupt resumes continuation" {
+    provide { TestQueryCsrf } {
+        let auth = mk_auth()
+        let (qreq, secret) = mk_req("POST", "/api/v1/query", true)?
+        let (_, _, q1, _, _) = handle_query_submit(
+            qreq, .Some(auth.clone()), .Some("req-q"),
+            [], [], [], [], cosmos.contracts.QuerySubmitRequest {
+                thread_id: "th1", text: "queued", delivery_mode: .Queue,
+                attachment_ids: [], requested_skill_id: .None, plan_mode: false,
+                provider_id: .None, model_id: .None, connection_id: .None, limits: .None,
+            },
+            "turn-x", "q-item-1", 20, ["https://app.example.com"], secret,
+        )?
+        let (patch_req, _) = mk_req("PATCH", "/api/v1/threads/th1/queue/q-item-1", true)?
+        let conflicted = false
+        let _r = handle_queue_edit(
+            patch_req, .Some(auth.clone()), q1.clone(), "th1", "q-item-1", "edit", 99,
+            ["https://app.example.com"], secret,
+        ) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Conflict
+                conflicted = true
+                (q1.clone(), q1[0].clone())
+            }
+        }
+        assert conflicted
+
+        let (get_req, _) = mk_req("POST", "/api/v1/query", true)?
+        let (_, t2, _, act2, _) = handle_query_submit(
+            get_req, .Some(auth.clone()), .Some("req-run"),
+            [], [], [], [], base_submit(),
+            "turn-run", "q-none", 30, ["https://app.example.com"], secret,
+        )?
+        let steer = cosmos.contracts.QuerySubmitRequest {
+            thread_id: "th1", text: "steered", delivery_mode: .Steer,
+            attachment_ids: [], requested_skill_id: .None, plan_mode: false,
+            provider_id: .None, model_id: .None, connection_id: .None, limits: .None,
+        }
+        let (_, t3, q3, act3, _) = handle_query_submit(
+            get_req, .Some(auth.clone()), .Some("req-steer"),
+            [], t2, [], act2, steer,
+            "turn-x2", "q-x2", 31, ["https://app.example.com"], secret,
+        )?
+        let (int_req, _) = mk_req("POST", "/api/v1/threads/th1/interrupt?resume=true", true)?
+        let (t4, act4, q4, res) = handle_interrupt(
+            int_req, .Some(auth), t3, act3, q3, "th1", true, 40,
+            ["https://app.example.com"], secret,
+        )?
+        assert res.paused
+        assert res.interrupted_turn_id == .Some("turn-run")
+        let has_cont = res.continuation_turn_id is .Some(_)
+        assert has_cont
+        assert t4.len() == 2
+        assert act4.len() == 1
+        assert q4.len() == 0
+        assert t4[1].status == .Running
+    }
+}
+
+test "recover stranded turns marks running and queued interrupted" {
+    let turns: Vec<TurnRecord> = [
+        TurnRecord { id: "t1", tenant_id: "x", thread_id: "th", status: .Running, steered_count: 0, started_at_ms: 1, finished_at_ms: .None },
+        TurnRecord { id: "t2", tenant_id: "x", thread_id: "th", status: .Queued, steered_count: 0, started_at_ms: 1, finished_at_ms: .None },
+        TurnRecord { id: "t3", tenant_id: "x", thread_id: "th", status: .Completed, steered_count: 0, started_at_ms: 1, finished_at_ms: .Some(2) },
+    ]
+    let (out, changed) = recover_stranded_turns(turns, 99)
+    assert changed == 2
+    assert out[0].status == .Interrupted
+    assert out[1].status == .Interrupted
+    assert out[2].status == .Completed
+    assert out[0].finished_at_ms == .Some(99)
+}
