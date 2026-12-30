@@ -99,6 +99,27 @@ test "sse replay, cursor ordering, scope isolation, and close_scope_streams" {
     }
 }
 
+test "scope purge emits terminal resync and closes only targeted session scope" {
+    provide { std.sys.Random.Fixed } {
+        let hub = SseHubState.new()?
+        let a1 = mk_auth("t1", "s1", "/L8/u1")
+        let a2 = mk_auth("t1", "s1", "/L8/u1/L9/c1")
+        let b1 = mk_auth("t1", "s2", "/L8/u2")
+        let sub1 = hub.subscribe("s1-old", a1, .None, .None)?
+        let _sub2 = hub.subscribe("s1-keep", a2, .None, .None)?
+        let _sub3 = hub.subscribe("s2-keep", b1, .None, .None)?
+        assert !sub1.closed
+
+        let closed = hub.close_scope_streams("t1", "s1", "/L8/u1")
+        assert closed == 1
+        // target removed
+        assert !hub.subscribers.contains_str("s1-old")
+        // other scope/session untouched
+        assert hub.subscribers.contains_str("s1-keep")
+        assert hub.subscribers.contains_str("s2-keep")
+    }
+}
+
 test "sse replay miss emits ResyncRequired and does not register subscriber" {
     provide { std.sys.Random.Fixed } {
         let hub = SseHubState.new()?

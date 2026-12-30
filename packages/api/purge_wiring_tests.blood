@@ -1,0 +1,154 @@
+namespace cosmos.api
+
+fn auth() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: "u1",
+        tenant_id: "t1",
+        role: .Owner,
+        active_scope_id: "/L8/u1",
+        active_level: "L8",
+        session_id: "s1",
+    }
+}
+
+test "scope switch purge bumps epoch before teardown and is idempotent" {
+    let runtime = ScopeRuntimeState.new()
+    let req = cosmos.identity.SwitchScopeRequest {
+        target_scope: .Level { level: .L9, scope_id: .Some("/L8/u1/L9/c1"), person_id: .None, world: .None, label: .None },
+        expected_epoch: 0,
+    }
+    let (r2, sw, report) = switch_scope_with_purge(
+        auth(),
+        runtime,
+        req.clone(),
+        cosmos.identity.PurgeReaperResult.ok(2),
+        cosmos.identity.PurgeReaperResult.ok(1),
+        cosmos.identity.PurgeReaperResult.ok(3),
+    )?
+    assert r2.world_epoch == 1
+    assert sw.world_epoch == 1
+    assert report.next_world_epoch == 1
+    assert report.sse_streams_closed == 2
+    assert report.browser_sessions_disposed == 1
+    assert report.caches_cleared == 3
+
+    // Same epoch/key replay is a no-op.
+    let target = build_scope_switch_target(auth(), "/L8/u1", 1)
+    let (_r3, report2) = execute_runtime_purge(
+        r2,
+        target,
+        cosmos.identity.PurgeReaperResult.ok(9),
+        cosmos.identity.PurgeReaperResult.ok(9),
+        cosmos.identity.PurgeReaperResult.ok(9),
+    )?
+    assert report2.sse_streams_closed == 0
+}
+
+test "logout purge wipes session and bumps epoch" {
+    let runtime = ScopeRuntimeState { world_epoch: 4, ledger: cosmos.identity.ScopePurgeLedger.new() }
+    let (r2, report) = logout_with_purge(
+        auth(),
+        runtime,
+        cosmos.identity.PurgeReaperResult.ok(5),
+        cosmos.identity.PurgeReaperResult.ok(2),
+        cosmos.identity.PurgeReaperResult.ok(4),
+    )?
+    assert r2.world_epoch == 5
+    assert report.next_world_epoch == 5
+    assert report.sse_streams_closed == 5
+    assert report.browser_sessions_disposed == 2
+    assert report.caches_cleared == 4
+}
+
+fn stale_switch_rejected() -> bool {
+    let runtime = ScopeRuntimeState { world_epoch: 7, ledger: cosmos.identity.ScopePurgeLedger.new() }
+    let req = cosmos.identity.SwitchScopeRequest {
+        target_scope: .Absolute,
+        expected_epoch: 6,
+    }
+    let _ok = switch_scope_with_purge(
+        auth(),
+        runtime,
+        req,
+        cosmos.identity.PurgeReaperResult.ok(1),
+        cosmos.identity.PurgeReaperResult.ok(1),
+        cosmos.identity.PurgeReaperResult.ok(1),
+    ) catch { _ => return true }
+    false
+}
+
+test "stale scope switch is rejected before purge" {
+    assert stale_switch_rejected()
+}
+
+test "real sse teardown closes only target session scope" {
+    provide { std.sys.Random.Fixed } {
+        let hub = cosmos.api.sse.SseHubState {
+            next_cursor: 1,
+            replay: [],
+            subscribers: std.SecureMap.new()?,
+        }
+        let a1 = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1", active_level: "L8", session_id: "s1",
+        }
+        let a2 = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1/L9/c1", active_level: "L9", session_id: "s1",
+        }
+        let other = cosmos.repo.AuthContext {
+            user_id: "u2", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u2", active_level: "L8", session_id: "s2",
+        }
+        let sub1 = hub.subscribe("s1", a1.clone(), .None, .None)?
+        let sub2 = hub.subscribe("s2", a2.clone(), .None, .None)?
+        let sub3 = hub.subscribe("s3", other.clone(), .None, .None)?
+        let _ = sub1
+        let id2 = sub2.id.clone()
+        let id3 = sub3.id.clone()
+        let closed = hub.close_scope_streams("t1", "s1", "/L8/u1")
+        assert closed == 1
+        assert hub.subscribers.contains_str(id2)
+        assert hub.subscribers.contains_str(id3)
+    }
+}
+
+test "logout_with_sse_purge closes all session streams and bumps epoch" {
+    provide { std.sys.Random.Fixed } {
+        let hub = cosmos.api.sse.SseHubState {
+            next_cursor: 1,
+            replay: [],
+            subscribers: std.SecureMap.new()?,
+        }
+        let a1 = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1", active_level: "L8", session_id: "s1",
+        }
+        let a2 = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1/L9/c1", active_level: "L9", session_id: "s1",
+        }
+        let other = cosmos.repo.AuthContext {
+            user_id: "u2", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u2", active_level: "L8", session_id: "s2",
+        }
+        let _s1 = hub.subscribe("s1", a1.clone(), .None, .None)?
+        let _s2 = hub.subscribe("s2", a2.clone(), .None, .None)?
+        let s3 = hub.subscribe("s3", other.clone(), .None, .None)?
+        let runtime = ScopeRuntimeState.new()
+        let (r2, report, closed) = logout_with_sse_purge(
+            a1,
+            runtime,
+            mut hub,
+            cosmos.identity.PurgeReaperResult.ok(0),
+            cosmos.identity.PurgeReaperResult.ok(0),
+        )?
+        assert r2.world_epoch == 1
+        assert report.next_world_epoch == 1
+        assert closed == 2
+        assert report.sse_streams_closed == 2
+        assert hub.subscribers.contains_str(s3.id)
+        assert !hub.subscribers.contains_str("s1")
+        assert !hub.subscribers.contains_str("s2")
+    }
+}

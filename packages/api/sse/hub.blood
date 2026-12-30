@@ -144,10 +144,50 @@ pub fn SseHubState.close_scope_streams(
     for k in keys {
         if (hub.subscribers.get_cloned_str(k) is .Some(sub)) {
             if (sub.tenant_id == tenant_id && sub.session_id == session_id && sub.scope_id == scope_id) {
+                let updated = sub.clone()
+                updated.closed = true
+                // Terminal marker for scope switch/logout: queue a resync frame then close.
+                let resync = make_resync_envelope(hub.next_cursor, sub.tenant_id, sub.scope_id, "scope_purged", hub.oldest_cursor())
+                let _ok = updated.queue.push_or_resync(resync)
+                hub.subscribers.insert(k.clone(), updated)
                 let _removed = hub.subscribers.remove(k)
                 closed_count += 1
             }
         }
     }
     closed_count
+}
+
+pub fn SseHubState.close_session_streams(
+    mut hub: SseHubState,
+    tenant_id: str,
+    session_id: str,
+) -> u64 {
+    let closed_count: u64 = 0
+    let keys = hub.subscribers.keys()
+    for k in keys {
+        if (hub.subscribers.get_cloned_str(k) is .Some(sub)) {
+            if (sub.tenant_id == tenant_id && sub.session_id == session_id) {
+                let updated = sub.clone()
+                updated.closed = true
+                // Terminal marker for scope switch/logout: queue a resync frame then close.
+                let resync = make_resync_envelope(hub.next_cursor, sub.tenant_id, sub.scope_id, "scope_purged", hub.oldest_cursor())
+                let _ok = updated.queue.push_or_resync(resync)
+                hub.subscribers.insert(k.clone(), updated)
+                let _removed = hub.subscribers.remove(k)
+                closed_count += 1
+            }
+        }
+    }
+    closed_count
+}
+
+/// Alias used by purge wiring.
+pub fn SseHubState.close_scope(
+    mut hub: SseHubState,
+    tenant_id: str,
+    session_id: str,
+    scope_id: str,
+) -> u64 {
+    hub.close_scope_streams(tenant_id, session_id, scope_id)
 }

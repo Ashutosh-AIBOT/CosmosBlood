@@ -1,0 +1,168 @@
+namespace cosmos.api
+
+/// Runtime state for atomic scope-switch/logout purge.
+/// `world_epoch` is committed before teardown so stale requests are rejected.
+pub struct ScopeRuntimeState {
+    pub world_epoch: u64
+    pub ledger: cosmos.identity.ScopePurgeLedger
+}
+
+pub fn ScopeRuntimeState.new() -> ScopeRuntimeState {
+    ScopeRuntimeState { world_epoch: 0, ledger: cosmos.identity.ScopePurgeLedger.new() }
+}
+
+pub fn ScopeRuntimeState.bump_epoch(state: ScopeRuntimeState) -> ScopeRuntimeState {
+    ScopeRuntimeState {
+        world_epoch: state.world_epoch + 1,
+        ledger: state.ledger.clone(),
+    }
+}
+
+fn begin_purge(
+    state: ScopeRuntimeState,
+    target: cosmos.identity.PurgeTarget,
+) -> (ScopeRuntimeState, bool) fails { cosmos.contracts.AppError } {
+    if (!cosmos.identity.purge_target_valid(target)) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "missing_auth_context", "sign_in_again")
+    }
+    let key = cosmos.identity.purge_target_key(target)
+    let ledger = state.ledger.clone()
+    let (ledger2, first) = ledger.begin(key)
+    (ScopeRuntimeState { world_epoch: state.world_epoch, ledger: ledger2 }, first)
+}
+
+fn finish_purge(state: ScopeRuntimeState, target: cosmos.identity.PurgeTarget) -> ScopeRuntimeState {
+    let key = cosmos.identity.purge_target_key(target)
+    let ledger = state.ledger.clone()
+    let ledger2 = ledger.finish(key)
+    ScopeRuntimeState { world_epoch: state.world_epoch, ledger: ledger2 }
+}
+
+/// Executes atomic purge: epoch must already be committed in `state`/caller context.
+/// Ordering: SSE -> browser -> cache. Idempotent per (session, prior_scope, epoch).
+/// Callers enforce bounded teardown (<=3000ms) around reaper execution.
+pub fn execute_runtime_purge(
+    state: ScopeRuntimeState,
+    target: cosmos.identity.PurgeTarget,
+    sse: cosmos.identity.PurgeReaperResult,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> (ScopeRuntimeState, cosmos.identity.PurgeReport) fails { cosmos.contracts.AppError } {
+    let (state2, first) = begin_purge(state, target.clone())?
+    if (!first) {
+        return (state2, cosmos.identity.PurgeReport { next_world_epoch: target.next_world_epoch })
+    }
+    let report = cosmos.identity.execute_purge_plan(target.clone(), sse, browser, cache)?
+    let state3 = finish_purge(state2, target)
+    (state3, report)
+}
+
+pub fn build_scope_switch_target(
+    auth: cosmos.repo.AuthContext,
+    prior_scope_id: str,
+    next_world_epoch: u64,
+) -> cosmos.identity.PurgeTarget {
+    cosmos.identity.PurgeTarget {
+        tenant_id: auth.tenant_id.clone(),
+        user_id: auth.user_id.clone(),
+        session_id: auth.session_id.clone(),
+        prior_scope_id: .Some(prior_scope_id.clone()),
+        next_world_epoch,
+        reason: .ScopeSwitch,
+    }
+}
+
+pub fn build_logout_target(
+    auth: cosmos.repo.AuthContext,
+    next_world_epoch: u64,
+) -> cosmos.identity.PurgeTarget {
+    cosmos.identity.PurgeTarget {
+        tenant_id: auth.tenant_id.clone(),
+        user_id: auth.user_id.clone(),
+        session_id: auth.session_id.clone(),
+        prior_scope_id: .None,
+        next_world_epoch,
+        reason: .Logout,
+    }
+}
+
+/// Scope-switch with atomic epoch bump + teardown.
+/// Caller must have already enforced route guard/CSRF for the request.
+pub fn switch_scope_with_purge(
+    auth: cosmos.repo.AuthContext,
+    runtime: ScopeRuntimeState,
+    body: cosmos.identity.SwitchScopeRequest,
+    sse: cosmos.identity.PurgeReaperResult,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> (ScopeRuntimeState, cosmos.identity.SwitchScopeResult, cosmos.identity.PurgeReport)
+    fails { cosmos.contracts.AppError }
+{
+    let switch = cosmos.identity.authorize_scope_switch(auth.clone(), runtime.world_epoch, body)?
+    // Commit epoch bump first (stale old-epoch requests now conflict).
+    let runtime2 = runtime.bump_epoch()
+    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id, runtime2.world_epoch)
+    let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
+    (runtime3, switch, report)
+}
+
+/// Scope-switch using real SSE hub teardown + external browser/cache results.
+pub fn switch_scope_with_sse_purge(
+    auth: cosmos.repo.AuthContext,
+    runtime: ScopeRuntimeState,
+    body: cosmos.identity.SwitchScopeRequest,
+    mut hub: cosmos.api.sse.SseHubState,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> (ScopeRuntimeState, cosmos.identity.SwitchScopeResult, cosmos.identity.PurgeReport, u64)
+    fails { cosmos.contracts.AppError }
+{
+    let switch = cosmos.identity.authorize_scope_switch(auth.clone(), runtime.world_epoch, body)?
+    let runtime2 = runtime.bump_epoch()
+    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id.clone(), runtime2.world_epoch)
+    let closed = hub.close_scope_streams(auth.tenant_id.clone(), auth.session_id.clone(), auth.active_scope_id.clone())
+    let sse = cosmos.identity.PurgeReaperResult.ok(closed)
+    let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
+    (runtime3, switch, report, closed)
+}
+
+/// Logout using real SSE hub session-wide teardown + external browser/cache results.
+pub fn logout_with_sse_purge(
+    auth: cosmos.repo.AuthContext,
+    runtime: ScopeRuntimeState,
+    mut hub: cosmos.api.sse.SseHubState,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> (ScopeRuntimeState, cosmos.identity.PurgeReport, u64)
+    fails { cosmos.contracts.AppError }
+{
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.session_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "missing_auth_context", "sign_in_again")
+    }
+    let runtime2 = runtime.bump_epoch()
+    let target = build_logout_target(auth.clone(), runtime2.world_epoch)
+    let closed = hub.close_session_streams(auth.tenant_id, auth.session_id)
+    let sse = cosmos.identity.PurgeReaperResult.ok(closed)
+    let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
+    (runtime3, report, closed)
+}
+
+/// Logout with atomic epoch bump + full session purge.
+/// Caller must have already authenticated/authorized the logout request.
+pub fn logout_with_purge(
+    auth: cosmos.repo.AuthContext,
+    runtime: ScopeRuntimeState,
+    sse: cosmos.identity.PurgeReaperResult,
+    browser: cosmos.identity.PurgeReaperResult,
+    cache: cosmos.identity.PurgeReaperResult,
+) -> (ScopeRuntimeState, cosmos.identity.PurgeReport)
+    fails { cosmos.contracts.AppError }
+{
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.session_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let runtime2 = runtime.bump_epoch()
+    let target = build_logout_target(auth, runtime2.world_epoch)
+    let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
+    (runtime3, report)
+}
