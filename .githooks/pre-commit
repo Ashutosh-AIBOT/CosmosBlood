@@ -15,7 +15,7 @@ while IFS= read -r file; do
   lines="$(wc -l < "$file" | tr -d ' ')"
 
   case "$file" in
-    *.test.*|*_test.*|*/tests/*|tests/*)
+    *.test.*|*_test.*|*_tests.*|*/tests/*|tests/*)
       if (( lines > max_test_lines )); then
         echo "ERROR: Test file '$file' has $lines lines (max $max_test_lines)." >&2
         exit 1

@@ -11,7 +11,8 @@ Milestone plan for `CosmosBlood` from Phase 0 research through Phase 5 sovereign
 
 - **Ticket 001 (Infra)**: Blood `0.0.27` prebuilt install, `workspace.blood`, `blood-lint.json`, RAM-bounded build runner, `CosmosBlood` labels & `main` protection, githooks, worktree/day-branch automation, `VERSION.json`, and core docs.
 - **Ticket 002 (CI)**: `.github/workflows/ci.yml`, capability manifest guard (`caps: [...]` required), line-cap/secret checks, and required status checks on `main`.
-- **Ticket 003 (Contracts)**: Pure `cosmos.contracts` package (`caps: []`) defining canonical schemas, IPC envelopes, and error taxonomy.
+- **Ticket 003 (`cosmos.config`)**: `COSMOS_*` environment variables, CLI overrides, `std.Redacted<str>` secrets, local `auth.key` auto-generation (`0600`), and child-env secret scrubbing (`scrub_boot_secrets()` / `scrubbed_child_env()`).
+- **Ticket 004 (`cosmos.contracts`)**: Pure `cosmos.contracts` package (`caps: []`) defining canonical schemas, IPC envelopes, and error taxonomy.
 
 ## Phase 2 — Core Runtime & Persistence
 

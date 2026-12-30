@@ -1,11 +1,10 @@
 namespace cosmos.config
 
 test "defaults resolve from XDG dirs and redact secrets in Show" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("XDG_DATA_HOME", "/tmp/cosmos-xdg-data")
         std.sys.Env.Test.set("XDG_STATE_HOME", "/tmp/cosmos-xdg-state")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
-
         let cfg = load_config(CliOverrides.empty())?
         assert cfg.data_dir == "/tmp/cosmos-xdg-data/cosmos"
         assert cfg.docs_dir == "/tmp/cosmos-xdg-data/cosmos/docs"
@@ -21,7 +20,6 @@ test "defaults resolve from XDG dirs and redact secrets in Show" {
         assert cfg.db_driver == .Sqlite
         assert cfg.muse_transport == .Auto
         assert cfg.enable_swarm_projection == false
-
         let shown = std.text.show(cfg)
         assert !shown.contains("0123456789abcdef0123456789abcdef")
         assert !shown.contains("cosmos.db")
@@ -30,46 +28,119 @@ test "defaults resolve from XDG dirs and redact secrets in Show" {
 }
 
 test "HOME fallback derives XDG paths when XDG vars unset" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("HOME", "/home/tester")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "abcdefghijklmnopqrstuvwxyz012345")
-
         let cfg = load_config(CliOverrides.empty())?
         assert cfg.data_dir == "/home/tester/.local/share/cosmos"
         assert cfg.state_root == "/home/tester/.local/state/cosmos"
     }
 }
 
-test "rejects weak dev secrets and short secrets" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
-        std.sys.Env.Test.set("XDG_DATA_HOME", "/tmp/d")
-        std.sys.Env.Test.set("XDG_STATE_HOME", "/tmp/s")
-        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "dev-secret-change-in-production")
+test "local single-node auto-generates 64-hex auth.key and reuses it" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/auto-d")
+        std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/auto-s")
+        let cfg1 = load_config(CliOverrides.empty())?
+        let generated = cfg1.auth_secret.expose().to_owned()
+        assert generated.len() == 64
+        assert !std.text.show(cfg1).contains(generated)
+        assert std.sys.Fs.exists("/tmp/auto-s/auth.key")?
+        let cfg2 = load_config(CliOverrides.empty())?
+        assert cfg2.auth_secret.expose().to_owned() == generated
+        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "explicit-secret-value-at-least-32b")
+        let cfg3 = load_config(CliOverrides.empty())?
+        assert cfg3.auth_secret.expose().to_owned() == "explicit-secret-value-at-least-32b"
+        assert std.sys.Fs.read_text("/tmp/auto-s/auth.key")?.trim() == generated
+    }
+}
 
-        let r1 = load_config(CliOverrides.empty()) catch {
+test "explicit env secret never creates auth.key and weak file fails" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/exp-d")
+        std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/exp-s")
+        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "explicit-secret-value-at-least-32b")
+        let _cfg = load_config(CliOverrides.empty())?
+        assert !(std.sys.Fs.exists("/tmp/exp-s/auth.key")?)
+        std.sys.Env.Test.unset("COSMOS_AUTH_SECRET")
+        std.sys.Fs.make_dir_all("/tmp/exp-s")?
+        std.sys.Fs.write("/tmp/exp-s/auth.key", std.bytes.of_str("changeme"))?
+        let _r = load_config(CliOverrides.empty()) catch {
             ConfigError.WeakAuthSecret { min_bytes } => {
                 assert min_bytes == 32
                 return
             }
-            _ => {
-                assert false
-                return
-            }
+            ConfigError.MissingRequired { .. } | ConfigError.InvalidValue { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
         }
-        assert r1.data_dir == "unreachable"
+        assert false
     }
 }
 
-test "rejects short auth secret" {
+test "serve mode and postgres require explicit COSMOS_AUTH_SECRET" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/req-d")
+        std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/req-s")
+        let _r1 = load_config(parse_cli_flags(["serve"])?) catch {
+            ConfigError.MissingRequired { key } => {
+                assert key == "COSMOS_AUTH_SECRET"
+                std.sys.Env.Test.set("COSMOS_DB_DRIVER", "postgres")
+                std.sys.Env.Test.set("COSMOS_DB_URL", "postgres://db:pw@127.0.0.1/cosmos")
+                let _r2 = load_config(CliOverrides.empty()) catch {
+                    ConfigError.MissingRequired { key: k2 } => {
+                        assert k2 == "COSMOS_AUTH_SECRET"
+                        return
+                    }
+                    ConfigError.InvalidValue { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
+                }
+                assert false
+                return
+            }
+            ConfigError.InvalidValue { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
+        }
+        assert false
+    }
+}
+
+test "auto-generated auth.key has mode 0600 on real TempDir" {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.Random.Fixed } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-cfg-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let data_dir = tmp.join("data")?
+        let state_dir = tmp.join("state")?
+        provide { std.sys.Env.Test } {
+            std.sys.Env.Test.set("COSMOS_DATA_DIR", data_dir)
+            std.sys.Env.Test.set("COSMOS_STATE_ROOT", state_dir)
+            let cfg = load_config(CliOverrides.empty())?
+            assert cfg.auth_secret.expose().to_owned().len() == 64
+        }
+        let st = std.sys.Fs.stat(std.path.join(state_dir, "auth.key"))?
+        assert (st.mode & 511u16) == 384u16
+    }
+}
+
+test "rejects weak dev secrets and short secrets" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
+        std.sys.Env.Test.set("XDG_DATA_HOME", "/tmp/d")
+        std.sys.Env.Test.set("XDG_STATE_HOME", "/tmp/s")
+        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "dev-secret-change-in-production")
+        let _r1 = load_config(CliOverrides.empty()) catch {
+            ConfigError.WeakAuthSecret { min_bytes } => {
+                assert min_bytes == 32
+                return
+            }
+            ConfigError.MissingRequired { .. } | ConfigError.InvalidValue { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
+        }
+        assert false
+    }
+}
+
+test "rejects short auth secret and invalid numeric bounds" {
     let err: u64 = 0
     validate_auth_secret("too-short") catch {
         ConfigError.WeakAuthSecret { min_bytes } => { err = min_bytes }
         ConfigError.MissingRequired { .. } | ConfigError.InvalidValue { .. } | ConfigError.Io { .. } => { err = 0 }
     }
     assert err == 32
-}
-
-test "rejects invalid ports and log byte bounds without trapping" {
     let bad_port = false
     let _p = parse_port("COSMOS_PORT", "99999") catch {
         ConfigError.InvalidValue { .. } => {
@@ -79,7 +150,6 @@ test "rejects invalid ports and log byte bounds without trapping" {
         ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => 0
     }
     assert bad_port
-
     let bad_log = false
     let _l = parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", "-5") catch {
         ConfigError.InvalidValue { .. } => {
@@ -89,54 +159,47 @@ test "rejects invalid ports and log byte bounds without trapping" {
         ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => 0
     }
     assert bad_log
-
-    let ok_min = parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", "65536")?
-    assert ok_min == 65536
-    let ok_max = parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", "52428800")?
-    assert ok_max == 52428800
+    assert (parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", "65536")?) == 65536
+    assert (parse_log_max_bytes("COSMOS_LOG_MAX_BYTES", "52428800")?) == 52428800
 }
 
-test "scrub_boot_secrets removes sensitive env vars from child env" {
+test "scrub_boot_secrets excludes all 4 secrets and preserves non-secrets" {
     provide { std.sys.Env.Test } {
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
         std.sys.Env.Test.set("COSMOS_DB_URL", "postgres://user:pass@localhost/cosmos")
         std.sys.Env.Test.set("COSMOS_DB_PASSWORD", "supersecret")
         std.sys.Env.Test.set("COSMOS_TEST_PG_URL", "postgres://test:pass@localhost/t")
         std.sys.Env.Test.set("COSMOS_BIND_HOST", "127.0.0.1")
-
         let child = scrubbed_child_env()
         assert child.get("COSMOS_AUTH_SECRET").is_none()
         assert child.get("COSMOS_DB_URL").is_none()
         assert child.get("COSMOS_DB_PASSWORD").is_none()
         assert child.get("COSMOS_TEST_PG_URL").is_none()
         assert child.get("COSMOS_BIND_HOST") == .Some("127.0.0.1")
-
         let patch = scrub_boot_secrets()
         provide { std.sys.Env.Overlay(patch) } {
             assert std.sys.Env.var("COSMOS_AUTH_SECRET").is_none()
             assert std.sys.Env.var("COSMOS_DB_URL").is_none()
+            assert std.sys.Env.var("COSMOS_DB_PASSWORD").is_none()
+            assert std.sys.Env.var("COSMOS_TEST_PG_URL").is_none()
             assert std.sys.Env.var("COSMOS_BIND_HOST") == .Some("127.0.0.1")
         }
     }
 }
 
 test "precedence: CLI overrides env overrides cosmos.toml overrides defaults" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/pdata")
         std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/pstate")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
         std.sys.Env.Test.set("COSMOS_PORT", "9000")
-
         std.sys.Fs.make_dir_all("/tmp/pdata")?
         std.sys.Fs.write("/tmp/pdata/cosmos.toml", std.bytes.of_str("port = \"7000\"\nbind_host = \"localhost\"\nmuse_transport = \"stdio\"\n"))?
-
         let env_cfg = load_config(CliOverrides.empty())?
         assert env_cfg.port == 9000
         assert env_cfg.bind_host == "localhost"
         assert env_cfg.muse_transport == .Stdio
-
-        let cli = parse_cli_flags(["--port", "8421", "--muse-transport", "http"])?
-        let cli_cfg = load_config(cli)?
+        let cli_cfg = load_config(parse_cli_flags(["--port", "8421", "--muse-transport", "http"])?)?
         assert cli_cfg.port == 8421
         assert cli_cfg.muse_transport == .Http
         assert cli_cfg.bind_host == "localhost"
@@ -144,17 +207,14 @@ test "precedence: CLI overrides env overrides cosmos.toml overrides defaults" {
 }
 
 test "non-loopback bind requires auth secret, trusted origins, and rejects insecure flag" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/nl-d")
         std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/nl-s")
         std.sys.Env.Test.set("COSMOS_BIND_HOST", "0.0.0.0")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
-
-        let missing_origins = ""
         let _r1 = load_config(CliOverrides.empty()) catch {
             ConfigError.MissingRequired { key } => {
-                missing_origins = key
-                assert missing_origins == "COSMOS_TRUSTED_ORIGINS"
+                assert key == "COSMOS_TRUSTED_ORIGINS"
                 std.sys.Env.Test.set("COSMOS_TRUSTED_ORIGINS", "https://app.example.com")
                 std.sys.Env.Test.set("COSMOS_BLOOD_BROWSER_ALLOW_INSECURE_LOCAL_ONLY", "true")
                 let _r2 = load_config(CliOverrides.empty()) catch {
@@ -166,37 +226,28 @@ test "non-loopback bind requires auth secret, trusted origins, and rejects insec
                         assert ok_cfg.trusted_origins.len() == 1
                         return
                     }
-                    _ => {
-                        assert false
-                        return
-                    }
+                    ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
                 }
                 assert false
                 return
             }
-            _ => {
-                assert false
-                return
-            }
+            ConfigError.InvalidValue { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
         }
         assert false
     }
 }
 
 test "postgres driver enforces postgres:// URL and redacts error" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/pg-d")
         std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/pg-s")
         std.sys.Env.Test.set("COSMOS_DB_DRIVER", "postgres")
         std.sys.Env.Test.set("COSMOS_DB_URL", "sqlite:///bad-secret-value")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
-
-        let err_msg = ""
         let _r = load_config(CliOverrides.empty()) catch {
             ConfigError.InvalidValue { reason, .. } => {
-                err_msg = reason
-                assert err_msg.contains("redacted")
-                assert !err_msg.contains("bad-secret-value")
+                assert reason.contains("redacted")
+                assert !reason.contains("bad-secret-value")
                 std.sys.Env.Test.set("COSMOS_DB_URL", "postgres://db:secret@127.0.0.1/cosmos")
                 std.sys.Env.Test.set("COSMOS_DB_PASSWORD", "pw-hidden")
                 std.sys.Env.Test.set("COSMOS_PG_BOUNCER", "true")
@@ -207,19 +258,24 @@ test "postgres driver enforces postgres:// URL and redacts error" {
                 assert !std.text.show(pg_cfg).contains("pw-hidden")
                 return
             }
-            _ => {
-                assert false
-                return
-            }
+            ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => { fail ConfigError.Io { detail: "unexpected" } }
         }
         assert false
     }
 }
 
-test "loads all remaining COSMOS_* optional fields and serve default port" {
-    provide { std.sys.Env.Test, std.sys.MemFs } {
+test "loads all remaining COSMOS_* env vars including 8 follow-up keys" {
+    provide { std.sys.Env.Test, std.sys.MemFs, std.sys.Random.Fixed } {
         std.sys.Env.Test.set("COSMOS_DATA_DIR", "/tmp/all-d")
+        std.sys.Env.Test.set("COSMOS_DOCS_DIR", "/tmp/all-docs")
         std.sys.Env.Test.set("COSMOS_STATE_ROOT", "/tmp/all-s")
+        std.sys.Env.Test.set("COSMOS_LOG_DIR", "/tmp/all-logs")
+        std.sys.Env.Test.set("COSMOS_MCP_TOKEN_PATH", "/tmp/all-mcp/token")
+        std.sys.Env.Test.set("COSMOS_LOCAL_MODEL_ORIGINS", "http://127.0.0.1:8080,http://localhost:11434")
+        std.sys.Env.Test.set("COSMOS_BROWSER_DISABLE_GPU", "false")
+        std.sys.Env.Test.set("COSMOS_MUSE_TRANSPORT", "http")
+        std.sys.Env.Test.set("COSMOS_REQUIRE_ELEVATION_CHECK", "false")
+        std.sys.Env.Test.set("COSMOS_VOICE_MODEL_DIR", "/tmp/all-voice-models")
         std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
         std.sys.Env.Test.set("COSMOS_ENABLE_SWARM_PROJECTION", "1")
         std.sys.Env.Test.set("COSMOS_ALLOW_OPEN_REGISTRATION", "true")
@@ -237,10 +293,16 @@ test "loads all remaining COSMOS_* optional fields and serve default port" {
         std.sys.Env.Test.set("COSMOS_VOICE_HELPER_BIN", "/tmp/voice")
         std.sys.Env.Test.set("COSMOS_MCP_BRIDGE_BIN", "/tmp/bridge")
         std.sys.Env.Test.set("COSMOS_BROWSER_BIN", "/tmp/browser")
-
-        let cli = parse_cli_flags(["serve"])?
-        let cfg = load_config(cli)?
+        let cfg = load_config(parse_cli_flags(["serve"])?)?
         assert cfg.port == 8420
+        assert cfg.docs_dir == "/tmp/all-docs"
+        assert cfg.log_dir == "/tmp/all-logs"
+        assert cfg.mcp_token_path == "/tmp/all-mcp/token"
+        assert cfg.local_model_origins.len() == 2
+        assert cfg.browser_disable_gpu == false
+        assert cfg.muse_transport == .Http
+        assert cfg.require_elevation_check == false
+        assert cfg.voice_model_dir == "/tmp/all-voice-models"
         assert cfg.enable_swarm_projection == true
         assert cfg.allow_open_registration == true
         assert cfg.browser_in_container == true
