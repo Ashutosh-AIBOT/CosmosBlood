@@ -1,0 +1,186 @@
+namespace cosmos.config
+
+@derive(Copy, Show, Eq)
+pub enum DbDriver {
+    Sqlite,
+    Postgres,
+}
+
+@derive(Copy, Show, Eq)
+pub enum MuseTransport {
+    Auto,
+    Stdio,
+    Http,
+}
+
+@derive(Show, Eq)
+pub enum ConfigError {
+    MissingRequired { key: str }
+    InvalidValue { key: str, reason: str }
+    WeakAuthSecret { min_bytes: u64 }
+    Io { detail: str }
+}
+
+@derive(Show)
+pub struct CosmosConfig {
+    pub data_dir: str
+    pub docs_dir: str
+    pub state_root: str
+    pub log_dir: str
+    pub log_max_bytes: u64 = 2097152
+    pub bind_host: str = "127.0.0.1"
+    pub port: u16 = 0
+    pub web_dist: Option<str> = .None
+    pub mcp_token_path: str
+    pub local_model_origins: Vec<str> = []
+    pub ref_screenshots_dir: Option<str> = .None
+    pub allow_open_registration: bool = false
+    pub allow_insecure_local_only: bool = false
+    pub browser_disable_gpu: bool = true
+    pub browser_in_container: bool = false
+    pub db_password: Option<std.Redacted<str>> = .None
+    pub enable_swarm_projection: bool = false
+    pub llamacpp_url: Option<str> = .None
+    pub login_shell: str
+    pub managed_cli_bin: Option<str> = .None
+    pub muse_transport: MuseTransport = .Auto
+    pub ollama_url: Option<str> = .None
+    pub pg_bouncer: bool = false
+    pub playwright_chromium_bin: Option<str> = .None
+    pub require_elevation_check: bool = true
+    pub server_bin: Option<str> = .None
+    pub slow_shell: bool = false
+    pub test_pg_url: Option<std.Redacted<str>> = .None
+    pub trusted_proxies: Vec<str> = []
+    pub voice_helper_bin: Option<str> = .None
+    pub voice_model_dir: str
+    pub mcp_bridge_bin: Option<str> = .None
+    pub browser_bin: Option<str> = .None
+    pub db_driver: DbDriver = .Sqlite
+    pub db_url: std.Redacted<str>
+    pub auth_secret: std.Redacted<str>
+    pub trusted_origins: Vec<str> = []
+}
+
+@derive(Show)
+pub struct CliOverrides {
+    pub data_dir: Option<str> = .None
+    pub docs_dir: Option<str> = .None
+    pub state_root: Option<str> = .None
+    pub log_dir: Option<str> = .None
+    pub log_max_bytes: Option<str> = .None
+    pub bind_host: Option<str> = .None
+    pub port: Option<str> = .None
+    pub web_dist: Option<str> = .None
+    pub mcp_token_path: Option<str> = .None
+    pub local_model_origins: Option<str> = .None
+    pub ref_screenshots_dir: Option<str> = .None
+    pub allow_open_registration: Option<str> = .None
+    pub allow_insecure_local_only: Option<str> = .None
+    pub browser_disable_gpu: Option<str> = .None
+    pub browser_in_container: Option<str> = .None
+    pub enable_swarm_projection: Option<str> = .None
+    pub llamacpp_url: Option<str> = .None
+    pub login_shell: Option<str> = .None
+    pub managed_cli_bin: Option<str> = .None
+    pub muse_transport: Option<str> = .None
+    pub ollama_url: Option<str> = .None
+    pub pg_bouncer: Option<str> = .None
+    pub playwright_chromium_bin: Option<str> = .None
+    pub require_elevation_check: Option<str> = .None
+    pub server_bin: Option<str> = .None
+    pub slow_shell: Option<str> = .None
+    pub trusted_proxies: Option<str> = .None
+    pub voice_helper_bin: Option<str> = .None
+    pub voice_model_dir: Option<str> = .None
+    pub mcp_bridge_bin: Option<str> = .None
+    pub browser_bin: Option<str> = .None
+    pub db_driver: Option<str> = .None
+    pub db_url: Option<std.Redacted<str>> = .None
+    pub auth_secret: Option<std.Redacted<str>> = .None
+    pub trusted_origins: Option<str> = .None
+    pub serve_mode: bool = false
+}
+
+pub fn CliOverrides.empty() -> CliOverrides {
+    CliOverrides {}
+}
+
+pub fn parse_cli_flags(args: [str]) -> CliOverrides fails { ConfigError } {
+    let out = CliOverrides.empty()
+    let i: u64 = 0
+    while (i < args.len()) {
+        let flag = args[i]
+        if (flag == "serve") {
+            out.serve_mode = true
+            i += 1
+            continue
+        }
+        if (flag == "--allow-open-registration") {
+            out.allow_open_registration = .Some("true")
+            i += 1
+            continue
+        }
+        if (flag == "--no-require-elevation-check") {
+            out.require_elevation_check = .Some("false")
+            i += 1
+            continue
+        }
+        if (flag == "--pg-bouncer") {
+            out.pg_bouncer = .Some("true")
+            i += 1
+            continue
+        }
+        if (flag == "--slow-shell") {
+            out.slow_shell = .Some("true")
+            i += 1
+            continue
+        }
+        if (flag == "--browser-in-container") {
+            out.browser_in_container = .Some("true")
+            i += 1
+            continue
+        }
+        if (flag.starts_with("--")) {
+            let next_i = i + 1
+            if (next_i >= args.len()) {
+                fail .InvalidValue { key: flag.clone(), reason: "missing flag value" }
+            }
+            let val = args[next_i].clone()
+            match flag {
+                "--data-dir" => { out.data_dir = .Some(val) }
+                "--docs-dir" => { out.docs_dir = .Some(val) }
+                "--state-root" => { out.state_root = .Some(val) }
+                "--log-dir" => { out.log_dir = .Some(val) }
+                "--log-max-bytes" => { out.log_max_bytes = .Some(val) }
+                "--bind-host" | "--host" => { out.bind_host = .Some(val) }
+                "--port" => { out.port = .Some(val) }
+                "--web-dist" => { out.web_dist = .Some(val) }
+                "--mcp-token-path" => { out.mcp_token_path = .Some(val) }
+                "--local-model-origins" => { out.local_model_origins = .Some(val) }
+                "--ref-screenshots-dir" => { out.ref_screenshots_dir = .Some(val) }
+                "--llamacpp-url" => { out.llamacpp_url = .Some(val) }
+                "--login-shell" => { out.login_shell = .Some(val) }
+                "--managed-cli-bin" => { out.managed_cli_bin = .Some(val) }
+                "--muse-transport" => { out.muse_transport = .Some(val) }
+                "--ollama-url" => { out.ollama_url = .Some(val) }
+                "--playwright-chromium-bin" => { out.playwright_chromium_bin = .Some(val) }
+                "--server-bin" => { out.server_bin = .Some(val) }
+                "--trusted-proxies" => { out.trusted_proxies = .Some(val) }
+                "--voice-helper-bin" => { out.voice_helper_bin = .Some(val) }
+                "--voice-model-dir" => { out.voice_model_dir = .Some(val) }
+                "--mcp-bridge-bin" => { out.mcp_bridge_bin = .Some(val) }
+                "--browser-bin" => { out.browser_bin = .Some(val) }
+                "--db-driver" => { out.db_driver = .Some(val) }
+                "--trusted-origins" => { out.trusted_origins = .Some(val) }
+                "--enable-swarm-projection" => { out.enable_swarm_projection = .Some(val) }
+                "--browser-disable-gpu" => { out.browser_disable_gpu = .Some(val) }
+                _ => { fail .InvalidValue { key: flag.clone(), reason: "unknown CLI flag" } }
+            }
+            i += 2
+        } else {
+            fail .InvalidValue { key: flag.clone(), reason: "unexpected positional argument" }
+        }
+    }
+    out
+}
