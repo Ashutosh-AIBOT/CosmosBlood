@@ -101,24 +101,36 @@ jobs:
   frontend-check:
     name: Frontend Typecheck & Build
     needs: blood-test
-    if: hashFiles('frontend/package.json') != ''
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Check frontend presence
+        id: check
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "exists=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "frontend/package.json not present yet; skipping frontend check."
+            echo "exists=false" >> "${GITHUB_OUTPUT}"
+          fi
+
       - name: Setup pnpm
+        if: steps.check.outputs.exists == 'true'
         uses: pnpm/action-setup@v4
         with:
           version: "10"
 
       - name: Setup Node.js
+        if: steps.check.outputs.exists == 'true'
         uses: actions/setup-node@v4
         with:
           node-version: "22"
           cache: "pnpm"
 
       - name: Typecheck and build frontend
+        if: steps.check.outputs.exists == 'true'
         run: |
           pnpm install --frozen-lockfile
           NODE_OPTIONS="--max-old-space-size=2560" pnpm --filter frontend typecheck && pnpm --filter frontend build
