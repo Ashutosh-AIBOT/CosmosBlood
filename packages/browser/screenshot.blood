@@ -1,0 +1,111 @@
+namespace cosmos.browser
+
+pub const MAX_SCREENSHOT_BYTES: u64 = 10485760         // 10 MiB admission cap
+pub const DEFAULT_INLINE_BUDGET_BYTES: u64 = 24576     // fits inside 32 KiB envelope
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct CdpScreenshotOpts {
+    pub full_page: bool = false
+    pub max_bytes: u64 = 10485760
+    pub inline_budget_bytes: u64 = 24576
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct LayoutMetrics {
+    pub width: f64
+    pub height: f64
+    pub page_x: f64
+    pub page_y: f64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CdpScreenshotResult {
+    pub url: str
+    pub width: u32
+    pub height: u32
+    pub byte_len: u64
+    pub evidence_id: str
+    pub inline_base64: Option<str>
+    pub retried_with_clip: bool
+}
+
+priv fn abs_diff(a: f64, b: f64) -> f64 {
+    if (a >= b) { a - b } else { b - a }
+}
+
+pub fn viewport_matches(before: LayoutMetrics, after: LayoutMetrics) -> bool {
+    abs_diff(before.width, after.width) <= 1.0
+        && abs_diff(before.height, after.height) <= 1.0
+        && before.page_x == after.page_x
+        && before.page_y == after.page_y
+}
+
+pub fn check_screenshot_admission(
+    raw_bytes_len: u64,
+    base64_len: u64,
+    opts: CdpScreenshotOpts,
+) fails { cosmos.contracts.BrowserError } {
+    let cap = if (opts.max_bytes == 0 || opts.max_bytes > MAX_SCREENSHOT_BYTES) {
+        MAX_SCREENSHOT_BYTES
+    } else {
+        opts.max_bytes
+    }
+    let max_b64 = ((cap / 3) + 1) * 4
+    if (base64_len > max_b64 || raw_bytes_len > cap) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "screenshot_bytes",
+            cap_bytes: cap,
+        }
+    }
+}
+
+pub struct CaptureAttempt {
+    pub url: str
+    pub before_gen: u64
+    pub after_gen: u64
+    pub before_layout: LayoutMetrics
+    pub after_layout: LayoutMetrics
+    pub png_bytes: Vec<u8>
+    pub encoded_base64: str
+    pub evidence_id: str
+    pub retried_with_clip: bool
+}
+
+pub fn verify_capture_result(
+    attempt: CaptureAttempt,
+    allowed_origins: [str],
+    opts: CdpScreenshotOpts,
+) -> CdpScreenshotResult fails { cosmos.contracts.BrowserError } {
+    let safe_url = check_origin_policy(attempt.url, allowed_origins)?
+    assert_frame_unchanged(attempt.before_gen, attempt.after_gen)?
+    if (!viewport_matches(attempt.before_layout, attempt.after_layout)) {
+        fail cosmos.contracts.BrowserError.TargetChanged {
+            reason: "visual viewport shifted during screenshot capture",
+        }
+    }
+    check_screenshot_admission(
+        attempt.png_bytes.len(),
+        attempt.encoded_base64.len(),
+        opts,
+    )?
+    let ihdr = parse_png_ihdr(attempt.png_bytes)?
+    let budget = if (opts.inline_budget_bytes == 0) {
+        DEFAULT_INLINE_BUDGET_BYTES
+    } else {
+        opts.inline_budget_bytes
+    }
+    let inline_base64: Option<str> = if (attempt.encoded_base64.len() <= budget) {
+        .Some(attempt.encoded_base64.clone())
+    } else {
+        .None
+    }
+    CdpScreenshotResult {
+        url: safe_url,
+        width: ihdr.width,
+        height: ihdr.height,
+        byte_len: attempt.png_bytes.len(),
+        evidence_id: attempt.evidence_id.clone(),
+        inline_base64,
+        retried_with_clip: attempt.retried_with_clip,
+    }
+}
