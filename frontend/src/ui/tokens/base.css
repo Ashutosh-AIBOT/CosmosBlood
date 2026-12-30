@@ -1,0 +1,91 @@
+/* Low-specificity reset and base rules using @layer + :where() + tokens only. */
+@layer reset {
+  :where(*, *::before, *::after) {
+    box-sizing: border-box;
+  }
+
+  :where(html, body, h1, h2, h3, h4, h5, h6, p, figure, blockquote, ul, ol) {
+    margin: 0;
+  }
+
+  :where(ul, ol) {
+    padding: 0;
+    list-style: none;
+  }
+
+  :where(img, picture, video, canvas, svg) {
+    display: block;
+    max-width: 100%;
+  }
+
+  :where(button, input, textarea, select) {
+    font: inherit;
+    color: inherit;
+  }
+}
+
+@layer base {
+  :where(html, body) {
+    background-color: var(--page);
+    color: var(--text);
+    font-family: var(--font-ui);
+    font-size: var(--fs-base);
+    line-height: var(--lh-body);
+    letter-spacing: var(--ls-body);
+    overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  :where(h1, h2, h3, h4, h5, h6) {
+    font-family: var(--font-title);
+    color: var(--text);
+    font-weight: 600;
+    line-height: 1.25;
+  }
+
+  :where(a) {
+    color: var(--primary);
+    text-decoration: none;
+  }
+
+  :where(a:hover) {
+    color: var(--primary-hover);
+  }
+
+  /* Monospace: disable ligatures so !=, ->, === stay unambiguous */
+  :where(pre, code, kbd, samp, .cm-scroller) {
+    font-family: var(--font-mono);
+    font-size: var(--fs-code);
+    font-variant-ligatures: none;
+    font-feature-settings: "calt" 0;
+  }
+
+  /* Arabic RTL guard: letter-spacing breaks joined glyphs */
+  :where(:root:lang(ar), :root:lang(ar) *) {
+    letter-spacing: 0 !important;
+  }
+
+  /* Keyboard-only focus ring */
+  :where(:root:not([data-pointer-focus]) :focus-visible) {
+    outline: 1.5px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  /* High-contrast crisp 1px borders */
+  :where([data-contrast="high"] :is(button, input, select, textarea, [role="dialog"])) {
+    border: 1px solid var(--line);
+  }
+
+  /* Reduced motion safeguards */
+  :where([data-motion="reduced"], [data-motion="reduced"] *) {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    :where(*, *::before, *::after) {
+      animation-duration: 0ms !important;
+      transition-duration: 0ms !important;
+    }
+  }
+}

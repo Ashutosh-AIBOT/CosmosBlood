@@ -1,0 +1,235 @@
+/* Cascade order declared once at entry. Zero raw color literals here. */
+@layer reset, tokens, base, components, utilities;
+
+@layer tokens {
+  :where(:root) {
+    color-scheme: light;
+    /* 22 Semantic tokens (default: cosmos-clay light) */
+    --page: var(--p-clay-l-page);
+    --sidebar: var(--p-clay-l-sidebar);
+    --surface: var(--p-clay-l-surface);
+    --raised: var(--p-clay-l-raised);
+    --hover: var(--p-clay-l-hover);
+    --line: var(--p-clay-l-line);
+    --selected: var(--p-clay-l-selected);
+    --text: var(--p-clay-l-text);
+    --muted: var(--p-clay-l-muted);
+    --primary: var(--p-clay-l-primary);
+    --primary-hover: var(--p-clay-l-primary-hover);
+    --accent: var(--p-clay-l-accent);
+    --user: var(--p-clay-l-user);
+    --danger: var(--p-l-danger);
+    --green: var(--p-l-green);
+    --diff-add: var(--p-l-diff-add);
+    --diff-remove: var(--p-l-diff-remove);
+    --word-change: var(--p-l-word-change);
+    --syntax-keyword: var(--p-l-syn-keyword);
+    --syntax-string: var(--p-l-syn-string);
+    --syntax-number: var(--p-l-syn-number);
+    --syntax-property: var(--p-l-syn-property);
+
+    /* Derived color-mix() tokens */
+    --focus: var(--primary);
+    --hairline: color-mix(in srgb, var(--line) 55%, transparent);
+    --faint: color-mix(in srgb, var(--text) 6%, transparent);
+    --primary-soft: color-mix(in srgb, var(--primary) 14%, transparent);
+    --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+    --danger-soft: color-mix(in srgb, var(--danger) 14%, transparent);
+    --scrim: color-mix(in srgb, var(--p-black) 42%, transparent);
+    --shadow-1: 0 1px 2px color-mix(in srgb, var(--p-black) 10%, transparent);
+    --shadow-2: 0 6px 20px color-mix(in srgb, var(--p-black) 16%, transparent);
+    --icon-tile: color-mix(in srgb, var(--text) 8%, var(--surface));
+
+    /* Typography, Layout, Radius & Motion */
+    --font-ui: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-response: "Inter", system-ui, -apple-system, sans-serif;
+    --font-title: "Inter", system-ui, -apple-system, sans-serif;
+    --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+    --fs-base: 14px;
+    --fs-code: 13px;
+    --lh-body: 1.5;
+    --ls-body: 0em;
+    --r-xs: 4px;
+    --r-sm: 6px;
+    --r-md: 8px;
+    --r-lg: 12px;
+    --r-xl: 16px;
+    --r-pill: 9999px;
+    --titlebar: 38px;
+    --control: 32px;
+    --w-sidebar: 248px;
+    --ease: cubic-bezier(0.2, 0, 0, 1);
+    --fast: 110ms;
+    --slow: 220ms;
+  }
+
+  /* Shared dark status/diff/syntax */
+  :where([data-theme="dark"]) {
+    color-scheme: dark;
+    --danger: var(--p-d-danger);
+    --green: var(--p-d-green);
+    --diff-add: var(--p-d-diff-add);
+    --diff-remove: var(--p-d-diff-remove);
+    --word-change: var(--p-d-word-change);
+    --syntax-keyword: var(--p-d-syn-keyword);
+    --syntax-string: var(--p-d-syn-string);
+    --syntax-number: var(--p-d-syn-number);
+    --syntax-property: var(--p-d-syn-property);
+  }
+
+  /* 1. cosmos-clay dark */
+  :where([data-palette="cosmos-clay"][data-theme="dark"], :root[data-theme="dark"]:not([data-palette])) {
+    --page: var(--p-clay-d-page); --sidebar: var(--p-clay-d-sidebar); --surface: var(--p-clay-d-surface);
+    --raised: var(--p-clay-d-raised); --hover: var(--p-clay-d-hover); --line: var(--p-clay-d-line);
+    --selected: var(--p-clay-d-selected); --text: var(--p-clay-d-text); --muted: var(--p-clay-d-muted);
+    --primary: var(--p-clay-d-primary); --primary-hover: var(--p-clay-d-primary-hover);
+    --accent: var(--p-clay-d-accent); --user: var(--p-clay-d-user);
+  }
+
+  /* 2. obsidian-blue */
+  :where([data-palette="obsidian-blue"]) {
+    --page: var(--p-blue-l-page); --sidebar: var(--p-blue-l-sidebar); --surface: var(--p-blue-l-surface);
+    --raised: var(--p-blue-l-raised); --hover: var(--p-blue-l-hover); --line: var(--p-blue-l-line);
+    --selected: var(--p-blue-l-selected); --text: var(--p-blue-l-text); --muted: var(--p-blue-l-muted);
+    --primary: var(--p-blue-l-primary); --primary-hover: var(--p-blue-l-primary-hover);
+    --accent: var(--p-blue-l-accent); --user: var(--p-blue-l-user);
+  }
+  :where([data-palette="obsidian-blue"][data-theme="dark"]) {
+    --page: var(--p-blue-d-page); --sidebar: var(--p-blue-d-sidebar); --surface: var(--p-blue-d-surface);
+    --raised: var(--p-blue-d-raised); --hover: var(--p-blue-d-hover); --line: var(--p-blue-d-line);
+    --selected: var(--p-blue-d-selected); --text: var(--p-blue-d-text); --muted: var(--p-blue-d-muted);
+    --primary: var(--p-blue-d-primary); --primary-hover: var(--p-blue-d-primary-hover);
+    --accent: var(--p-blue-d-accent); --user: var(--p-blue-d-user);
+  }
+
+  /* 3. forest-moss */
+  :where([data-palette="forest-moss"]) {
+    --page: var(--p-moss-l-page); --sidebar: var(--p-moss-l-sidebar); --surface: var(--p-moss-l-surface);
+    --raised: var(--p-moss-l-raised); --hover: var(--p-moss-l-hover); --line: var(--p-moss-l-line);
+    --selected: var(--p-moss-l-selected); --text: var(--p-moss-l-text); --muted: var(--p-moss-l-muted);
+    --primary: var(--p-moss-l-primary); --primary-hover: var(--p-moss-l-primary-hover);
+    --accent: var(--p-moss-l-accent); --user: var(--p-moss-l-user);
+  }
+  :where([data-palette="forest-moss"][data-theme="dark"]) {
+    --page: var(--p-moss-d-page); --sidebar: var(--p-moss-d-sidebar); --surface: var(--p-moss-d-surface);
+    --raised: var(--p-moss-d-raised); --hover: var(--p-moss-d-hover); --line: var(--p-moss-d-line);
+    --selected: var(--p-moss-d-selected); --text: var(--p-moss-d-text); --muted: var(--p-moss-d-muted);
+    --primary: var(--p-moss-d-primary); --primary-hover: var(--p-moss-d-primary-hover);
+    --accent: var(--p-moss-d-accent); --user: var(--p-moss-d-user);
+  }
+
+  /* 4. amber-gold */
+  :where([data-palette="amber-gold"]) {
+    --page: var(--p-amber-l-page); --sidebar: var(--p-amber-l-sidebar); --surface: var(--p-amber-l-surface);
+    --raised: var(--p-amber-l-raised); --hover: var(--p-amber-l-hover); --line: var(--p-amber-l-line);
+    --selected: var(--p-amber-l-selected); --text: var(--p-amber-l-text); --muted: var(--p-amber-l-muted);
+    --primary: var(--p-amber-l-primary); --primary-hover: var(--p-amber-l-primary-hover);
+    --accent: var(--p-amber-l-accent); --user: var(--p-amber-l-user);
+  }
+  :where([data-palette="amber-gold"][data-theme="dark"]) {
+    --page: var(--p-amber-d-page); --sidebar: var(--p-amber-d-sidebar); --surface: var(--p-amber-d-surface);
+    --raised: var(--p-amber-d-raised); --hover: var(--p-amber-d-hover); --line: var(--p-amber-d-line);
+    --selected: var(--p-amber-d-selected); --text: var(--p-amber-d-text); --muted: var(--p-amber-d-muted);
+    --primary: var(--p-amber-d-primary); --primary-hover: var(--p-amber-d-primary-hover);
+    --accent: var(--p-amber-d-accent); --user: var(--p-amber-d-user);
+  }
+
+  /* 5. violet-dusk */
+  :where([data-palette="violet-dusk"]) {
+    --page: var(--p-violet-l-page); --sidebar: var(--p-violet-l-sidebar); --surface: var(--p-violet-l-surface);
+    --raised: var(--p-violet-l-raised); --hover: var(--p-violet-l-hover); --line: var(--p-violet-l-line);
+    --selected: var(--p-violet-l-selected); --text: var(--p-violet-l-text); --muted: var(--p-violet-l-muted);
+    --primary: var(--p-violet-l-primary); --primary-hover: var(--p-violet-l-primary-hover);
+    --accent: var(--p-violet-l-accent); --user: var(--p-violet-l-user);
+  }
+  :where([data-palette="violet-dusk"][data-theme="dark"]) {
+    --page: var(--p-violet-d-page); --sidebar: var(--p-violet-d-sidebar); --surface: var(--p-violet-d-surface);
+    --raised: var(--p-violet-d-raised); --hover: var(--p-violet-d-hover); --line: var(--p-violet-d-line);
+    --selected: var(--p-violet-d-selected); --text: var(--p-violet-d-text); --muted: var(--p-violet-d-muted);
+    --primary: var(--p-violet-d-primary); --primary-hover: var(--p-violet-d-primary-hover);
+    --accent: var(--p-violet-d-accent); --user: var(--p-violet-d-user);
+  }
+
+  /* 6. neutral-slate */
+  :where([data-palette="neutral-slate"]) {
+    --page: var(--p-slate-l-page); --sidebar: var(--p-slate-l-sidebar); --surface: var(--p-slate-l-surface);
+    --raised: var(--p-slate-l-raised); --hover: var(--p-slate-l-hover); --line: var(--p-slate-l-line);
+    --selected: var(--p-slate-l-selected); --text: var(--p-slate-l-text); --muted: var(--p-slate-l-muted);
+    --primary: var(--p-slate-l-primary); --primary-hover: var(--p-slate-l-primary-hover);
+    --accent: var(--p-slate-l-accent); --user: var(--p-slate-l-user);
+  }
+  :where([data-palette="neutral-slate"][data-theme="dark"]) {
+    --page: var(--p-slate-d-page); --sidebar: var(--p-slate-d-sidebar); --surface: var(--p-slate-d-surface);
+    --raised: var(--p-slate-d-raised); --hover: var(--p-slate-d-hover); --line: var(--p-slate-d-line);
+    --selected: var(--p-slate-d-selected); --text: var(--p-slate-d-text); --muted: var(--p-slate-d-muted);
+    --primary: var(--p-slate-d-primary); --primary-hover: var(--p-slate-d-primary-hover);
+    --accent: var(--p-slate-d-accent); --user: var(--p-slate-d-user);
+  }
+
+  /* High-contrast overrides (>= 7:1 text-to-page, solid 1px borders) */
+  :where([data-contrast="high"]) {
+    --page: var(--p-white);
+    --surface: var(--p-white);
+    --text: var(--p-hc-light-text);
+    --muted: var(--p-hc-light-muted);
+    --line: var(--p-hc-light-line);
+    --hairline: var(--p-hc-light-line);
+  }
+  :where([data-contrast="high"][data-theme="dark"]) {
+    --page: var(--p-black);
+    --surface: var(--p-black);
+    --text: var(--p-hc-dark-text);
+    --muted: var(--p-hc-dark-muted);
+    --line: var(--p-hc-dark-line);
+    --hairline: var(--p-hc-dark-line);
+  }
+
+  /* Density scales (1280x720 friendly) */
+  :where([data-density="compact"]) {
+    --fs-base: 13px;
+    --fs-code: 12px;
+    --lh-body: 1.4;
+    --titlebar: 34px;
+    --control: 28px;
+    --w-sidebar: 220px;
+  }
+  :where([data-density="comfortable"]) {
+    --fs-base: 14px;
+    --fs-code: 13px;
+    --lh-body: 1.5;
+    --titlebar: 38px;
+    --control: 32px;
+    --w-sidebar: 248px;
+  }
+  :where([data-density="roomy"]) {
+    --fs-base: 15px;
+    --fs-code: 14px;
+    --lh-body: 1.62;
+    --titlebar: 42px;
+    --control: 36px;
+    --w-sidebar: 272px;
+  }
+
+  /* Radius scales */
+  :where([data-radius="sharp"]) {
+    --r-xs: 2px; --r-sm: 2px; --r-md: 4px; --r-lg: 4px; --r-xl: 6px;
+  }
+  :where([data-radius="default"]) {
+    --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px; --r-xl: 16px;
+  }
+  :where([data-radius="rounded"]) {
+    --r-xs: 6px; --r-sm: 10px; --r-md: 12px; --r-lg: 16px; --r-xl: 22px;
+  }
+
+  /* Reduced motion */
+  :where([data-motion="reduced"]) {
+    --fast: 0ms;
+    --slow: 0ms;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    :where(:root) {
+      --fast: 0ms;
+      --slow: 0ms;
+    }
+  }
+}
