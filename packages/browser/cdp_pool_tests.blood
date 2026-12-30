@@ -1,0 +1,158 @@
+namespace cosmos.browser
+
+fn make_entry(id: str, scope_id: str, last_active_ms: i64) -> CdpSessionEntry {
+    CdpSessionEntry {
+        info: cosmos.contracts.BrowserSessionInfo {
+            session_id: id.clone(),
+            engine_kind: .Chromium,
+            scope_id: scope_id.clone(),
+            current_url: "about:blank",
+            created_at_ms: last_active_ms,
+            last_active_ms,
+        },
+        browser_context_id: "ctx-${id}",
+        target_id: "tgt-${id}",
+        cdp_session_id: "cdp-${id}",
+        activity: .Idle,
+        membership: .Admitted,
+        active_leases: 0u32,
+        allowed_origins: ["https://example.com"],
+        frame_generation: 0,
+    }
+}
+
+test "CdpPool lease drain waits for active lease then disposes context" {
+    let pool = CdpPool.new()
+    pool.register(make_entry("s1", "scope-a", 1000))
+    let lease = pool.acquire_lease("s1", 1100)?
+    assert pool.entries[0].active_leases == 1u32
+    assert pool.entries[0].activity == .Active
+
+    // Dispose while lease is held transitions to Draining/Evicted.
+    assert pool.dispose_session("s1", 1200)
+    assert pool.entries.len() == 1
+    assert pool.pending_dispose_contexts.is_empty()
+
+    // New acquire fails while Draining/Evicted.
+    let blocked = try { let _l = pool.acquire_lease("s1", 1250)?; false } catch {
+        cosmos.contracts.BrowserError.SessionNotFound { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert blocked
+
+    // Releasing final lease enqueues context disposal and removes session.
+    pool.release_lease(lease, 1300)
+    assert pool.entries.is_empty()
+    assert pool.pending_dispose_contexts.len() == 1
+    assert pool.pending_dispose_contexts[0] == "ctx-s1"
+    assert pool.should_shutdown_browser(31300, DEFAULT_BROWSER_IDLE_TTL_MS)
+}
+
+test "CdpPool reap_idle closes expired idle sessions and respects active leases" {
+    let pool = CdpPool.new()
+    pool.register(make_entry("idle-old", "scope-a", 1000))
+    pool.register(make_entry("idle-fresh", "scope-a", 120000))
+    pool.register(make_entry("busy-old", "scope-a", 1000))
+    let _busy = pool.acquire_lease("busy-old", 1000)?
+
+    let reaped = pool.reap_idle(150000, DEFAULT_SESSION_IDLE_TTL_MS)
+    assert reaped == 1u32
+    assert pool.entries.len() == 2
+    assert pool.pending_dispose_contexts[0] == "ctx-idle-old"
+}
+
+test "CdpPool dispose_scope destroys only matching scope sessions" {
+    let pool = CdpPool.new()
+    pool.register(make_entry("a1", "scope-a", 1000))
+    pool.register(make_entry("a2", "scope-a", 1000))
+    pool.register(make_entry("b1", "scope-b", 1000))
+    let count = pool.dispose_scope("scope-a", 2000)
+    assert count == 2u32
+    assert pool.entries.len() == 1
+    assert pool.entries[0].info.session_id == "b1"
+}
+
+test "CdpClientState enforces monotonic ids, inflight cap, and UTF-8/size guards" {
+    let st = CdpClientState.new()
+    let r1 = st.next_request(.Some("cdp-1"), "Target.createTarget", "{}")?
+    let r2 = st.next_request(.None, "Target.getTargets", "{}")?
+    assert r1.id == 1
+    assert r2.id == 2
+    assert st.inflight_count == 2
+    st.complete_request()
+    assert st.inflight_count == 1
+    assert is_frame_navigated_event("Page.frameNavigated")
+
+    let enc = encode_cdp_request(r1)?
+    assert enc.contains("Target.createTarget")
+
+    let ok_resp = decode_cdp_frame(std.bytes.of_str("{\"id\":1,\"result_json\":\"{}\",\"error_message\":null}"))?
+    assert ok_resp.id == 1
+
+    let bad_utf8: Vec<u8> = [0xffu8, 0xfeu8]
+    let rejected = try { let _r = decode_cdp_frame(bad_utf8)?; false } catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert rejected
+}
+
+test "chromium_spawn validates partitions, DevToolsActivePort, and clean env" {
+    let dir = build_partition_dir(PartitionSpec {
+        state_root: "/state/cosmos",
+        owner_user_id: "u1",
+        scope_id: "scope-a",
+        partition_name: "default",
+    })?
+    assert dir == "/state/cosmos/browser/u1_scope-a_default"
+
+    let trav = try {
+        let _d = build_partition_dir(PartitionSpec {
+            state_root: "/state",
+            owner_user_id: "u1",
+            scope_id: "../evil",
+            partition_name: "p",
+        })?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert trav
+
+    let ep = parse_devtools_active_port("41234\n/devtools/browser/abc-123\n")?
+    assert ep.port == 41234u16
+    assert ep.ws_path == "/devtools/browser/abc-123"
+
+    let bin = discover_chromium_binary(.None)?
+    assert bin == "/usr/bin/chromium"
+    let plan = build_chromium_launch_plan(bin, dir, LaunchFlags { headless: true, disable_gpu: true })
+    assert plan.args.contains("--headless=new")
+    assert plan.args.contains("--remote-debugging-port=0")
+    assert plan.args.contains("--disable-gpu")
+    for (k, _v) in plan.clean_env {
+        assert k != "COSMOS_AUTH_SECRET"
+        assert k != "COSMOS_DB_URL"
+    }
+}

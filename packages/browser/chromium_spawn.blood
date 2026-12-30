@@ -1,0 +1,133 @@
+namespace cosmos.browser
+
+pub const DEVTOOLS_POLL_BACKOFF_MIN_MS: u64 = 25
+pub const DEVTOOLS_POLL_BACKOFF_MAX_MS: u64 = 100
+pub const DEVTOOLS_READY_TIMEOUT_MS: u64 = 5000
+
+@derive(Eq, Show)
+pub struct DevToolsEndpoint {
+    pub port: u16
+    pub ws_path: str
+}
+
+@derive(Eq, Show)
+pub struct ChromiumLaunchPlan {
+    pub binary_path: str
+    pub partition_dir: str
+    pub args: Vec<str>
+    pub clean_env: Vec<(str, str)>
+}
+
+pub fn validate_partition_segment(seg: str) -> str fails { cosmos.contracts.BrowserError } {
+    let t = seg.trim()
+    if (t.is_empty() || t.contains("..") || t.contains("/") || t.contains("\\") || t.contains("\0")) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "invalid_profile_partition",
+            cap_bytes: 0,
+        }
+    }
+    t.clone()
+}
+
+pub struct PartitionSpec {
+    pub state_root: str
+    pub owner_user_id: str
+    pub scope_id: str
+    pub partition_name: str
+}
+
+@derive(Copy)
+pub struct LaunchFlags {
+    pub headless: bool = true
+    pub disable_gpu: bool = true
+}
+
+pub fn build_partition_dir(spec: PartitionSpec) -> str fails { cosmos.contracts.BrowserError } {
+    let u = validate_partition_segment(spec.owner_user_id)?
+    let s = validate_partition_segment(spec.scope_id)?
+    let p = validate_partition_segment(spec.partition_name)?
+    std.path.join(spec.state_root, "browser/${u}_${s}_${p}")
+}
+
+pub fn parse_devtools_active_port(raw: str) -> DevToolsEndpoint fails { cosmos.contracts.BrowserError } {
+    let lines = raw.lines()
+    if (lines.len() < 2) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "DevToolsActivePort missing port or ws path",
+        }
+    }
+    let port_u64 = std.num.parse_u64(lines[0].trim()) catch {
+        std.Malformed { .. } | std.Overflow { .. } => {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "DevToolsActivePort invalid port number",
+            }
+        }
+    }
+    if (port_u64 == 0 || port_u64 > 65535) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "DevToolsActivePort port out of range",
+        }
+    }
+    let ws_path = lines[1].trim()
+    if (!ws_path.starts_with("/devtools/browser/")) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "DevToolsActivePort invalid ws path",
+        }
+    }
+    DevToolsEndpoint {
+        port: port_u64.to_u16(),
+        ws_path: ws_path.clone(),
+    }
+}
+
+pub fn discover_chromium_binary(configured: Option<str>) -> str fails { cosmos.contracts.BrowserError } {
+    match configured {
+        .Some(bin) => {
+            let t = bin.trim()
+            if (t.is_empty() || !t.starts_with("/")) {
+                fail cosmos.contracts.BrowserError.UnsupportedCapability {
+                    capability: "chromium_binary",
+                    remediation_action: "set_absolute_cosmos_browser_bin",
+                }
+            }
+            t.clone()
+        }
+        .None => "/usr/bin/chromium"
+    }
+}
+
+pub fn build_chromium_launch_plan(
+    binary_path: str,
+    partition_dir: str,
+    flags: LaunchFlags,
+) -> ChromiumLaunchPlan {
+    let cfg_dir = std.path.join(partition_dir, "config")
+    let cache_dir = std.path.join(partition_dir, "cache")
+    let args: Vec<str> = [
+        "--remote-debugging-port=0",
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-background-networking",
+        "--disable-sync",
+        "--user-data-dir=${partition_dir}",
+    ]
+    if (flags.headless) {
+        args.push("--headless=new")
+    }
+    if (flags.disable_gpu) {
+        args.push("--disable-gpu")
+    }
+    // Minimal clean env: never forwards COSMOS_AUTH_SECRET, DB_URL, or user tokens.
+    let clean_env: Vec<(str, str)> = [
+        ("HOME", partition_dir.clone()),
+        ("XDG_CONFIG_HOME", cfg_dir),
+        ("XDG_CACHE_HOME", cache_dir),
+        ("PATH", "/usr/bin:/bin"),
+    ]
+    ChromiumLaunchPlan {
+        binary_path: binary_path.clone(),
+        partition_dir: partition_dir.clone(),
+        args,
+        clean_env,
+    }
+}
