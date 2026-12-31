@@ -1,0 +1,25 @@
+namespace cosmos.llm_provider_blood
+
+/// Coding agent security — Security settings for a coding agent.
+@derive(Eq, Show, std.Json)
+pub struct CodingAgentSecurity {
+    pub agent_id: str
+    pub encryption_enabled: bool
+    pub access_control_level: str
+    pub allowed_domains: Vec<str>
+    pub last_security_audit_ms: u64
+}
+
+pub fn coding_agent_security() -> CodingAgentSecurity {
+    CodingAgentSecurity {
+        agent_id: "".clone(),
+        encryption_enabled: false,
+        access_control_level: "standard".clone(),
+        allowed_domains: [],
+        last_security_audit_ms: 0u64,
+    }
+}
+
+pub fn coding_agent_security_description() -> str {
+    "Coding agent security: Security settings for a coding agent with encryption and access control."
+}

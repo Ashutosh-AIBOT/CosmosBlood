@@ -1,0 +1,27 @@
+namespace cosmos.llm_provider_blood
+
+/// Coding agent contract — Contract between agent and LLM provider.
+@derive(Eq, Show, std.Json)
+pub struct CodingAgentContract {
+    pub contract_id: str
+    pub agent_id: str
+    pub provider: str
+    pub terms: str
+    pub accepted_at_ms: u64
+    pub is_active: bool
+}
+
+pub fn coding_agent_contract() -> CodingAgentContract {
+    CodingAgentContract {
+        contract_id: "".clone(),
+        agent_id: "".clone(),
+        provider: "".clone(),
+        terms: "".clone(),
+        accepted_at_ms: 0u64,
+        is_active: false,
+    }
+}
+
+pub fn coding_agent_contract_description() -> str {
+    "Coding agent contract: Contract between agent and LLM provider with terms and acceptance."
+}

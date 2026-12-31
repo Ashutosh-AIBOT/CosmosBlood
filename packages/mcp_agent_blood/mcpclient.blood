@@ -1,0 +1,25 @@
+namespace cosmos.mcp_agent_blood
+
+/// McpClient — MCP client connection configuration.
+@derive(Eq, Show, std.Json)
+pub struct McpClient {
+    pub id: str
+    pub server_name: str
+    pub endpoint: str
+    pub connected: bool
+    pub capabilities: Vec<str>
+}
+
+pub fn mcpclient() -> McpClient {
+    McpClient {
+        id: "".clone(),
+        server_name: "".clone(),
+        endpoint: "".clone(),
+        connected: false,
+        capabilities: [],
+    }
+}
+
+pub fn mcpclient_description() -> str {
+    "McpClient: MCP client connection configuration with server endpoint and capabilities."
+}
