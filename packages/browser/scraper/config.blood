@@ -1,0 +1,25 @@
+namespace cosmos.browser.scraper
+
+/// Scraper configuration — Scraper settings and limits.
+@derive(Eq, Show, std.Json)
+pub struct ScraperConfig {
+    pub enabled: bool
+    pub max_pages: u64
+    pub timeout_ms: u64
+    pub allow_ssrf: bool
+    pub allowed_domains: Vec<str>
+}
+
+pub fn scraper_config() -> ScraperConfig {
+    ScraperConfig {
+        enabled: false,
+        max_pages: 10u64,
+        timeout_ms: 30000u64,
+        allow_ssrf: false,
+        allowed_domains: [],
+    }
+}
+
+pub fn scraper_config_description() -> str {
+    "Scraper configuration: Scraper settings and limits with SSRF protection."
+}
