@@ -2,7 +2,12 @@ Package {
     name: "cosmos.server"
     version: "0.1.0"
     src: "."
+    caps: []
+    test_caps: []
     deps: [
         Dep { name: "cosmos.contracts" }
+        Dep { name: "cosmos.providers" }
+        Dep { name: "cosmos.ui_core" }
+        Dep { name: "cosmos.web" }
     ]
 }
