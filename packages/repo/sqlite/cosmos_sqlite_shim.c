@@ -110,3 +110,35 @@ int64_t cosmos_sqlite_exec_kv_get(
     sqlite3_finalize(stmt);
     return written;
 }
+
+int64_t cosmos_sqlite_migration_applied(uint64_t handle, int64_t version) {
+    if (handle == 0) return -1;
+    const char *sql = "SELECT COUNT(*) FROM schema_migrations WHERE version = ?1";
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2((sqlite3 *)(uintptr_t)handle, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) { if (stmt) sqlite3_finalize(stmt); return -1; }
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)version);
+    int64_t out = -1;
+    if (sqlite3_step(stmt) == SQLITE_ROW) out = (int64_t)sqlite3_column_int64(stmt, 0);
+    sqlite3_finalize(stmt);
+    return out;
+}
+
+int32_t cosmos_sqlite_migration_record(
+    uint64_t handle,
+    int64_t version,
+    const uint8_t *name_ptr, size_t name_len,
+    int64_t applied_at_ms
+) {
+    if (handle == 0) return SQLITE_MISUSE;
+    const char *sql = "INSERT INTO schema_migrations(version,name,applied_at_ms) VALUES (?1,?2,?3)";
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2((sqlite3 *)(uintptr_t)handle, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) return (int32_t)rc;
+    sqlite3_bind_int64(stmt, 1, (sqlite3_int64)version);
+    sqlite3_bind_text(stmt, 2, (const char *)name_ptr, (int)name_len, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 3, (sqlite3_int64)applied_at_ms);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return (rc == SQLITE_DONE) ? SQLITE_OK : (int32_t)rc;
+}

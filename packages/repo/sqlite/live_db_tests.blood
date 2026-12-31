@@ -47,3 +47,104 @@ test "live sqlite opens WAL db, passes SELECT 1, and enforces tenant isolation" 
         }
     }
 }
+
+test "live sqlite boot migrations, users, sessions, settings revision" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-auth-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let applied = run_boot_migrations(db, 1000i64)?
+                assert applied > 0u64
+                let applied2 = run_boot_migrations(db, 2000i64)?
+                assert applied2 == 0u64
+
+                let user = LiveUserRow {
+                    id: "u1".clone(),
+                    tenant_id: "t1".clone(),
+                    email: "owner@example.test".clone(),
+                    display_name: "Owner".clone(),
+                    role: "Owner".clone(),
+                    password_hash: "$$pbkdf2-sha256$$i=1$$aa$$bb".clone(),
+                    created_at_ms: 1000i64,
+                }
+                user_insert(db, user)?
+                assert (user_count(db)?) == 1i64
+                let by_email = user_get_by_email(db, "owner@example.test")?
+                assert by_email is .Some(_)
+                let u = by_email ?? LiveUserRow { id: "".clone(), tenant_id: "".clone(), email: "".clone(), display_name: "".clone(), role: "".clone(), password_hash: "".clone(), created_at_ms: 0i64 }
+                assert u.id == "u1"
+                let by_id = user_get_by_id(db, "t1", "u1")?
+                assert by_id is .Some(_)
+                let missing_user = user_get_by_id(db, "t1", "nope")?
+                assert missing_user is .None
+
+                let sess = LiveSessionRow {
+                    id: "s1".clone(),
+                    tenant_id: "t1".clone(),
+                    user_id: "u1".clone(),
+                    token_hash: "hash123".clone(),
+                    expires_at_ms: 9999999999999i64,
+                    revoked_at_ms: .None,
+                    world_epoch: 0i64,
+                }
+                session_insert(db, sess)?
+                let found = session_get_by_hash(db, "hash123")?
+                assert found is .Some(_)
+                let sf = found ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .Some(0i64), world_epoch: 0i64 }
+                assert sf.user_id == "u1"
+                assert sf.revoked_at_ms is .None
+                let revoked = session_revoke(db, "s1", 2000i64)?
+                assert revoked
+                let after = session_get_by_hash(db, "hash123")?
+                let sa = after ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                assert sa.revoked_at_ms is .Some(_)
+
+                let auth = cosmos.repo.AuthContext {
+                    user_id: "u1".clone(),
+                    tenant_id: "t1".clone(),
+                    role: .Owner,
+                    active_scope_id: "l8".clone(),
+                    active_level: "L8".clone(),
+                    session_id: "s1".clone(),
+                }
+                let rev1 = setting_upsert(db, auth, "t1", "u1", "appearance", "{\"theme\":\"dark\"}", 0i64)?
+                assert rev1 == 1i64
+                let got = setting_get(db, auth, "t1", "u1", "appearance")?
+                assert got is .Some(_)
+                let row = got ?? LiveSettingRow { payload_json: "".clone(), revision: 0i64 }
+                assert row.revision == 1i64
+                let conflict = try {
+                    let _ = setting_upsert(db, auth, "t1", "u1", "appearance", "{}", 0i64)?
+                    false
+                } catch {
+                    cosmos.repo.RepoError.Conflict { .. } => true,
+                    _ => false,
+                }
+                assert conflict
+                let rev2 = setting_upsert(db, auth, "t1", "u1", "appearance", "{\"theme\":\"light\"}", 1i64)?
+                assert rev2 == 2i64
+
+                let other = cosmos.repo.AuthContext {
+                    user_id: "u2".clone(),
+                    tenant_id: "t2".clone(),
+                    role: .Owner,
+                    active_scope_id: "l8".clone(),
+                    active_level: "L8".clone(),
+                    session_id: "s2".clone(),
+                }
+                let cross = try {
+                    let _ = setting_get(db, other, "t1", "u1", "appearance")?
+                    false
+                } catch {
+                    cosmos.repo.RepoError.Forbidden { .. } => true,
+                    _ => false,
+                }
+                assert cross
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}

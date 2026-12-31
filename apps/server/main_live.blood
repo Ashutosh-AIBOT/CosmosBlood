@@ -1,0 +1,36 @@
+namespace cosmos.server
+
+fn serve_once_live(
+    listener: std.os.Fd,
+    web_dist: Option<str>,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    db_ok: bool,
+    secure_cookie: bool,
+) -> bool
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let accepted: Option<std.os.Fd> = try { .Some(std.os.accept(listener)?) } catch { std.os.Errno { .. } => .None }
+    match (accepted) {
+        .None => false,
+        .Some(client) => {
+            let raw = read_stream(client)
+            let _handled = match (parse_http_request(raw)) {
+                .Some(req) => {
+                    let p = req.path.clone()
+                    let reply = if (req.method == "GET") {
+                        match try_serve_static(web_dist, p) {
+                            .Some(static_reply) => static_reply,
+                            .None => dispatch_live(req, db, db_ok, secure_cookie),
+                        }
+                    } else {
+                        dispatch_live(req, db, db_ok, secure_cookie)
+                    }
+                    send_all(client, http_response(reply))
+                },
+                .None => false,
+            }
+            std.os.close_quiet(move client)
+            true
+        },
+    }
+}
