@@ -1,0 +1,33 @@
+namespace cosmos.server
+
+pub struct AuthResult {
+    pub status: u16
+    pub body: str
+    pub cookie: Option<str> = .None
+}
+
+fn role_str(r: cosmos.contracts.UserRole) -> str {
+    match (r) { .Owner => "Owner", .Admin => "Admin", .Member => "Member", .Viewer => "Viewer", .ExternalMcp => "ExternalMcp" }
+}
+
+fn role_from_str(s: str) -> cosmos.contracts.UserRole {
+    match (s.trim()) { "Owner" => .Owner, "Admin" => .Admin, "Member" => .Member, "ExternalMcp" => .ExternalMcp, _ => .Viewer }
+}
+
+fn now_ms() -> i64 { 1735600000000i64 }
+
+fn random_hex_16() -> str needs { std.sys.Random } fails { cosmos.contracts.AppError } {
+    let bytes = std.sys.Random.bytes(16u64) catch { std.os.Errno { .. } => fail cosmos.contracts.AppError.new(.InternalError, "csprng_failed", "retry") }
+    std.enc.hex_str(bytes.view_of())
+}
+
+fn public_user_json(u: cosmos.repo.sqlite.LiveUserRow) -> str {
+    "{\"id\":\"${json_escape(u.id)}\",\"tenant_id\":\"${json_escape(u.tenant_id)}\",\"email\":\"${json_escape(u.email)}\",\"display_name\":\"${json_escape(u.display_name)}\",\"role\":\"${json_escape(u.role)}\"}"
+}
+
+fn session_cookie_value(move raw_token: str) -> str { raw_token }
+
+fn make_session_row(move user_id: str, move tenant_id: str, raw_token: str, move token_hash: str, expires_at_ms: i64) -> cosmos.repo.sqlite.LiveSessionRow {
+    let id = "sess-${token_hash[0u64..12u64]}"
+    cosmos.repo.sqlite.LiveSessionRow { id, tenant_id, user_id, token_hash, expires_at_ms, revoked_at_ms: .None, world_epoch: 0i64 }
+}

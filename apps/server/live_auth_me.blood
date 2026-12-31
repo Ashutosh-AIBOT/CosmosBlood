@@ -1,0 +1,35 @@
+namespace cosmos.server
+
+pub fn handle_logout(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    secure_cookie: bool,
+) -> AuthResult
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let cookie_hdr = header_value(req, "cookie") ?? ""
+    let raw = extract_cookie_value(cookie_hdr, "cosmos_session") ?? ""
+    if (!raw.is_empty()) {
+        let hash = try { cosmos.security.sha256_hex_live(raw)? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+        if (!hash.is_empty()) {
+            let sess = try { cosmos.repo.sqlite.session_get_by_hash(db, hash.clone())? } catch { _ => .None }
+            if (sess is .Some(s)) {
+                let _ = try { cosmos.repo.sqlite.session_revoke(db, s.id, now_ms())?; true } catch { _ => false }
+            }
+        }
+    }
+    AuthResult { status: 200u16, body: "{\"authenticated\":false}", cookie: .Some(clear_cookie_header("cosmos_session", secure_cookie)) }
+}
+
+pub fn handle_me(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+) -> AuthResult
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let user = lookup_session_user(db, req)
+    match (user) {
+        .Some(u) => AuthResult { status: 200u16, body: "{\"authenticated\":true,\"user\":${public_user_json(u)}}", cookie: .None },
+        .None => AuthResult { status: 401u16, body: json_error("unauthorized", "sign_in_required"), cookie: .None },
+    }
+}

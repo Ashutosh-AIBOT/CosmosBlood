@@ -1,0 +1,47 @@
+namespace cosmos.repo.sqlite
+
+pub fn setting_get(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    tenant_id: str,
+    user_id: str,
+    section: str,
+) -> Option<LiveSettingRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, tenant_id.clone())?
+    if (user_id.trim().is_empty() || user_id != auth.user_id) {
+        fail cosmos.repo.RepoError.Forbidden { reason: "cross-user setting access denied" }
+    }
+    let buf = [0u8; 65536]
+    let got = SqliteAuthNative.setting_get(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(user_id).view_of(), std.bytes.of_str(section).view_of(), mut buf)
+    let text = row_text(db, got, buf)?
+    match (text) {
+        .None => .None,
+        .Some(t) => {
+            let f = split_fields(t)
+            if (f.len() < 2u64) { fail cosmos.repo.RepoError.Driver { detail: "malformed setting row" } }
+            .Some(LiveSettingRow { payload_json: f[0].clone(), revision: parse_i64_str(f[1].clone())? })
+        },
+    }
+}
+
+pub fn setting_upsert(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    tenant_id: str,
+    user_id: str,
+    section: str,
+    payload_json: str,
+    expected_rev: i64,
+) -> i64 needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, tenant_id.clone())?
+    if (user_id.trim().is_empty() || user_id != auth.user_id) {
+        fail cosmos.repo.RepoError.Forbidden { reason: "cross-user setting access denied" }
+    }
+    let new_rev = expected_rev + 1i64
+    let rc = SqliteAuthNative.setting_upsert(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(user_id).view_of(), std.bytes.of_str(section).view_of(), std.bytes.of_str(payload_json).view_of(), expected_rev, new_rev)
+    if (rc == 1001i32) {
+        fail cosmos.repo.RepoError.Conflict { expected_rev: if (expected_rev < 0i64) { 0u64 } else { expected_rev.to_u64() }, actual_rev: 0u64 }
+    }
+    if (rc != 0i32) { fail sqlite_err(rc, "setting_upsert failed") }
+    new_rev
+}

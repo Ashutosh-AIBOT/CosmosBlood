@@ -1,0 +1,87 @@
+namespace cosmos.server
+
+fn open_boot_db(cfg: ServerBindConfig) -> Option<cosmos.repo.sqlite.LiveSqliteDb>
+    needs { std.sys.Fs, cosmos.repo.sqlite.SqliteNative }
+{
+    let _ = try { ensure_server_dirs(cfg.clone())?; true } catch { _ => false }
+    let db_path = db_path_for(cfg)
+    let opened: Option<cosmos.repo.sqlite.LiveSqliteDb> = try { .Some(cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path: db_path.clone() })?) } catch { _ => .None }
+    match (opened) {
+        .Some(db) => {
+            let _m = try { cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?; true } catch { _ => false }
+            .Some(db)
+        },
+        .None => .None,
+    }
+}
+
+fn db_ping_ok(db: Option<cosmos.repo.sqlite.LiveSqliteDb>) -> bool needs { cosmos.repo.sqlite.SqliteNative } {
+    match (db) {
+        .Some(d) => cosmos.repo.sqlite.ping_live_sqlite(d),
+        .None => false,
+    }
+}
+
+pub fn run_server() -> u8
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    std.sys.Process.ignore_sigpipe()
+    let host = env_or("COSMOS_BIND_HOST", env_or("COSMOS_HOST", "127.0.0.1"))
+    let port = parse_port_or(env_or("COSMOS_PORT", "0"), 0u64)
+    let data_dir = env_or("COSMOS_DATA_DIR", ".cosmos-data")
+    let state_root = env_or("COSMOS_STATE_ROOT", data_dir.clone())
+    let cfg = ServerBindConfig { host: host.clone(), port: port.to_u16(), data_dir, state_root, web_dist_dir: std.sys.Env.var("COSMOS_WEB_DIST"), mcp_bridge_bin: std.sys.Env.var("COSMOS_MCP_BRIDGE_BIN") }
+    if (!validate_bind(cfg.clone())) { std.sys.Stdio.eprintln("cosmos-server: invalid bind configuration"); return 1u8 }
+    let public_origin = env_or("COSMOS_PUBLIC_ORIGIN", "http://${cfg.host}:${cfg.port}")
+    let tls_enabled = public_origin.trim().lower().starts_with("https://")
+    let secure_cookie = cookie_secure_for_origin(public_origin.clone())
+    if (!is_valid_deploy_config(DeployConfig { public_origin, tls_enabled })) { std.sys.Stdio.eprintln("cosmos-server: invalid deploy configuration"); return 1u8 }
+    let addr = try { std.sys.SocketAddr.parse("${cfg.host}:${cfg.port}")? } catch { e => { std.sys.Stdio.eprintln("cosmos-server: invalid bind address"); return 1u8 } }
+    let listener = try { std.os.tcp_listen_with(addr, std.sys.ListenOptions {})? } catch { e => { std.sys.Stdio.eprintln("cosmos-server: listen failed"); return 1u8 } }
+    let _set_nb = try { std.os.set_nonblocking(listener)?; true } catch { e => { std.os.close_quiet(move listener); std.sys.Stdio.eprintln("cosmos-server: nonblocking failed"); return 1u8 } }
+    let poll = try { std.sys.Poll.open()? } catch { e => { std.os.close_quiet(move listener); std.sys.Stdio.eprintln("cosmos-server: poll open failed"); return 1u8 } }
+    let signals = try { std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term].to_vec())? } catch { e => { std.sys.Poll.close(mut poll) ?? (); std.os.close_quiet(move listener); std.sys.Stdio.eprintln("cosmos-server: signals open failed"); return 1u8 } }
+    let sig_fd = match (std.sys.Signals.poll_fd(signals)) { .Some(fd) => std.os.BorrowedFd.raw_fd(fd), .None => -1i32 }
+    let listener_fd = std.os.BorrowedFd.raw_fd(std.os.Fd.borrow(listener))
+    let reg_listener = try { std.sys.Poll.register(mut poll, listener_fd, std.sys.Token { raw: LISTENER_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => { std.sys.Stdio.eprintln("cosmos-server: poll register listener failed: ${e}"); false } }
+    if (!reg_listener) { std.sys.Signals.close(move signals) ?? (); std.sys.Poll.close(mut poll) ?? (); std.os.close_quiet(move listener); return 1u8 }
+    if (sig_fd >= 0i32) { let _ = try { std.sys.Poll.register(mut poll, sig_fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => { std.sys.Stdio.eprintln("cosmos-server: poll register signal failed: ${e}"); false } }; }
+    let db = open_boot_db(cfg.clone())
+    let bound = bound_port_of(listener)
+    let state = transition_server_state(.Booting, .Ready) ?? .Booting
+    std.sys.Stdio.eprintln("COSMOS_SERVER_URL=http://${cfg.host}:${bound}")
+    let ready = Vec.with_capacity(std.sys.POLL_BATCH)
+    let draining = false
+    loop {
+        let wait_err: Option<std.sys.IoError> = try { let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(200000000u64))?; .None } catch { err => .Some(err) }
+        if (wait_err is .Some(_)) { break }
+        for i in 0..ready.len() {
+            let ev = ready[i]
+            if (ev.token.raw == SIGNAL_TOKEN) {
+                loop {
+                    let sig = std.sys.Signals.try_recv(signals) ?? std.Option.None
+                    match (sig) { .Some(_) => { draining = true; continue }, .None => break }
+                }
+            } else if (ev.token.raw == LISTENER_TOKEN) {
+                let keep_accepting = !draining && accepts_new_requests(state)
+                while (keep_accepting) {
+                    let ok_db = db_ping_ok(db)
+                    let did = if (db is .Some(d)) {
+                        serve_once_live(listener, cfg.web_dist_dir, d, ok_db, secure_cookie)
+                    } else {
+                        serve_once(listener, cfg.web_dist_dir, [], false)
+                    }
+                    if (!did) { keep_accepting = false }
+                }
+            }
+        }
+        if (draining && can_finish_drain(0u32, 0u64, 0u64)) { break }
+    }
+    let _ = transition_server_state(state, .Draining) ?? .Draining
+    std.sys.Signals.close(move signals) ?? ()
+    std.sys.Poll.close(mut poll) ?? ()
+    std.os.close_quiet(move listener)
+    let _ = transition_server_state(.Draining, .Stopped) ?? .Stopped
+    std.sys.Stdio.eprintln("cosmos-server: drained cleanly")
+    0u8
+}

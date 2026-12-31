@@ -1,0 +1,99 @@
+namespace cosmos.server
+
+fn parse_setting_section(path: str) -> Option<str> {
+    let p = path.trim()
+    let prefix = "/api/v1/settings/"
+    if (!p.starts_with(prefix)) { return .None }
+    let sec = p[prefix.len()..p.len()].trim()
+    if (sec.is_empty() || sec.contains("/")) { return .None }
+    .Some(sec.clone())
+}
+
+fn setting_json(row: cosmos.repo.sqlite.LiveSettingRow, section: str) -> str {
+    "{\"section\":\"${json_escape(section)}\",\"revision\":${row.revision},\"payload\":${row.payload_json}}"
+}
+
+fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest) -> str
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let count = try { cosmos.repo.sqlite.user_count(db)? } catch { _ => 0i64 }
+    let n = if (count < 0i64) { 0u64 } else { count.to_u64() }
+    let authed = lookup_session_user(db, req) is .Some(_)
+    auth_status_json_live(n, false, authed, .None)
+}
+
+pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> HttpReply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let m = req.method.trim().upper()
+    let p = req.path.trim()
+    if (m == "OPTIONS") { return HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None } }
+    if (m == "GET") {
+        let auth_status = auth_status_for_db(db, req)
+        let base = dispatch_public_get(req, db_ok, auth_status)
+        match (base) { .Some(r) => { return r }, .None => {} }
+        if (p == "/api/v1/auth/me") {
+            let r = handle_me(db, req)
+            return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+        }
+        if (parse_setting_section(p) is .Some(_)) {
+            let user = lookup_session_user(db, req)
+            match (user) {
+                .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+                .Some(u) => return handle_settings_get(db, req, u),
+            }
+        }
+        return HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None }
+    }
+    if (m == "POST" && p == "/api/v1/auth/register") {
+        let r = handle_register(db, req.body.clone(), secure_cookie)
+        return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+    }
+    if (m == "POST" && p == "/api/v1/auth/login") {
+        let r = handle_login(db, req.body.clone(), secure_cookie)
+        return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+    }
+    if (m == "POST" && p == "/api/v1/auth/logout") {
+        let r = handle_logout(db, req, secure_cookie)
+        return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+    }
+    if (m == "PUT" && parse_setting_section(p) is .Some(_)) {
+        let user = lookup_session_user(db, req)
+        match (user) {
+            .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+            .Some(u) => return handle_settings_put(db, req, u),
+        }
+    }
+    HttpReply { status: 405u16, content_type: "application/json", body: "{\"error\":\"method_not_allowed\"}", set_cookie: .None }
+}
+
+fn auth_ctx_from_row(u: cosmos.repo.sqlite.LiveUserRow, move sid: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: u.id.clone(),
+        tenant_id: u.tenant_id.clone(),
+        role: role_from_str(u.role.clone()),
+        active_scope_id: "default".clone(),
+        active_level: "L8".clone(),
+        session_id: sid,
+    }
+}
+
+fn lookup_session_user(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+) -> Option<cosmos.repo.sqlite.LiveUserRow>
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+{
+    let cookie_hdr = header_value(req, "cookie") ?? ""
+    let raw = match extract_cookie_value(cookie_hdr, "cosmos_session") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let hash = try { cosmos.security.sha256_hex_live(raw)? } catch { cosmos.contracts.AppError { .. } => return .None }
+    let sess = try { cosmos.repo.sqlite.session_get_by_hash(db, hash)? } catch { _ => return .None }
+    let s = match sess { .Some(v) => v, .None => return .None }
+    if (s.revoked_at_ms is .Some(_)) { return .None }
+    if (s.expires_at_ms <= now_ms()) { return .None }
+    let u = try { cosmos.repo.sqlite.user_get_by_id(db, s.tenant_id.clone(), s.user_id.clone())? } catch { _ => return .None }
+    u
+}

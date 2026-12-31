@@ -1,0 +1,58 @@
+namespace cosmos.server
+
+pub fn dispatch_public_get(req: HttpRequest, db_ok: bool, move auth_status: str) -> Option<HttpReply>
+    needs { std.sys.Fs, std.sys.Env }
+{
+    let p = req.path.trim()
+    if (p == "/" || p == "/index.html") {
+        let mode = query_param(req.query, "mode") ?? "ai"
+        let html = cosmos.web.render_cosmos_html(mode, 0u32, true)
+        return .Some(HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: html, set_cookie: .None })
+    }
+    if (p == "/settings") {
+        let nav = cosmos.web.render_settings_index_html()
+        let page = cosmos.web.render_cosmos_html("settings", 0u32, true)
+        return .Some(HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: "${page}${nav}", set_cookie: .None })
+    }
+    if (p == "/health" || p == "/api/v1/health") {
+        return .Some(HttpReply { status: 200u16, content_type: "application/json", body: "{\"status\":\"ok\",\"engine\":\"blood\",\"db_ok\":${db_ok}}", set_cookie: .None })
+    }
+    if (p == "/api/v1/auth/status") {
+        return .Some(HttpReply { status: 200u16, content_type: "application/json", body: auth_status, set_cookie: .None })
+    }
+    if (p == "/api/v1/events") {
+        if (!validate_sse_cursor(req)) {
+            return .Some(HttpReply { status: 400u16, content_type: "application/json", body: "{\"error\":\"invalid_cursor\"}", set_cookie: .None })
+        }
+        return .Some(HttpReply { status: 200u16, content_type: "text/event-stream; charset=utf-8", body: ":connected\n\n", set_cookie: .None })
+    }
+    if (p == "/api/v1/cli-registry/detect") {
+        return .Some(HttpReply { status: 200u16, content_type: "application/json", body: cli_registry_json(), set_cookie: .None })
+    }
+    if (p == "/api/v1/settings/sections") {
+        return .Some(HttpReply { status: 200u16, content_type: "application/json", body: settings_sections_json(), set_cookie: .None })
+    }
+    if (p == "/api/v1/mcp/status") {
+        let badge = cosmos.ui_core.build_mcp_navbar_badge(0u32, 0u32, true)
+        return .Some(HttpReply { status: 200u16, content_type: "application/json", body: "{\"visible\":${badge.visible},\"connected_clients\":${badge.connected_clients},\"pending_approvals\":${badge.pending_approvals},\"mode\":\"view\"}", set_cookie: .None })
+    }
+    .None
+}
+
+/// Pure dispatch used by existing tests (no DB).
+pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply needs { std.sys.Fs, std.sys.Env } {
+    let m = req.method.trim().lower()
+    if (m == "options") {
+        return HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None }
+    }
+    if (m != "get") {
+        return HttpReply { status: 405u16, content_type: "application/json", body: "{\"error\":\"method_not_allowed\"}", set_cookie: .None }
+    }
+    let base = dispatch_public_get(req, false, auth_status_json(0u64, false)) ?? HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(req.path.trim())}\"}", set_cookie: .None }
+    base
+}
+
+pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply needs { std.sys.Fs, std.sys.Env } {
+    let (path, query) = split_target(raw_path)
+    dispatch_http_request_full(HttpRequest { method: method.trim().upper(), raw_target: raw_path.clone(), path, query, headers: [], body: "" })
+}

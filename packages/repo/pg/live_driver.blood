@@ -1,0 +1,13 @@
+namespace cosmos.repo.pg
+
+pub fn live_driver_status() -> str {
+    "planned: libpq FFI shim required (cosmos_pg_*), parameterized exec only"
+}
+
+pub fn libpq_candidate_paths() -> Vec<str> {
+    ["/usr/lib/libpq.so", "/usr/lib/x86_64-linux-gnu/libpq.so"].to_vec()
+}
+
+pub fn supports_live_driver_binding() -> bool {
+    false
+}

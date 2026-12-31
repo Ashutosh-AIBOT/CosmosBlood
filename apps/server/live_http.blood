@@ -1,0 +1,40 @@
+namespace cosmos.server
+
+pub fn parse_json_string_field(body: str, key: str) -> Option<str> {
+    let needle = "\"${key}\""
+    let idx = try { std.text.find(body, needle)? } catch { std.NotFound {} => return .None }
+    let rest = body[(idx + needle.len())..body.len()]
+    let colon = try { std.text.find(rest, ":")? } catch { std.NotFound {} => return .None }
+    let after = rest[(colon + 1u64)..rest.len()].trim()
+    if (!after.starts_with("\"")) { return .None }
+    let tail = after[1u64..after.len()]
+    let end = try { std.text.find(tail, "\"")? } catch { std.NotFound {} => return .None }
+    .Some(tail[0u64..end].clone())
+}
+
+pub fn json_error(code: str, message: str) -> str {
+    "{\"error\":\"${json_escape(code)}\",\"message\":\"${json_escape(message)}\"}"
+}
+
+pub fn auth_status_json_live(existing_user_count: u64, open_registration: bool, authenticated: bool, csrf: Option<str>) -> str {
+    let csrf_json = match csrf {
+        .Some(v) => "\"${json_escape(v)}\"",
+        .None => "null",
+    }
+    let initialized = existing_user_count > 0u64
+    let reg_open = !initialized || open_registration
+    "{\"initialized\":${initialized},\"registration_open\":${reg_open},\"authenticated\":${authenticated},\"csrf_token\":${csrf_json}}"
+}
+
+pub fn cookie_secure_for_origin(public_origin: str) -> bool {
+    public_origin.trim().lower().starts_with("https://")
+}
+
+pub fn set_cookie_header(name: str, value: str, max_age_s: u64, secure: bool) -> str {
+    let base = "${name}=${value}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${max_age_s}"
+    if (secure) { "${base}; Secure" } else { base }
+}
+
+pub fn clear_cookie_header(name: str, secure: bool) -> str {
+    set_cookie_header(name, "", 0u64, secure)
+}

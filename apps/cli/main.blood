@@ -4,71 +4,104 @@ fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
     std.sys.Env.var(name) ?? fallback
 }
 
-/// Live pure-Blood `cosmos` CLI entrypoint.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn db_path_for(data_dir: str) -> str {
+    std.path.join(data_dir, "cosmos.db")
+}
+
+fn schema_version(db: cosmos.repo.sqlite.LiveSqliteDb) -> i64 needs { cosmos.repo.sqlite.SqliteNative } {
+    let q = std.bytes.of_str("SELECT COALESCE(MAX(version),0) FROM schema_migrations;")
+    cosmos.repo.sqlite.SqliteNative.query_i64(db.handle, q.view_of())
+}
+
+fn open_db(data_dir: str) -> Option<cosmos.repo.sqlite.LiveSqliteDb>
+    needs { std.sys.Fs, cosmos.repo.sqlite.SqliteNative }
+{
+    let cfg = cosmos.repo.sqlite.SqliteConfig { db_path: db_path_for(data_dir) }
+    try { .Some(cosmos.repo.sqlite.open_live_sqlite(cfg)?) } catch { _ => .None }
+}
+
+fn print_line(text: str) -> () needs { std.sys.Stdio } {
+    let line = "${text}\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line).view_of()) ?? ()
+}
+
+fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative } {
     let raw_args = std.os.args()
     if (raw_args.len() == 0u64) {
         std.sys.Stdio.eprintln("usage: cosmos <serve|health|migrate|backup|status|version> [--host H] [--data-dir D] [--state-root S]")
         return 1u8
     }
-    let parsed = try {
-        parse_args(raw_args)?
-    } catch {
+    let parsed = try { parse_args(raw_args)? } catch {
         cosmos.contracts.AppError { message, .. } => {
             std.sys.Stdio.eprintln("cosmos: ${message}")
             return 1u8
         },
     }
-    let data_dir = match parsed.data_dir {
-        .Some(d) => d,
-        .None => env_or("COSMOS_DATA_DIR", ".cosmos-data"),
-    }
-    let host = match parsed.host {
-        .Some(h) => h,
-        .None => env_or("COSMOS_BIND_HOST", "127.0.0.1"),
-    }
+    let data_dir = match parsed.data_dir { .Some(d) => d, .None => env_or("COSMOS_DATA_DIR", ".cosmos-data") }
+    let host = match parsed.host { .Some(h) => h, .None => env_or("COSMOS_BIND_HOST", "127.0.0.1") }
     match parsed.command {
-        .Version => {
-            std.sys.Stdio.eprintln("cosmos 0.1.0 (blood 0.0.27)")
-            0u8
-        },
+        .Version => { std.sys.Stdio.eprintln("cosmos 0.1.0 (blood 0.0.27)"); 0u8 },
         .Status => {
-            let db_path = std.path.join(data_dir, "cosmos.db")
-            let db_exists = std.sys.Fs.exists(db_path) catch {
-                std.sys.IoError { .. } => false,
+            let db_path = db_path_for(data_dir.clone())
+            let db_exists = std.sys.Fs.exists(db_path.clone()) catch { std.sys.IoError { .. } => false }
+            let ver = match (open_db(data_dir.clone())) {
+                .Some(db) => {
+                    let v = schema_version(db)
+                    let _ = cosmos.repo.sqlite.close_live_sqlite(db)
+                    v
+                },
+                .None => -1i64,
             }
-            std.sys.Stdio.eprintln("cosmos status: host=${host} data_dir=${data_dir} db_exists=${db_exists}")
+            print_line("{\"db_exists\":${db_exists},\"schema_version\":${ver},\"data_dir\":\"${json_escape_cli(data_dir)}\"}")
             0u8
         },
         .Health => {
-            let db_path = std.path.join(data_dir, "cosmos.db")
-            let db_exists = std.sys.Fs.exists(db_path) catch {
-                std.sys.IoError { .. } => false,
+            let opened = open_db(data_dir.clone())
+            let ok = match (opened) {
+                .Some(db) => {
+                    let p = cosmos.repo.sqlite.ping_live_sqlite(db)
+                    let _ = cosmos.repo.sqlite.close_live_sqlite(db)
+                    p
+                },
+                .None => false,
             }
-            std.sys.Stdio.eprintln("{\"status\":\"ok\",\"engine\":\"blood\",\"db_exists\":${db_exists}}")
-            0u8
+            print_line("{\"status\":\"${if (ok) { "ok" } else { "error" }}\",\"engine\":\"blood\",\"db_ok\":${ok}}")
+            if (ok) { 0u8 } else { 1u8 }
         },
         .Migrate => {
-            let created = try {
-                std.sys.Fs.make_dir_all(data_dir)?
-                true
-            } catch {
-                std.sys.IoError { kind, path } => {
-                    std.sys.Stdio.eprintln("cosmos migrate: failed to prepare ${path}: ${std.sys.IoKind.message(kind)}")
-                    false
-                },
-            }
+            let created = try { std.sys.Fs.make_dir_all(data_dir.clone())?; true } catch { std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("cosmos migrate: failed to prepare ${path}: ${std.sys.IoKind.message(kind)}"); false } }
             if (!created) { return 1u8 }
-            std.sys.Stdio.eprintln("cosmos migrate: data_dir ready at ${data_dir}")
-            0u8
+            let opened = open_db(data_dir.clone())
+            match (opened) {
+                .Some(db) => {
+                    let applied = try { cosmos.repo.sqlite.run_boot_migrations(db, 1735600000000i64)? } catch { _ => { std.sys.Stdio.eprintln("cosmos migrate: failed"); let _ = cosmos.repo.sqlite.close_live_sqlite(db); return 1u8 } }
+                    let ver = schema_version(db)
+                    let _ = cosmos.repo.sqlite.close_live_sqlite(db)
+                    print_line("{\"migrated\":true,\"applied\":${applied},\"schema_version\":${ver}}")
+                    0u8
+                },
+                .None => { std.sys.Stdio.eprintln("cosmos migrate: failed to open sqlite db"); 1u8 },
+            }
         },
-        .Backup => {
-            std.sys.Stdio.eprintln("cosmos backup: target data_dir=${data_dir} (snapshot driver pending Phase 3)")
-            0u8
-        },
-        .Serve => {
-            std.sys.Stdio.eprintln("cosmos serve: run cosmos-server with COSMOS_BIND_HOST=${host} COSMOS_DATA_DIR=${data_dir}")
-            0u8
-        },
+        .Backup => { std.sys.Stdio.eprintln("cosmos backup: target data_dir=${data_dir} (snapshot driver pending)"); 0u8 },
+        .Serve => { std.sys.Stdio.eprintln("cosmos serve: run cosmos-server with COSMOS_BIND_HOST=${host} COSMOS_DATA_DIR=${data_dir}"); 0u8 },
+    }
+}
+
+fn json_escape_cli(raw: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(raw.len() + 8u64)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b == 34u8) { buf.push_byte(92u8); buf.push_byte(34u8) }
+        else if (b == 92u8) { buf.push_byte(92u8); buf.push_byte(92u8) }
+        else { buf.push_byte(b) }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+/// Live pure-Blood `cosmos` CLI entrypoint.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    provide { cosmos.repo.sqlite.SqliteNative } {
+        run()
     }
 }

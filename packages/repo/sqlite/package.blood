@@ -6,7 +6,7 @@ Package {
     ffi: Ffi {
         symbols: ["cosmos_sqlite_*"]
         common: Link {
-            c_sources: ["cosmos_sqlite_shim.c"]
+            c_sources: ["cosmos_sqlite_shim.c", "cosmos_sqlite_auth_shim.c"]
             libs: ["sqlite3"]
         }
     }

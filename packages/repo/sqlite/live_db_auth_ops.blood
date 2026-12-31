@@ -1,0 +1,53 @@
+namespace cosmos.repo.sqlite
+
+pub fn user_count(db: LiveSqliteDb) -> i64 needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let n = SqliteAuthNative.user_count(db.handle)
+    if (n < 0i64) { fail cosmos.repo.RepoError.Driver { detail: "user_count failed" } }
+    n
+}
+
+pub fn user_insert(db: LiveSqliteDb, row: LiveUserRow) -> () needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let rc = SqliteAuthNative.user_insert(db.handle, std.bytes.of_str(row.id).view_of(), std.bytes.of_str(row.tenant_id).view_of(), std.bytes.of_str(row.email).view_of(), std.bytes.of_str(row.display_name).view_of(), std.bytes.of_str(row.role).view_of(), std.bytes.of_str(row.password_hash).view_of(), row.created_at_ms)
+    if (rc != 0i32) { fail sqlite_err(rc, "user_insert failed") }
+}
+
+pub fn user_get_by_email(db: LiveSqliteDb, email: str) -> Option<LiveUserRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let buf = [0u8; 65536]
+    let got = SqliteAuthNative.user_get_by_email(db.handle, std.bytes.of_str(email).view_of(), mut buf)
+    let text = row_text(db, got, buf)?
+    match (text) {
+        .None => .None,
+        .Some(t) => .Some(parse_user_row(t)?),
+    }
+}
+
+pub fn user_get_by_id(db: LiveSqliteDb, tenant_id: str, id: str) -> Option<LiveUserRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let buf = [0u8; 65536]
+    let got = SqliteAuthNative.user_get_by_id(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(id).view_of(), mut buf)
+    let text = row_text(db, got, buf)?
+    match (text) {
+        .None => .None,
+        .Some(t) => .Some(parse_user_row(t)?),
+    }
+}
+
+pub fn session_insert(db: LiveSqliteDb, row: LiveSessionRow) -> () needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let rc = SqliteAuthNative.session_insert(db.handle, std.bytes.of_str(row.id).view_of(), std.bytes.of_str(row.tenant_id).view_of(), std.bytes.of_str(row.user_id).view_of(), std.bytes.of_str(row.token_hash).view_of(), row.expires_at_ms, row.world_epoch)
+    if (rc != 0i32) { fail sqlite_err(rc, "session_insert failed") }
+}
+
+pub fn session_get_by_hash(db: LiveSqliteDb, token_hash: str) -> Option<LiveSessionRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let buf = [0u8; 65536]
+    let got = SqliteAuthNative.session_get_by_hash(db.handle, std.bytes.of_str(token_hash).view_of(), mut buf)
+    let text = row_text(db, got, buf)?
+    match (text) {
+        .None => .None,
+        .Some(t) => .Some(parse_session_row(t)?),
+    }
+}
+
+pub fn session_revoke(db: LiveSqliteDb, session_id: str, revoked_at_ms: i64) -> bool needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let rc = SqliteAuthNative.session_revoke(db.handle, std.bytes.of_str(session_id).view_of(), revoked_at_ms)
+    if (rc != 0i32) { fail sqlite_err(rc, "session_revoke failed") }
+    true
+}
