@@ -148,3 +148,205 @@ test "live sqlite boot migrations, users, sessions, settings revision" {
         }
     }
 }
+
+test "live sqlite touch_session_expiry extends non-revoked non-expired session" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-touch-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let user = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, user)?
+
+                let sess = LiveSessionRow { id: "s1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-touch-1".clone(), expires_at_ms: 5000i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, sess)?
+
+                let touched = session_touch_expiry(db, "t1", "s1", 9000i64, 1000i64)?
+                assert touched
+
+                let after = session_get_by_hash(db, "hash-touch-1")?
+                assert after is .Some(_)
+                let sa = after ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                assert sa.expires_at_ms == 9000i64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "live sqlite touch_session_expiry wrong tenant fails closed row unchanged" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-touch-wt-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let user = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, user)?
+
+                let sess = LiveSessionRow { id: "s2".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-touch-2".clone(), expires_at_ms: 5000i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, sess)?
+
+                let touched = session_touch_expiry(db, "t9", "s2", 9000i64, 1000i64)?
+                assert !touched
+
+                let after = session_get_by_hash(db, "hash-touch-2")?
+                assert after is .Some(_)
+                let sa = after ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                assert sa.expires_at_ms == 5000i64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "live sqlite touch_session_expiry revoked session fails closed" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-touch-rev-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let user = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, user)?
+
+                let sess = LiveSessionRow { id: "s3".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-touch-3".clone(), expires_at_ms: 5000i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, sess)?
+                let revoked = session_revoke(db, "s3", 1500i64)?
+                assert revoked
+
+                let touched = session_touch_expiry(db, "t1", "s3", 9000i64, 1000i64)?
+                assert !touched
+
+                let after = session_get_by_hash(db, "hash-touch-3")?
+                assert after is .Some(_)
+                let sa = after ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                assert sa.expires_at_ms == 5000i64
+                assert sa.revoked_at_ms is .Some(_)
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "live sqlite touch_session_expiry expired session fails closed" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-touch-exp-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let user = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, user)?
+
+                let sess = LiveSessionRow { id: "s4".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-touch-4".clone(), expires_at_ms: 500i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, sess)?
+
+                // now_ms (1000) > expires_at_ms (500): session already expired.
+                let touched = session_touch_expiry(db, "t1", "s4", 9000i64, 1000i64)?
+                assert !touched
+
+                let after = session_get_by_hash(db, "hash-touch-4")?
+                assert after is .Some(_)
+                let sa = after ?? LiveSessionRow { id: "".clone(), tenant_id: "".clone(), user_id: "".clone(), token_hash: "".clone(), expires_at_ms: 0i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                assert sa.expires_at_ms == 500i64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "live sqlite purge_expired_sessions deletes expired preserves active returns count" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-purge-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let user = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, user)?
+
+                let e1 = LiveSessionRow { id: "pe1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-purge-1".clone(), expires_at_ms: 100i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let e2 = LiveSessionRow { id: "pe2".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-purge-2".clone(), expires_at_ms: 200i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let a1 = LiveSessionRow { id: "pa1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-purge-3".clone(), expires_at_ms: 999999i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, e1)?
+                session_insert(db, e2)?
+                session_insert(db, a1)?
+
+                let deleted = purge_expired_sessions(db, 500i64)?
+                assert deleted == 2i64
+
+                let g1 = session_get_by_hash(db, "hash-purge-1")?
+                assert g1 is .None
+                let g2 = session_get_by_hash(db, "hash-purge-2")?
+                assert g2 is .None
+                let g3 = session_get_by_hash(db, "hash-purge-3")?
+                assert g3 is .Some(_)
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "live sqlite count_active_sessions_for_user matches active count" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteAuthNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-count-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _applied = run_boot_migrations(db, 1000i64)?
+
+                let u1 = LiveUserRow { id: "u1".clone(), tenant_id: "t1".clone(), email: "o@example.test".clone(), display_name: "O".clone(), role: "Owner".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                let u2 = LiveUserRow { id: "u2".clone(), tenant_id: "t1".clone(), email: "o2@example.test".clone(), display_name: "O2".clone(), role: "Member".clone(), password_hash: "$$pbkdf2-sha256$$i=1$$a$$b".clone(), created_at_ms: 1000i64 }
+                user_insert(db, u1)?
+                user_insert(db, u2)?
+
+                let s_active_u1 = LiveSessionRow { id: "ca1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-ca-1".clone(), expires_at_ms: 999999i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let s_active2_u1 = LiveSessionRow { id: "ca2".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-ca-2".clone(), expires_at_ms: 999999i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let s_revoked_u1 = LiveSessionRow { id: "cr1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-cr-1".clone(), expires_at_ms: 999999i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let s_expired_u1 = LiveSessionRow { id: "ce1".clone(), tenant_id: "t1".clone(), user_id: "u1".clone(), token_hash: "hash-ce-1".clone(), expires_at_ms: 100i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                let s_active_u2 = LiveSessionRow { id: "ca3".clone(), tenant_id: "t1".clone(), user_id: "u2".clone(), token_hash: "hash-ca-3".clone(), expires_at_ms: 999999i64, revoked_at_ms: .None, world_epoch: 0i64 }
+                session_insert(db, s_active_u1)?
+                session_insert(db, s_active2_u1)?
+                session_insert(db, s_revoked_u1)?
+                session_insert(db, s_expired_u1)?
+                session_insert(db, s_active_u2)?
+
+                let now = 500i64
+                let c1 = count_active_sessions_for_user(db, "t1", "u1", now)?
+                assert c1 == 3i64
+                let c2 = count_active_sessions_for_user(db, "t1", "u2", now)?
+                assert c2 == 1i64
+
+                let revoked = session_revoke(db, "cr1", 600i64)?
+                assert revoked
+                let c3 = count_active_sessions_for_user(db, "t1", "u1", now)?
+                assert c3 == 2i64
+
+                let deleted = purge_expired_sessions(db, now)?
+                assert deleted == 1i64
+                let c4 = count_active_sessions_for_user(db, "t1", "u1", now)?
+                assert c4 == 2i64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}

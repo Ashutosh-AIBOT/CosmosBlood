@@ -51,3 +51,27 @@ pub fn session_revoke(db: LiveSqliteDb, session_id: str, revoked_at_ms: i64) -> 
     if (rc != 0i32) { fail sqlite_err(rc, "session_revoke failed") }
     true
 }
+
+pub fn session_touch_expiry(db: LiveSqliteDb, tenant_id: str, session_id: str, new_expires_at_ms: i64, now_ms: i64) -> bool
+    needs { SqliteAuthNative } fails { cosmos.repo.RepoError }
+{
+    let rc = SqliteAuthNative.session_touch_expiry(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(session_id).view_of(), new_expires_at_ms, now_ms)
+    if (rc < 0i32) { fail sqlite_err(rc, "session_touch_expiry failed") }
+    rc == 1i32
+}
+
+pub fn purge_expired_sessions(db: LiveSqliteDb, now_ms: i64) -> i64
+    needs { SqliteAuthNative } fails { cosmos.repo.RepoError }
+{
+    let n = SqliteAuthNative.purge_expired_sessions(db.handle, now_ms)
+    if (n < 0i64) { fail sqlite_err(-1, "purge_expired_sessions failed") }
+    n
+}
+
+pub fn count_active_sessions_for_user(db: LiveSqliteDb, tenant_id: str, user_id: str, now_ms: i64) -> i64
+    needs { SqliteAuthNative } fails { cosmos.repo.RepoError }
+{
+    let n = SqliteAuthNative.count_active_sessions_for_user(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(user_id).view_of(), now_ms)
+    if (n < 0i64) { fail sqlite_err(-1, "count_active_sessions_for_user failed") }
+    n
+}
