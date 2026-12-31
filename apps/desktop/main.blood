@@ -1,0 +1,128 @@
+namespace cosmos.desktop
+
+@derive(Eq, Show)
+pub struct SidecarConfig {
+    pub server_bin: str
+    pub state_root: str
+    pub host: str = "127.0.0.1"
+    pub port: u16 = 8420u16
+}
+
+pub fn default_sidecar_config(state_root: str) -> SidecarConfig {
+    SidecarConfig {
+        server_bin: "/usr/bin/cosmos-server",
+        state_root: state_root.clone(),
+        host: "127.0.0.1",
+        port: 8420u16,
+    }
+}
+
+fn prepend_path(existing: str, extra: str) -> str {
+    let cur = existing.trim()
+    let add = extra.trim()
+    if (add.is_empty()) { return cur.clone() }
+    if (cur.is_empty()) { return add.clone() }
+    if (cur == add || cur.starts_with("${add}:") || cur.ends_with(":${add}") || cur.contains(":${add}:")) {
+        return cur.clone()
+    }
+    "${add}:${cur}"
+}
+
+/// Merge login-shell PATH with process PATH without duplicates.
+pub fn merged_login_path(login_path: Option<str>, process_path: str) -> str {
+    match login_path {
+        .Some(lp) => prepend_path(process_path, lp),
+        .None => process_path.clone(),
+    }
+}
+
+fn shell_escape_single(value: str) -> str {
+    let out = ""
+    for i in 0..value.len() {
+        let ch = value[i..(i + 1u64)]
+        if (ch == "'") {
+            out.push("'\"'\"'")
+        } else {
+            out.push(ch)
+        }
+    }
+    out
+}
+
+fn login_shell_command(shell_path: str) -> std.sys.Command {
+    let base = std.sys.command(shell_path.clone())
+    std.sys.Command {
+        program: shell_path.clone(),
+        args: ["-lc", "printf %s \"$$PATH\""],
+        cwd: base.cwd,
+        env: base.env,
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 2000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+/// Read login-shell PATH (best effort). Returns None on failure.
+pub fn read_login_shell_path(shell_path: str) -> Option<str> needs { std.sys.Process } {
+    let cmd = login_shell_command(shell_path)
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => return .None,
+        std.sys.Nonzero { output } => output,
+    }
+    let txt = std.text.from_utf8_lossy(out.stdout[0..out.stdout.len()]).trim()
+    if (txt.is_empty()) { .None } else { .Some(txt.clone()) }
+}
+
+pub fn build_sidecar_command(cfg: SidecarConfig, path_env: str) -> std.sys.Command {
+    let base = std.sys.command(cfg.server_bin.clone())
+    std.sys.Command {
+        program: cfg.server_bin.clone(),
+        args: [],
+        cwd: base.cwd,
+        env: .Some([
+            "PATH=${path_env}",
+            "COSMOS_STATE_ROOT=${cfg.state_root}",
+            "COSMOS_HOST=${cfg.host}",
+            "COSMOS_PORT=${cfg.port}",
+        ]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+}
+
+pub fn sidecar_exit_is_clean(code: i32) -> bool {
+    code == 0
+}
+
+fn resolve_state_root() -> str needs { std.sys.Env } {
+    std.sys.Env.var("COSMOS_STATE_ROOT") ?? "/tmp/cosmos-state"
+}
+
+fn resolve_shell() -> str needs { std.sys.Env } {
+    std.sys.Env.var("SHELL") ?? "/bin/sh"
+}
+
+fn resolve_server_bin() -> str needs { std.sys.Env } {
+    std.sys.Env.var("COSMOS_SERVER_BIN") ?? "/usr/bin/cosmos-server"
+}
+
+/// Desktop entrypoint: build supervised cosmos-server sidecar command.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
+    let state_root = resolve_state_root()
+    let shell = resolve_shell()
+    let process_path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let login_path = read_login_shell_path(shell)
+    let merged = merged_login_path(login_path, process_path)
+    let cfg = SidecarConfig {
+        server_bin: resolve_server_bin(),
+        state_root: state_root,
+        host: "127.0.0.1",
+        port: 8420u16,
+    }
+    let _cmd = build_sidecar_command(cfg, merged)
+    // Supervision policy: sidecar_restart_backoff_ms caps exponential restarts.
+    0u8
+}

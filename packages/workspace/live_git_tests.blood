@@ -1,0 +1,92 @@
+namespace cosmos.workspace
+
+test "live git root validation blocks traversal and symlink escape" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-git-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let ok = validate_live_git_root(root)?
+        assert ok == root
+
+        let trav = match (try { validate_live_git_root("/tmp/../etc")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert trav
+
+        let link_path = std.path.join(root, "linkroot")
+        let link_ok = match (try { std.sys.Fs.symlink(root, link_path.clone())? }) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        if (link_ok) {
+            let blocked = match (try { validate_live_git_root(link_path)? }) {
+                .Ok(_) => false
+                .Err(e) => e.code == .Forbidden
+            }
+            assert blocked
+        }
+    }
+}
+
+test "git command builder confines args and blocks unsafe inputs" {
+    let cmd = build_git_command("/srv/work", "status", ["--short"])?
+    assert cmd.program == "/usr/bin/git"
+    assert cmd.cwd == "/srv/work"
+    assert cmd.args[0] == "-C"
+    assert cmd.args[1] == "/srv/work"
+    assert cmd.args[2] == "status"
+    assert cmd.args[3] == "--short"
+
+    let bad_sub = match (try { build_git_command("/srv/work", "push", [])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert bad_sub
+
+    let bad_arg = match (try { build_git_command("/srv/work", "diff", ["--output=/tmp/x"])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert bad_arg
+
+    let trav = match (try { build_git_command("/srv/work", "diff", ["../secret.txt"])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert trav
+}
+
+test "run live git executes read-only commands in confined repo" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-git-run-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let init = std.sys.command("/usr/bin/git")
+        let _init_out = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "init"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0"]),
+            stdout: init.stdout,
+            stderr: init.stderr,
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let safe = validate_live_git_root(root.clone())?
+        assert safe == root
+
+        let cmd = build_git_command(root.clone(), "status", ["--short"])?
+        assert cmd.program == "/usr/bin/git"
+
+        let status = run_live_git(root.clone(), "status", ["--short"])?
+        assert status.exit_code == 0
+
+        let rev = run_live_git(root, "rev-parse", ["--is-inside-work-tree"])?
+        assert rev.exit_code == 0
+        assert rev.stdout_text.contains("true")
+    }
+}

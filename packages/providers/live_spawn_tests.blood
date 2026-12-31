@@ -1,0 +1,94 @@
+namespace cosmos.providers
+
+test "scrubbed env for child removes secrets and preserves safe values" {
+    let env: Vec<(str, str)> = [
+        ("PATH", "/usr/bin:/bin"),
+        ("COSMOS_AUTH_SECRET", "top-secret"),
+        ("COSMOS_DB_URL", "postgres://u:pw@localhost/db"),
+        ("COSMOS_DB_PASSWORD", "db-secret"),
+        ("GH_TOKEN", "ghp-redacted"),
+        ("CLAUDECODE", "1"),
+        ("COSMOS_STATE_ROOT", "/tmp/cosmos-state"),
+        ("LANG", "en_US.UTF-8"),
+    ]
+    let scrubbed = scrubbed_env_for_child(env)
+    let joined = ""
+    for e in scrubbed {
+        joined = "${joined}${e}\n"
+    }
+    assert joined.contains("PATH=/usr/bin:/bin")
+    assert joined.contains("COSMOS_STATE_ROOT=/tmp/cosmos-state")
+    assert joined.contains("LANG=en_US.UTF-8")
+    assert !joined.contains("COSMOS_AUTH_SECRET")
+    assert !joined.contains("COSMOS_DB_URL")
+    assert !joined.contains("COSMOS_DB_PASSWORD")
+    assert !joined.contains("GH_TOKEN")
+    assert !joined.contains("CLAUDECODE=1")
+}
+
+test "live subprocess runner captures stdout and never leaks secrets" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-spawn-")?
+        defer { tmp.close() ?? () }
+        let script = std.path.join(tmp.path(), "mock-cli.sh")
+        let body = "#!/bin/sh\n"
+        body.push("echo OUT:$$1\n")
+        body.push("echo ERR:$$COSMOS_AUTH_SECRET 1>&2\n")
+        body.push("echo TOKEN:$$GH_TOKEN 1>&2\n")
+        body.push("echo DBU:$$COSMOS_DB_URL 1>&2\n")
+        body.push("echo DBP:$$COSMOS_DB_PASSWORD 1>&2\n")
+        body.push("if [ -n \"$$COSMOS_AUTH_SECRET\" ]; then echo LEAKED_SECRET; fi\n")
+        body.push("if [ -n \"$$COSMOS_DB_URL\" ]; then echo LEAKED_DBURL; fi\n")
+        body.push("if [ -n \"$$COSMOS_DB_PASSWORD\" ]; then echo LEAKED_DBPW; fi\n")
+        body.push("exit 7\n")
+        std.sys.write_text(script, body)?
+
+        let env: Vec<(str, str)> = [
+            ("PATH", "/usr/bin:/bin"),
+            ("COSMOS_AUTH_SECRET", "must-not-leak"),
+            ("COSMOS_DB_URL", "postgres://u:pw@localhost/db"),
+            ("COSMOS_DB_PASSWORD", "db-secret"),
+            ("GH_TOKEN", "ghp-redacted"),
+            ("COSMOS_STATE_ROOT", tmp.path()),
+        ]
+        let result = run_resolved_binary(
+            "/bin/sh",
+            [script, "hello"],
+            tmp.path(),
+            env,
+            2000000000u64,
+            65536u64,
+        )?
+        assert result.exit_code == 7
+        assert !result.timed_out
+        assert result.stdout_text.contains("OUT:hello")
+        assert !result.stdout_text.contains("must-not-leak")
+        assert !result.stdout_text.contains("db-secret")
+        assert !result.stdout_text.contains("postgres://")
+        assert !result.stdout_text.contains("LEAKED")
+        assert !result.stderr_text.contains("must-not-leak")
+        assert !result.stderr_text.contains("ghp-redacted")
+        assert !result.stderr_text.contains("db-secret")
+        assert !result.stderr_text.contains("postgres://")
+        assert result.stderr_text.contains("ERR:")
+        assert result.stderr_text.contains("TOKEN:")
+        assert result.stderr_text.contains("DBU:")
+        assert result.stderr_text.contains("DBP:")
+    }
+}
+
+test "live subprocess runner reports timeout" {
+    provide { std.sys.Host } {
+        let result = run_resolved_binary(
+            "/bin/sh",
+            ["-c", "sleep 2"],
+            "/tmp",
+            [("PATH", "/usr/bin:/bin")],
+            50000000u64,
+            4096u64,
+        )?
+        assert result.timed_out
+        assert result.exit_code == -1
+        assert result.stderr_text.contains("timed_out")
+    }
+}

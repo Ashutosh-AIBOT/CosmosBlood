@@ -1,0 +1,143 @@
+namespace cosmos.mcp.stdio
+
+pub const MCP_TOKEN_DIR_MODE: u16 = 448u16  // 0700
+pub const MCP_TOKEN_FILE_MODE: u32 = 384u32 // 0600
+
+@derive(Eq, Show, std.Json)
+pub struct PersistedTokenDigest {
+    pub token_id: str
+    pub tenant_id: str
+    pub card_id: str
+    pub scope_id: str
+    pub prefix: str
+    pub digest_hex: str
+    pub mode: McpAccessMode
+    pub revoked: bool = false
+}
+
+fn is_safe_token_segment(segment: str) -> bool {
+    let s = segment.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8)
+            || (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+            || b == 45u8
+            || b == 95u8
+            || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn token_store_dir(state_root: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/mcp/tokens"
+}
+
+pub fn token_record_path(state_root: str, tenant_id: str, card_id: str) -> str fails { cosmos.contracts.AppError } {
+    if (!is_safe_token_segment(tenant_id.clone()) || !is_safe_token_segment(card_id.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "token_path_segment_invalid", "use_safe_ids")
+    }
+    let dir = token_store_dir(state_root)?
+    "${dir}/${tenant_id}__${card_id}.json"
+}
+
+pub fn ensure_token_store_dir(state_root: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = token_store_dir(state_root)?
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path: p } => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "mcp_token_dir_create_failed:${p}:${std.sys.IoKind.message(kind)}",
+                    "check_state_root_permissions",
+                )
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "mcp_token_dir_stat_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "mcp_token_dir_unsafe", "replace_with_real_dir")
+    }
+    dir
+}
+
+pub fn persist_token_digest(
+    state_root: str,
+    rec: PersistedTokenDigest,
+) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let _dir = ensure_token_store_dir(state_root)?
+    let path = token_record_path(state_root, rec.tenant_id.clone(), rec.card_id.clone())?
+    let encoded = std.json.encode<PersistedTokenDigest>(rec)
+    let af = std.sys.AtomicFile.create(path, MCP_TOKEN_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "mcp_token_write_open_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "mcp_token_write_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "mcp_token_commit_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    path
+}
+
+pub fn load_token_digest(
+    state_root: str,
+    tenant_id: str,
+    card_id: str,
+) -> Option<PersistedTokenDigest> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = token_record_path(state_root, tenant_id, card_id)?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return .None }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "mcp_token_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "mcp_token_file_unsafe", "remove_unsafe_token_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, 8192u64) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "mcp_token_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let rec = cosmos.contracts.decode_bounded_json<PersistedTokenDigest>(raw.view_of(), 8192u64)?
+    .Some(rec)
+}

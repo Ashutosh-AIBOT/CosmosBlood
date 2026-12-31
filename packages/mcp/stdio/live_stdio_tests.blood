@@ -1,0 +1,95 @@
+namespace cosmos.mcp.stdio
+
+fn sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "discover_tools",
+        category: "core",
+        description: "Discover MCP tools",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+    let cold = cosmos.mcp.catalog.ToolSpec {
+        name: "dangerous_write",
+        category: "fs",
+        description: "Write file",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = cat.register_tool(cold)
+    cat
+}
+
+test "jsonrpc initialize and tools list dispatch" {
+    let init = handle_initialize(1u64)
+    assert init.ok
+    let body = init.result_json.unwrap_or("")
+    assert body.contains("cosmos-mcp")
+    assert body.contains("tools")
+
+    let cat = sample_catalog()
+    let (listed, cat2) = handle_tools_list(
+        2u64,
+        move cat,
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 20u64, load: false },
+    )
+    assert listed.ok
+    let listed_body = listed.result_json.unwrap_or("")
+    assert listed_body.contains("discover_tools")
+    assert listed_body.contains("total_matching")
+    assert cat2.tools.len() == 2
+}
+
+test "tools call blocks unloaded and destructive without approval" {
+    let cat = sample_catalog()
+    let approvals = cosmos.mcp.new_approval_mode_store()
+    approvals.upsert("thread-1", .None, .Review)
+
+    let (not_loaded, cat2, appr2) = handle_tools_call(
+        3u64,
+        move cat,
+        move approvals,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !not_loaded.ok
+    match not_loaded.error {
+        .Some(e) => assert e.message == "tool_not_loaded",
+        .None => assert false,
+    }
+
+    let (listed, cat3) = handle_tools_list(
+        4u64,
+        move cat2,
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("dangerous"), category: .None, offset: 0u64, limit: 20u64, load: true },
+    )
+    assert listed.ok
+
+    let (blocked, cat4, appr3) = handle_tools_call(
+        5u64,
+        move cat3,
+        move appr2,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !blocked.ok
+    match blocked.error {
+        .Some(e) => assert e.code == -32010i64,
+        .None => assert false,
+    }
+
+    let (ok, _cat5, _appr4) = handle_tools_call(
+        6u64,
+        move cat4,
+        move appr3,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: true, destructive: true },
+    )
+    assert ok.ok
+    let body = ok.result_json.unwrap_or("")
+    assert body.contains("dangerous_write")
+    assert body.contains("accepted")
+}
