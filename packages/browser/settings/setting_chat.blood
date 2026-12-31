@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Chat settings section.
+@derive(Eq, Show, std.Json)
+pub struct ChatSettings {
+    pub section: str
+    pub chat_enabled: bool
+    pub history_retention_days: u64
+}
+
+pub fn chat_settings() -> ChatSettings {
+    ChatSettings {
+        section: "chat".clone(),
+        chat_enabled: true,
+        history_retention_days: 30u64,
+    }
+}
+
+pub fn chat_section_id() -> str {
+    "chat".clone()
+}

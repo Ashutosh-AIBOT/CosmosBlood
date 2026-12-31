@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Voice settings section.
+@derive(Eq, Show, std.Json)
+pub struct VoiceSettings {
+    pub section: str
+    pub voice_enabled: bool
+    pub tts_provider: str
+}
+
+pub fn voice_settings() -> VoiceSettings {
+    VoiceSettings {
+        section: "voice".clone(),
+        voice_enabled: false,
+        tts_provider: "system".clone(),
+    }
+}
+
+pub fn voice_section_id() -> str {
+    "voice".clone()
+}

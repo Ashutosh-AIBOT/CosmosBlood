@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Services settings section.
+@derive(Eq, Show, std.Json)
+pub struct ServicesSettings {
+    pub section: str
+    pub enabled_services: Vec<str>
+    pub auto_start: bool
+}
+
+pub fn services_settings() -> ServicesSettings {
+    ServicesSettings {
+        section: "services".clone(),
+        enabled_services: [],
+        auto_start: false,
+    }
+}
+
+pub fn services_section_id() -> str {
+    "services".clone()
+}

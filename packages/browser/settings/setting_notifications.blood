@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Notifications settings section.
+@derive(Eq, Show, std.Json)
+pub struct NotificationsSettings {
+    pub section: str
+    pub notifications_enabled: bool
+    pub sound_enabled: bool
+}
+
+pub fn notifications_settings() -> NotificationsSettings {
+    NotificationsSettings {
+        section: "notifications".clone(),
+        notifications_enabled: true,
+        sound_enabled: true,
+    }
+}
+
+pub fn notifications_section_id() -> str {
+    "notifications".clone()
+}
