@@ -1,0 +1,74 @@
+namespace cosmos.remote
+
+pub const PAIRING_TTL_MS: u64 = 600000u64
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TunnelMode {
+    Instant,
+    Tailscale,
+    CustomDomain,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ConnectionMode {
+    Direct,
+    ViaServer,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PairingSessionDevice {
+    pub device_id: str
+    pub label: str
+    pub paired_at_ms: u64
+    pub expires_at_ms: u64
+    pub revoked: bool = false
+}
+
+pub struct PairingRegistry {
+    pub devices: Vec<PairingSessionDevice> = []
+}
+
+pub fn new_pairing_registry() -> PairingRegistry {
+    PairingRegistry { devices: [] }
+}
+
+pub fn PairingRegistry.register(mut reg: PairingRegistry, device_id: str, label: str, now_ms: u64) {
+    reg.devices.push(PairingSessionDevice {
+        device_id: device_id.clone(),
+        label: label.clone(),
+        paired_at_ms: now_ms,
+        expires_at_ms: now_ms + PAIRING_TTL_MS,
+        revoked: false,
+    })
+}
+
+pub fn PairingRegistry.is_authorized(reg: PairingRegistry, device_id: str, now_ms: u64) -> bool {
+    for i in 0..reg.devices.len() {
+        let d = reg.devices[i]
+        if (d.device_id == device_id) {
+            return !d.revoked && now_ms < d.expires_at_ms
+        }
+    }
+    false
+}
+
+pub fn PairingRegistry.revoke(mut reg: PairingRegistry, device_id: str) -> bool {
+    for i in 0..reg.devices.len() {
+        if (reg.devices[i].device_id == device_id) {
+            reg.devices[i].revoked = true
+            return true
+        }
+    }
+    false
+}
+
+pub fn PairingRegistry.revoke_all(mut reg: PairingRegistry) -> u32 {
+    let count: u32 = 0u32
+    for i in 0..reg.devices.len() {
+        if (!reg.devices[i].revoked) {
+            reg.devices[i].revoked = true
+            count = count + 1u32
+        }
+    }
+    count
+}

@@ -1,0 +1,19 @@
+namespace cosmos.mcp.stdio
+
+test "card token store isolates scope rotates digest and revokes cleanly" {
+    let store = new_card_token_store()
+    let sum = store.upsert_digest("tok1", "t1", "card-a", "l8", "csm_1234", "digest-v1", .View)
+    assert sum.prefix == "csm_1234"
+    assert !sum.revoked
+
+    assert store.verify_digest("digest-v1", "t1", "card-a", "l8") == .Some(.View)
+    assert store.verify_digest("digest-v1", "t1", "card-b", "l8") is .None
+    assert store.verify_digest("digest-v1", "t2", "card-a", "l8") is .None
+
+    let _ = store.upsert_digest("tok2", "t1", "card-a", "l8", "csm_5678", "digest-v2", .Use)
+    assert store.verify_digest("digest-v1", "t1", "card-a", "l8") is .None
+    assert store.verify_digest("digest-v2", "t1", "card-a", "l8") == .Some(.Use)
+
+    assert store.revoke_card("t1", "card-a")
+    assert store.verify_digest("digest-v2", "t1", "card-a", "l8") is .None
+}

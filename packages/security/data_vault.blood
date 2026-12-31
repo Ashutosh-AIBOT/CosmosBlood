@@ -1,0 +1,86 @@
+namespace cosmos.security
+
+/// Envelope-encrypted secret metadata (ciphertext held separately; never logs plaintext).
+@derive(Eq, Show, std.Json)
+pub struct VaultEntryMeta {
+    pub scope_id: str
+    pub name: str
+    pub key_version: u32
+    pub masked_hint: str
+    pub updated_at_ms: u64
+}
+
+/// Mask a secret value for safe UI/API display (shows at most the last 4 chars).
+pub fn mask_secret_hint(raw: str) -> str {
+    let n = raw.len()
+    if (n <= 4u64) { return "••••" }
+    let tail = raw[(n - 4u64)..n].clone()
+    "••••${tail}"
+}
+
+/// Strict secret name validator (`^[A-Z0-9_]{1,80}$$`).
+pub fn is_valid_secret_name(name: str) -> bool {
+    let n = name.len()
+    if (n == 0u64 || n > 80u64) { return false }
+    for i in 0..n {
+        let b = name.byte(i)
+        let ok = (b >= 65u8 && b <= 90u8) || (b >= 48u8 && b <= 57u8) || b == 95u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+/// Validate a vault key rotation step (strictly monotonic version increase).
+pub fn can_rotate_key_version(current_version: u32, next_version: u32) -> bool {
+    next_version > current_version
+}
+
+/// Scope-isolated vault metadata index.
+pub struct VaultMetaIndex {
+    pub entries: Vec<VaultEntryMeta> = []
+    pub active_key_version: u32 = 1u32
+}
+
+pub fn new_vault_meta_index() -> VaultMetaIndex {
+    VaultMetaIndex { entries: [], active_key_version: 1u32 }
+}
+
+pub fn VaultMetaIndex.put(
+    mut idx: VaultMetaIndex,
+    scope_id: str,
+    name: str,
+    masked_hint: str,
+    now_ms: u64
+) -> bool {
+    if (!is_valid_secret_name(name)) { return false }
+    for i in 0..idx.entries.len() {
+        if (idx.entries[i].scope_id == scope_id && idx.entries[i].name == name) {
+            idx.entries[i] = VaultEntryMeta {
+                scope_id: scope_id.clone(),
+                name: name.clone(),
+                key_version: idx.active_key_version,
+                masked_hint: masked_hint.clone(),
+                updated_at_ms: now_ms,
+            }
+            return true
+        }
+    }
+    idx.entries.push(VaultEntryMeta {
+        scope_id: scope_id.clone(),
+        name: name.clone(),
+        key_version: idx.active_key_version,
+        masked_hint: masked_hint.clone(),
+        updated_at_ms: now_ms,
+    })
+    true
+}
+
+pub fn VaultMetaIndex.list_for_scope(idx: VaultMetaIndex, scope_id: str) -> Vec<VaultEntryMeta> {
+    let out: Vec<VaultEntryMeta> = []
+    for i in 0..idx.entries.len() {
+        if (idx.entries[i].scope_id == scope_id) {
+            out.push(idx.entries[i].clone())
+        }
+    }
+    out
+}

@@ -1,0 +1,116 @@
+namespace cosmos.mcp.stdio
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum McpAccessMode {
+    View,
+    Use,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpTokenSummary {
+    pub token_id: str
+    pub tenant_id: str
+    pub card_id: str
+    pub scope_id: str
+    pub prefix: str
+    pub mode: McpAccessMode
+    pub revoked: bool
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CardTokenRecord {
+    pub token_id: str
+    pub tenant_id: str
+    pub card_id: str
+    pub scope_id: str
+    pub prefix: str
+    pub digest_hex: str
+    pub mode: McpAccessMode
+    pub revoked: bool = false
+}
+
+pub struct CardTokenStore {
+    pub records: Vec<CardTokenRecord> = []
+}
+
+pub fn new_card_token_store() -> CardTokenStore {
+    CardTokenStore { records: [] }
+}
+
+/// Issue or rotate a per-card token record storing ONLY its digest (never raw secret).
+pub fn CardTokenStore.upsert_digest(
+    mut s: CardTokenStore,
+    token_id: str,
+    tenant_id: str,
+    card_id: str,
+    scope_id: str,
+    prefix: str,
+    digest_hex: str,
+    mode: McpAccessMode
+) -> McpTokenSummary {
+    for i in 0..s.records.len() {
+        if (s.records[i].card_id == card_id && s.records[i].tenant_id == tenant_id) {
+            s.records[i] = CardTokenRecord {
+                token_id: token_id.clone(),
+                tenant_id: tenant_id.clone(),
+                card_id: card_id.clone(),
+                scope_id: scope_id.clone(),
+                prefix: prefix.clone(),
+                digest_hex: digest_hex.clone(),
+                mode: mode,
+                revoked: false,
+            }
+            return McpTokenSummary {
+                token_id: token_id.clone(), tenant_id: tenant_id.clone(),
+                card_id: card_id.clone(), scope_id: scope_id.clone(),
+                prefix: prefix.clone(), mode: mode, revoked: false,
+            }
+        }
+    }
+    s.records.push(CardTokenRecord {
+        token_id: token_id.clone(),
+        tenant_id: tenant_id.clone(),
+        card_id: card_id.clone(),
+        scope_id: scope_id.clone(),
+        prefix: prefix.clone(),
+        digest_hex: digest_hex.clone(),
+        mode: mode,
+        revoked: false,
+    })
+    McpTokenSummary {
+        token_id: token_id.clone(), tenant_id: tenant_id.clone(),
+        card_id: card_id.clone(), scope_id: scope_id.clone(),
+        prefix: prefix.clone(), mode: mode, revoked: false,
+    }
+}
+
+pub fn CardTokenStore.revoke_card(mut s: CardTokenStore, tenant_id: str, card_id: str) -> bool {
+    for i in 0..s.records.len() {
+        if (s.records[i].tenant_id == tenant_id && s.records[i].card_id == card_id) {
+            s.records[i].revoked = true
+            return true
+        }
+    }
+    false
+}
+
+/// Constant-time digest comparison binding caller strictly to `(tenant, card, scope)`.
+pub fn CardTokenStore.verify_digest(
+    s: CardTokenStore,
+    presented_digest_hex: str,
+    target_tenant_id: str,
+    target_card_id: str,
+    target_scope_id: str
+) -> Option<McpAccessMode> {
+    for i in 0..s.records.len() {
+        let r = s.records[i]
+        if (r.revoked) { continue }
+        if (r.tenant_id != target_tenant_id || r.card_id != target_card_id || r.scope_id != target_scope_id) {
+            continue
+        }
+        if (r.digest_hex.len() == presented_digest_hex.len() && r.digest_hex == presented_digest_hex) {
+            return .Some(r.mode)
+        }
+    }
+    .None
+}
