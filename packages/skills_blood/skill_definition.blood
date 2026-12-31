@@ -1,0 +1,27 @@
+namespace cosmos.skills_blood
+
+/// Skill definition — Haarness skill definition.
+@derive(Eq, Show, std.Json)
+pub struct SkillDefinition {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub category: str
+    pub is_active: bool
+    pub capabilities: Vec<str>
+}
+
+pub fn skill_definition() -> SkillDefinition {
+    SkillDefinition {
+        id: "".clone(),
+        name: "".clone(),
+        version: "0.1.0".clone(),
+        category: "general".clone(),
+        is_active: false,
+        capabilities: [],
+    }
+}
+
+pub fn skill_definition_description() -> str {
+    "Skill definition: Haarness skill definition."
+}
