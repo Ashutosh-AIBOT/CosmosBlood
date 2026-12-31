@@ -1,0 +1,46 @@
+namespace cosmos.browser.layers
+
+test "layer_l1_void has correct level and blueprint" {
+    let layer = layer_l1_void()
+    assert layer.level == 1u8
+    assert layer.blueprint == "The Void"
+    assert layer.system_schedules.len() == 0u64
+    assert layer.mcp_scope == "president"
+    assert layer_l1_description() == "L1 — The Void: Root of the cosmic hierarchy. System mode: None. MCP Scope: Full tools (president)."
+}
+
+test "layer_l2_void_instance has correct fields" {
+    let layer = layer_l2_void_instance()
+    assert layer.level == 2u8
+    assert layer.blueprint == "Void Instance (Void 01)"
+    assert layer.system_schedules.len() == 2u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l2_description() == "L2 — Void Instance (Void 01): Count galaxies & cosmic discoveries (Daily). MCP Scope: cardPack: true."
+}
+
+test "layer_l3_galaxy has correct fields" {
+    let layer = layer_l3_galaxy()
+    assert layer.level == 3u8
+    assert layer.blueprint == "Galaxy (Milky Way)"
+    assert layer.system_schedules.len() == 2u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l3_description() == "L3 — Galaxy (Milky Way): Scan galaxy star systems & research (Daily). MCP Scope: cardPack: true."
+}
+
+test "layer_l4_spiral_arm has correct fields" {
+    let layer = layer_l4_spiral_arm()
+    assert layer.level == 4u8
+    assert layer.blueprint == "Spiral Arm (Orion Spur)"
+    assert layer.system_schedules.len() == 1u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l4_description() == "L4 — Spiral Arm (Orion Spur): Check spiral arm star sectors (Daily). MCP Scope: cardPack: true."
+}
+
+test "layer_l5_star_system has correct fields" {
+    let layer = layer_l5_star_system()
+    assert layer.level == 5u8
+    assert layer.blueprint == "Star System (Solar System)"
+    assert layer.system_schedules.len() == 2u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l5_description() == "L5 — Star System (Solar System): Check explored planets & life status (Daily). MCP Scope: cardPack: true."
+}

@@ -1,0 +1,26 @@
+namespace cosmos.browser.layers
+
+/// L10 — Profile / Account: 2h–2h30m profile-wide progress delta; Browser Use allowed.
+/// MCP Scope: cardPack: true + browser_use_*
+@derive(Eq, Show, std.Json)
+pub struct LayerL10ProfileAccount {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+    pub browser_use_allowed: bool
+}
+
+pub fn layer_l10_profile_account() -> LayerL10ProfileAccount {
+    LayerL10ProfileAccount {
+        level: 10u8,
+        blueprint: "Profile / Account".clone(),
+        system_schedules: ["profile_wide_progress_delta_2h_2h30m"],
+        mcp_scope: "cardPack + browser_use_*".clone(),
+        browser_use_allowed: true,
+    }
+}
+
+pub fn layer_l10_description() -> str {
+    "L10 — Profile / Account: 2h–2h30m profile-wide progress delta; Browser Use allowed. MCP Scope: cardPack: true + browser_use_*."
+}

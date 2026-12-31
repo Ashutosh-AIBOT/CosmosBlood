@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L3 — Galaxy (Milky Way): Scan galaxy star systems & research (Daily).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL3Galaxy {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l3_galaxy() -> LayerL3Galaxy {
+    LayerL3Galaxy {
+        level: 3u8,
+        blueprint: "Galaxy (Milky Way)".clone(),
+        system_schedules: ["scan_galaxy_star_systems_daily", "research_daily"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l3_description() -> str {
+    "L3 — Galaxy (Milky Way): Scan galaxy star systems & research (Daily). MCP Scope: cardPack: true."
+}

@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L2 — Void Instance (Void 01): Count galaxies & cosmic discoveries (Daily).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL2VoidInstance {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l2_void_instance() -> LayerL2VoidInstance {
+    LayerL2VoidInstance {
+        level: 2u8,
+        blueprint: "Void Instance (Void 01)".clone(),
+        system_schedules: ["count_galaxies_daily", "count_cosmic_discoveries_daily"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l2_description() -> str {
+    "L2 — Void Instance (Void 01): Count galaxies & cosmic discoveries (Daily). MCP Scope: cardPack: true."
+}
