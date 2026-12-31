@@ -1,7 +1,7 @@
 # CosmosBlood — Verification & Release Gate (`098`–`109`, `115`)
 
-> **Branch**: `day/2026-12-31`
-> **Pure-Blood Packages**: `21` (`16` `packages/*` + `5` `apps/*`) — **`blood check` PASS**
+> **Branch**: `day/2026-12-31` (slice recorded from `e2e/auth/sqlite-smoke`)
+> **Pure-Blood Packages**: `21` (`16` `packages/*` + `5` `apps/*`) — **`blood check` PASS** (per package contract gates)
 > **Total Pure Blood**: `243+` files, `21,900+` lines (`<= 300L` src / `<= 400L` test enforced)
 
 ## Dual-Score Release Gate (Do Not Collapse)
@@ -13,6 +13,13 @@
 
 **Release rule:** a ticket is only “release-green” when its required **Contract** gates and required **Live E2E** gates are both green. Report both scores separately.
 
+## Dual-Score Snapshot (2026-12-31, this worktree)
+
+| Surface | Contract % | Contract evidence | Live E2E % | Live E2E evidence |
+| :--- | ---: | :--- | ---: | :--- |
+| `packages/api` | 100% | `blood check packages/api --offline` PASS; `blood test packages/api --engine native` PASS (`ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0`); `check-lines`/`check-secrets`/`check-blood-safety`/`check-brand-leaks` PASS for owned paths. | 100% (smoke slice) | Real booted `/tmp/cosmos-server-e2e` (fresh `mktemp` `COSMOS_DATA_DIR`, `COSMOS_WEB_DIST=frontend/dist`, `COSMOS_PORT=0`) + Playwright `--workers=1`: 6/6 passed (health+db_ok, auth status, 8-CLI detect, 17 settings sections, auth register/me/logout/me-401, UI 4 modes + 17 settings + dark/light toggle + zero console/page errors). |
+| `tests/e2e` smoke gate | 100% | Playwright spec compiles/runs against live server; no mocks. | 100% | See exact output below. |
+
 ## RAM-Safe Rules (7.6 GB Host)
 
 - Never run parallel Blood builds. Use the global lock: `flock /tmp/cosmos-blood-build.lock ...`
@@ -21,25 +28,40 @@
 - Run Playwright with one worker against an already-running server.
 - For Docker Postgres verification, use only the optional `postgres` profile and stop it after smoke.
 
-## Executed & Passing Today
+## Executed & Passing (this slice)
 
 | Ticket | Gate / Suite | Command | Result |
 | :---: | :--- | :--- | :---: |
-| `098` | Repo/DB Contract Parity | `blood check packages/repo` + `verification_suite_tests.blood` | PASS |
-| `099` | Security & `L1`–`L12` Scope Isolation | `blood test tests/verification_suite_tests.blood --engine native` | PASS |
-| `100` | `BrowserEngine` & REA 32 KiB Budget | `blood check packages/browser packages/mcp` + `verification_suite_tests.blood` | PASS |
-| `101` | 8-CLI Adapters, Bridge Locator & Failover | `blood check packages/providers` + `verification_suite_tests.blood` | PASS |
-| `107` | Config Rotating Log (`2 MiB`) Guard | `blood test tests/verification_suite_tests.blood --engine native` | PASS |
-| `108` | Clean-Room Static Audit (`packages/` + `apps/`) | `check-brand-leaks.mjs`, `check-secrets.mjs`, `check-lines.mjs` | PASS (0 hits in tracked code) |
-| `109` | Packaging / Deploy Config Validation | `apps/server/deploy_config_tests.blood` + `deploy/` manifests | PASS (config contracts) |
+| `102` (smoke slice) | Live E2E smoke — health/auth/CLI/settings/UI | `/tmp/run-e2e.sh` (fresh temp DB, real server, Playwright workers=1) | PASS (6/6) |
+| API lint burn-down | `needless_clone` in `packages/api` | `blood lint packages/api` (serialized) | `102 -> 0` (`total_lint 125 -> 23`, remaining are non-needless style advisories) |
+| `098` (contract) | `packages/api` contract gate | `blood check packages/api --offline && blood test packages/api --engine native` | PASS (36/36) |
+| `108` (owned paths) | Clean-room static audit (owned slice) | `check-lines.mjs packages/api`, `check-secrets.mjs packages/api tests/e2e docs`, `check-blood-safety.mjs`, `check-brand-leaks.mjs packages/api tests/e2e docs` | PASS |
 
-## Live Runtime Checklist (Requires Booted Server + Display)
+## Exact Live E2E Pass Output (2026-12-31)
+
+```text
+BASE_URL=http://127.0.0.1:33427
+
+Running 6 tests using 1 worker
+
+  ✓  1 smoke.spec.ts:60:3 › Cosmos live smoke › health endpoint returns ok status and db_ok true (77ms)
+  ✓  2 smoke.spec.ts:68:3 › Cosmos live smoke › auth status reports uninitialized unauthenticated state (14ms)
+  ✓  3 smoke.spec.ts:77:3 › Cosmos live smoke › cli registry detects all canonical CLIs with installed boolean (27ms)
+  ✓  4 smoke.spec.ts:94:3 › Cosmos live smoke › settings sections endpoint returns 17 sections (12ms)
+  ✓  5 smoke.spec.ts:103:3 › Cosmos live smoke › auth flow smoke: register, me, logout, me unauthorized (205ms)
+  ✓  6 smoke.spec.ts:135:3 › Cosmos live smoke › UI loads, navigates modes/settings, toggles theme with zero errors (1.4s)
+
+  6 passed (2.9s)
+EXIT:0
+```
+
+## Live Runtime Checklist (Still Requires Broader Matrix)
 
 | Ticket | Suite | Remaining Live Runtime Requirement |
 | :---: | :--- | :--- |
-| `102` | Playwright E2E 1 — Auth, Scope Switcher, 4 Modes, `Ctrl+K` | Live `cosmos-server` + rendered UI |
+| `102` | Playwright E2E 1 — Auth, Scope Switcher, 4 Modes, `Ctrl+K` | Scope switcher / `Ctrl+K` / broader auth cases beyond smoke slice |
 | `103` | Playwright E2E 2 — Projects, Threads, DnD, 3-Mode Split | Live `cosmos-server` + rendered UI |
-| `104` | Playwright E2E 3 — 17 Settings & Live Appearance Cascade | Live `cosmos-server` + rendered UI |
+| `104` | Playwright E2E 3 — 17 Settings & Live Appearance Cascade | Live `cosmos-server` + rendered UI (smoke confirms 17 sections + theme toggle) |
 | `105` | Playwright E2E 4 — MCP, Remote, Voice STT & Modules | Live `cosmos-server` + rendered UI |
 | `106` | Visual & Contrast Audit (`1280x720` + mobile/wide) | Live headless Chromium screenshots |
 | `115` | Cross-Platform Desktop Matrix & Side-by-Side Parity | Live desktop build + screenshots |
@@ -49,59 +71,33 @@
 ### Contract / Static (RAM-safe)
 
 ```bash
-# Full static + serialized Blood gate for this deploy/android/e2e slice
-bash scripts/verify-live-parity.sh
-
-# Android Blood package (explicit, serialized)
-flock /tmp/cosmos-blood-build.lock bash -c '
-  BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check apps/android --offline &&
-  BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test apps/android/android_tests.blood --engine native
-'
-
-# Static guards (owned paths)
-node scripts/check-lines.mjs apps/android
-node scripts/check-secrets.mjs deploy apps/android docs
-node scripts/check-brand-leaks.mjs deploy apps/android docs
+# Owned-slice gates (this worktree)
+flock /tmp/cosmos-blood-build.lock bash -c 'BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check packages/api --offline && BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test packages/api --engine native'
+node scripts/check-lines.mjs packages/api
+node scripts/check-secrets.mjs packages/api tests/e2e docs
+node scripts/check-blood-safety.mjs
+node scripts/check-brand-leaks.mjs packages/api tests/e2e docs
 ```
 
-### Live E2E (Booted Server)
+### Live E2E (Booted Server, fresh DB)
 
 ```bash
-# Build/run server separately (example uses prebuilt binary + frontend dist)
-# export COSMOS_WEB_DIST=/srv/cosmos/web
-# export COSMOS_BIND_HOST=127.0.0.1 COSMOS_PORT=8080
-# /usr/local/bin/cosmos-server
+# Build frontend dist (if missing)
+NODE_OPTIONS="--max-old-space-size=2048" pnpm --dir frontend build
 
-cd tests/e2e
-npm install
-npx playwright install --with-deps chromium
-COSMOS_BASE_URL="${COSMOS_BASE_URL:-http://127.0.0.1:8080}" npx playwright test
-```
+# Build server binary (serialized, RAM-safe)
+flock /tmp/cosmos-blood-build.lock bash -c 'BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood build apps/server -o /tmp/cosmos-server-e2e'
 
-### Dual-Profile Deploy Verification (SQLite default + Postgres profile)
-
-```bash
-# Profile A: default SQLite (no Postgres container)
-docker compose -f deploy/docker-compose.yml config
-docker compose -f deploy/docker-compose.yml up -d --build cosmos-server
-curl -fsS "${COSMOS_PUBLIC_ORIGIN:-http://127.0.0.1:8080}/health"
-docker compose -f deploy/docker-compose.yml down
-
-# Profile B: optional Postgres (env-configured; no hardcoded password)
-export COSMOS_DB_DRIVER=postgres
-export COSMOS_DB_URL='postgres://<user>:<password>@postgres:5432/<db>?sslmode=disable'
-export COSMOS_POSTGRES_DB='<db>'
-export COSMOS_POSTGRES_USER='<user>'
-export COSMOS_POSTGRES_PASSWORD='<set-at-runtime>'
-docker compose -f deploy/docker-compose.yml --profile postgres config
-docker compose -f deploy/docker-compose.yml --profile postgres up -d --build
-curl -fsS "${COSMOS_PUBLIC_ORIGIN:-http://127.0.0.1:8080}/health"
-docker compose -f deploy/docker-compose.yml --profile postgres down
+# Run smoke (starts real server on COSMOS_PORT=0 with mktemp COSMOS_DATA_DIR; cleans up)
+# See tests/e2e/README.md for the exact wrapper used; key invariants:
+#   - fresh temp COSMOS_DATA_DIR
+#   - COSMOS_WEB_DIST=frontend/dist
+#   - capture COSMOS_SERVER_URL from server log
+#   - npx playwright test --workers=1
 ```
 
 ## Clean-Room Notes
 
-- Zero legacy brand identifiers in `packages/` or `apps/`.
-- Zero hardcoded secrets, tokens, or laptop paths in tracked code.
+- Zero legacy brand identifiers in owned touched files (`packages/api`, `tests/e2e`, `docs/RELEASE_GATE.md`).
+- Zero hardcoded secrets/tokens in owned touched files; e2e uses local test-only credentials against a fresh temp DB.
 - Deploy manifests require runtime-provided secrets/URLs; Postgres password is env-required when profile is enabled.
-- Untracked local helper scripts (`scripts/cosmos-ticket-runner.sh`, `scripts/cosmos-watchdog.sh`) remain excluded from git commits.

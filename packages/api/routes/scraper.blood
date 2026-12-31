@@ -31,7 +31,7 @@ pub fn scraper_route_policy(method: str, path: str) -> Option<cosmos.security.Gu
 fn enforce_scraper(req: cosmos.api.IncomingRequest, policy: cosmos.security.GuardPolicy, auth: Option<cosmos.repo.AuthContext>, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> cosmos.repo.AuthContext
     needs { cosmos.security.CsrfSigner } fails { cosmos.contracts.AppError }
 {
-    cosmos.api.enforce_guard(req, policy, auth.clone(), trusted_origins, csrf_secret)?
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
     let .Some(ctx) = auth else { fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again") }
     ctx.clone()
 }
@@ -79,7 +79,7 @@ pub fn handle_scraper_twin_post(req: cosmos.api.IncomingRequest, auth: Option<co
     let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
     let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
     cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
-    let next = cosmos.modules.scraper.upsert_twin(state, body.twin.clone(), now_ms)?
+    let next = cosmos.modules.scraper.upsert_twin(state, body.twin, now_ms)?
     (next, body.twin.clone())
 }
 
@@ -100,7 +100,7 @@ pub fn handle_scraper_site_post(req: cosmos.api.IncomingRequest, auth: Option<co
     let .Some(policy) = scraper_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_route") }
     let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
     cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
-    let next = cosmos.modules.scraper.upsert_owned_site(state, body.site.clone(), now_ms)?
+    let next = cosmos.modules.scraper.upsert_owned_site(state, body.site, now_ms)?
     (next, body.site.clone())
 }
 

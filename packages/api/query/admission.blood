@@ -113,8 +113,8 @@ pub fn submit_admission(
     let queues = queues
     let active = active
     let rid = validate_request_id(request_id)?
-    let req = validate_submit_request(auth.clone(), move req)?
-    cosmos.repo.assert_scope_match(auth.clone(), auth.tenant_id.clone(), auth.active_scope_id.clone()) catch {
+    let req = validate_submit_request(auth, move req)?
+    cosmos.repo.assert_scope_match(auth, auth.tenant_id, auth.active_scope_id) catch {
         e => { fail cosmos.repo.RepoError.to_app_error(e) }
     }
 
@@ -122,7 +122,7 @@ pub fn submit_admission(
     while (i < admissions.len()) {
         let rec = admissions[i].clone()
         if (rec.request_id == rid && rec.tenant_id == auth.tenant_id) {
-            let rev = derive_revision(admissions.clone())
+            let rev = derive_revision(admissions)
             let dedup = AdmissionRecord {
                 request_id: rec.request_id.clone(),
                 tenant_id: rec.tenant_id.clone(),
@@ -142,7 +142,7 @@ pub fn submit_admission(
     let out_queue_id: Option<str> = .None
     let mode = req.delivery_mode
 
-    let act_idx = find_active_index(active.clone(), auth.tenant_id.clone(), req.thread_id.clone())
+    let act_idx = find_active_index(active, auth.tenant_id, req.thread_id)
     if (act_idx is .Some(ai)) {
         let st = active[ai].clone()
         let should_steer = (mode == .Steer) || (mode == .Auto && st.accepting)
@@ -156,16 +156,16 @@ pub fn submit_admission(
                 unread_steered: true,
             }
             active[ai] = updated
-            turns = bump_turn_steered(turns, st.turn_id.clone())
+            turns = bump_turn_steered(turns, st.turn_id)
             outcome = .SteeredActiveTurn
             out_turn_id = .Some(st.turn_id.clone())
         } else {
             let qid = queue_id_seed.clone()
             let q = make_queue_item(
                 qid.clone(), auth.tenant_id.clone(), req.thread_id.clone(),
-                auth.user_id.clone(), req.text.clone(), req.attachment_ids.clone(),
-                next_queue_revision(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
-                next_queue_position(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                auth.user_id.clone(), req.text, req.attachment_ids.clone(),
+                next_queue_revision(queues, auth.tenant_id, req.thread_id),
+                next_queue_position(queues, auth.tenant_id, req.thread_id),
                 false, now_ms,
             )
             queues.push(q)
@@ -178,9 +178,9 @@ pub fn submit_admission(
             let qid = queue_id_seed.clone()
             let q = make_queue_item(
                 qid.clone(), auth.tenant_id.clone(), req.thread_id.clone(),
-                auth.user_id.clone(), req.text.clone(), req.attachment_ids.clone(),
-                next_queue_revision(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
-                next_queue_position(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                auth.user_id.clone(), req.text, req.attachment_ids.clone(),
+                next_queue_revision(queues, auth.tenant_id, req.thread_id),
+                next_queue_position(queues, auth.tenant_id, req.thread_id),
                 false, now_ms,
             )
             queues.push(q)
@@ -221,7 +221,7 @@ pub fn submit_admission(
         created_at_ms: now_ms,
     }
     admissions.push(rec.clone())
-    let rev = derive_revision(admissions.clone())
+    let rev = derive_revision(admissions)
     (admissions, turns, queues, active, make_admission_response(rec, rev))
 }
 
