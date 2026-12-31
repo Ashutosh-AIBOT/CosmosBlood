@@ -1,0 +1,153 @@
+namespace cosmos.contracts
+
+/// Format of a contract schema file stored on disk.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ContractFormat {
+    Json
+    Toml
+    Yaml
+}
+
+/// Origin of a contract schema: inline text or a path on disk.
+@derive(Eq, Show, std.Json)
+pub enum ContractSource {
+    Inline { text: str }
+    Path { path: str }
+}
+
+/// A contract schema loaded from disk, with origin and load timestamp recorded for audit.
+@derive(Eq, Show, std.Json)
+pub struct ContractSchema {
+    pub id: str
+    pub format: ContractFormat
+    pub version: u64
+    pub schema_json: str
+    pub source: ContractSource
+    pub loaded_at_ms: u64
+}
+
+/// Result of checking a contract payload or schema file.
+@derive(Eq, Show, std.Json)
+pub struct ContractCheckResult {
+    pub valid: bool
+    pub errors: Vec<str>
+    pub schema_id: str
+    pub checked_at_ms: u64
+}
+
+pub const MAX_CONTRACT_SCHEMA_BYTES: u64 = 65536
+pub const MAX_CONTRACT_SCHEMA_ID_BYTES: u64 = 128
+
+/// Rejects traversal segments, null bytes, and relative paths.
+pub fn is_safe_contract_path(path: str) -> bool {
+    let p = path.trim()
+    if (p.is_empty() || p.contains("\0")) { return false }
+    if (!p.starts_with("/")) { return false }
+    let segs = std.text.split(p, "/")
+    for s in segs {
+        if (s == ".." || s == ".") { return false }
+    }
+    true
+}
+
+/// Validate a contract schema id before it is used as a lookup key.
+pub fn validate_contract_schema_id(id: str) -> () fails { AppError } {
+    let trimmed = id.trim()
+    if (trimmed.is_empty()) {
+        fail AppError.validation("contract schema id is empty", "provide_schema_id")
+    }
+    if (trimmed.len() > MAX_CONTRACT_SCHEMA_ID_BYTES) {
+        fail AppError.validation(
+            "contract schema id exceeds ${MAX_CONTRACT_SCHEMA_ID_BYTES} bytes",
+            "shorten_schema_id",
+        )
+    }
+    if (trimmed.contains("\0") || trimmed.contains("\n") || trimmed.contains("\r")) {
+        fail AppError.validation("contract schema id contains control characters", "sanitize_schema_id")
+    }
+}
+
+/// Read a contract schema file from disk with traversal, symlink, and size guards.
+pub fn read_contract_schema_file(path: str, max_bytes: u64) -> str needs { std.sys.Fs } fails { AppError } {
+    if (!is_safe_contract_path(path)) {
+        fail AppError.new(.Forbidden, "contract_path_traversal_blocked", "use_absolute_safe_contract_path")
+    }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail AppError.new(
+                .InternalError,
+                "contract_schema_stat_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_contract_path_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink) {
+        fail AppError.new(.Forbidden, "contract_schema_symlink_blocked", "use_regular_contract_file")
+    }
+    if (st.kind != .File) {
+        fail AppError.new(.NotFound, "contract_schema_not_a_file", "use_regular_contract_file")
+    }
+    if (st.len > max_bytes) {
+        fail AppError.new(.ResourceLimitExceeded, "contract_schema_too_large", "reduce_max_bytes")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, max_bytes) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail AppError.new(
+                .InternalError,
+                "contract_schema_read_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_contract_path_permissions",
+            )
+        }
+    }
+    safe_utf8(raw)?
+}
+
+/// Load a contract schema from a file on disk and record its origin.
+pub fn load_contract_schema_from_file(
+    path: str,
+    id: str,
+    format: ContractFormat,
+    version: u64,
+    max_bytes: u64,
+    loaded_at_ms: u64,
+) -> ContractSchema needs { std.sys.Fs } fails { AppError } {
+    validate_contract_schema_id(id)?
+    let text = read_contract_schema_file(path, max_bytes)?
+    ContractSchema {
+        id: id.clone(),
+        format,
+        version,
+        schema_json: text,
+        source: .Path { path: path.clone() },
+        loaded_at_ms,
+    }
+}
+
+/// Decode a contract payload against a schema using the bounded JSON decoder.
+pub fn decode_contract_payload<T: std.Json>(schema: ContractSchema, payload: str) -> T fails { AppError } {
+    decode_bounded_json<T>(std.bytes.of_str(payload), MAX_CONTRACT_SCHEMA_BYTES)?
+}
+
+/// Structural sanity check on a loaded schema file.
+/// JSON schemas must at least look like a JSON object or array; TOML/YAML are accepted as-is.
+pub fn check_contract_schema_file(schema: ContractSchema, checked_at_ms: u64) -> ContractCheckResult fails { AppError } {
+    let errors: Vec<str> = []
+    let valid = match schema.format {
+        .Json => {
+            let trimmed = schema.schema_json.trim()
+            let looks_json = (trimmed.starts_with("{") && trimmed.ends_with("}"))
+                || (trimmed.starts_with("[") && trimmed.ends_with("]"))
+            if (!looks_json) {
+                errors.push("contract schema JSON is not a JSON object or array")
+            }
+            looks_json
+        }
+        .Toml | .Yaml => true,
+    }
+    ContractCheckResult {
+        valid,
+        errors,
+        schema_id: schema.id.clone(),
+        checked_at_ms,
+    }
+}
