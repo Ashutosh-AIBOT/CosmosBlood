@@ -83,7 +83,17 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, cosmos.repo.sqlit
                 .None => { std.sys.Stdio.eprintln("cosmos migrate: failed to open sqlite db"); 1u8 },
             }
         },
-        .Backup => { std.sys.Stdio.eprintln("cosmos backup: target data_dir=${data_dir} (snapshot driver pending)"); 0u8 },
+        .Backup => {
+            let backup_dir = env_or("COSMOS_BACKUP_DIR", std.path.join(data_dir.clone(), "backups"))
+            try { backup_sqlite_file(data_dir.clone(), backup_dir.clone())? } catch {
+                cosmos.contracts.AppError { message, .. } => {
+                    std.sys.Stdio.eprintln("cosmos backup: failed ${message}")
+                    return 1u8
+                },
+            }
+            print_line("{\"backup\":true,\"source\":\"${json_escape_cli(std.path.join(data_dir.clone(), "cosmos.db"))}\",\"dest\":\"${json_escape_cli(std.path.join(backup_dir.clone(), "cosmos.db.bak"))}\"}")
+            0u8
+        },
         .Serve => { std.sys.Stdio.eprintln("cosmos serve: run cosmos-server with COSMOS_BIND_HOST=${host} COSMOS_DATA_DIR=${data_dir}"); 0u8 },
     }
 }

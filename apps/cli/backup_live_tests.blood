@@ -1,0 +1,50 @@
+namespace cosmos.cli
+
+test "backup round-trip copies non-empty db atomically" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-backup-")?
+        defer { tmp.close() ?? () }
+        let data_dir = "${tmp.path()}/data"
+        let backup_dir = "${tmp.path()}/backup"
+        std.sys.Fs.make_dir_all(data_dir.clone())?
+        let db = std.path.join(data_dir.clone(), "cosmos.db")
+        std.sys.Fs.write(db.clone(), std.bytes.of_str("sqlite-content"))?
+
+        backup_sqlite_file(data_dir.clone(), backup_dir.clone())?
+
+        let dest = std.path.join(backup_dir.clone(), "cosmos.db.bak")
+        let exists = std.sys.Fs.exists(dest.clone()) catch { std.sys.IoError { .. } => false }
+        assert exists
+        let dest_bytes = std.sys.Fs.read_regular_bounded_nofollow(dest.clone(), 1048576u64)?
+        assert std.text.from_utf8_lossy(dest_bytes.view_of()) == "sqlite-content"
+    }
+}
+
+test "backup refuses missing source db" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-backup-miss-")?
+        defer { tmp.close() ?? () }
+        let data_dir = "${tmp.path()}/data"
+        let backup_dir = "${tmp.path()}/backup"
+        let refused = match (try { backup_sqlite_file(data_dir.clone(), backup_dir.clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .NotFound
+        }
+        assert refused
+    }
+}
+
+test "backup refuses traversal targets" {
+    provide { std.sys.Host } {
+        let refused_data = match (try { backup_sqlite_file("/data/../secret".clone(), "/tmp/backup".clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert refused_data
+        let refused_bak = match (try { backup_sqlite_file("/tmp/data".clone(), "/backup/../outside".clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert refused_bak
+    }
+}

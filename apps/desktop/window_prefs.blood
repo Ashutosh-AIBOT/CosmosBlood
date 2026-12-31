@@ -1,0 +1,74 @@
+namespace cosmos.desktop
+
+pub const WINDOW_PREFS_DIR: str = "window_prefs"
+pub const WINDOW_PREFS_MODE: u32 = 384u32
+pub const MAX_WINDOW_PREFS_BYTES: u64 = 65536u64
+
+fn prefs_path(state_root: str, key_ref: str) -> str fails { cosmos.contracts.AppError } {
+    if (!is_valid_keychain_ref(key_ref.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "invalid_keychain_ref", "use_valid_keychain_ref")
+    }
+    "${state_root.trim()}/${WINDOW_PREFS_DIR}/${key_ref.trim()}.json"
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "{}" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "prefs_stat_failed:${p}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "prefs_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_WINDOW_PREFS_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "prefs_read_failed:${p}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, WINDOW_PREFS_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "prefs_open_failed:${p}", "check_state_root_permissions") }
+    }
+    af.write_all(std.bytes.of_str(text).view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "prefs_write_failed:${p}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "prefs_commit_failed:${p}", "check_state_root_permissions") }
+    }
+}
+
+/// Atomically persist DesktopWindowState (size clamped to >= 1024x640) as JSON inside state_root.
+pub fn save_window_prefs(state_root: str, key_ref: str, state: DesktopWindowState) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = prefs_path(state_root, key_ref.clone())?
+    let (cw, ch) = clamp_window_size(state.width, state.height)
+    let clamped = DesktopWindowState {
+        width: cw,
+        height: ch,
+        maximized: state.maximized,
+        minimized: state.minimized,
+        closed: state.closed,
+    }
+    let dir = "${state_root.trim()}/${WINDOW_PREFS_DIR}"
+    let exists = std.sys.Fs.exists(dir.clone()) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir.clone()) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "prefs_dir_create_failed:${path}", "check_state_root_permissions") }
+        }
+    }
+    let payload = std.json.encode<DesktopWindowState>(clamped)
+    if (payload.len() > MAX_WINDOW_PREFS_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "prefs_payload_too_large", "reduce_state")
+    }
+    write_atomic(path, payload)?
+}
+
+/// Load DesktopWindowState from state_root. Returns None when no prefs file exists.
+pub fn load_window_prefs(state_root: str, key_ref: str) -> Option<DesktopWindowState> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = prefs_path(state_root, key_ref.clone())?
+    let raw = read_bounded(path)?
+    let trimmed = raw.trim()
+    if (trimmed.is_empty() || trimmed == "{}") { return .None }
+    let parsed = std.json.decode<DesktopWindowState>(trimmed) catch { _ => return .None }
+    .Some(parsed)
+}
