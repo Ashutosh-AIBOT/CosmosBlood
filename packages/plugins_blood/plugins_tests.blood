@@ -1,0 +1,47 @@
+namespace cosmos.plugins_blood
+
+test "plugin_definition has correct defaults" {
+    let p = plugin_definition()
+    assert p.id == ""
+    assert p.name == ""
+    assert p.version == "0.1.0"
+    assert p.publisher == ""
+    assert p.capabilities.len() == 0u64
+    assert p.is_enabled == false
+    assert plugin_definition_description() == "Plugin definition: Plugin metadata and configuration."
+}
+
+test "plugin_host has correct defaults" {
+    let h = plugin_host()
+    assert h.id == "default-host"
+    assert h.name == "agent-plugin-host"
+    assert h.pid == 0u64
+    assert h.is_healthy == false
+    assert h.plugins_loaded.len() == 0u64
+    assert plugin_host_description() == "Plugin host: Host process for plugin execution."
+}
+
+test "plugins_registry has correct defaults" {
+    let r = plugins_registry()
+    assert r.definitions.len() == 0u64
+    assert r.hosts.len() == 1u64
+    assert r.total_plugins == 0u64
+    assert plugins_registry_description() == "Plugins registry: Combined plugin definitions and hosts."
+}
+
+test "register_plugin adds definition and increments count" {
+    let reg = plugins_registry()
+    let definition = PluginDefinition {
+        id: "plugin-1".clone(),
+        name: "Test Plugin".clone(),
+        version: "1.0.0".clone(),
+        publisher: "cosmos".clone(),
+        capabilities: ["read".clone(), "write".clone()],
+        is_enabled: true,
+    }
+    let reg2 = register_plugin(reg, definition)
+    assert reg2.definitions.len() == 1u64
+    assert reg2.total_plugins == 1u64
+    assert reg2.definitions[0].name == "Test Plugin"
+    assert reg2.definitions[0].is_enabled == true
+}
