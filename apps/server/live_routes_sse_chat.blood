@@ -1,0 +1,53 @@
+namespace cosmos.server
+
+@derive(Eq, Show, std.Json)
+pub struct SseChatDelta {
+    pub thread_id: str
+    pub turn_id: str
+    pub delta: str
+    pub done: bool
+}
+
+pub struct SseStream {
+    pub thread_id: str
+    pub turn_id: str
+}
+
+pub fn sse_stream_new(move thread_id: str, move turn_id: str) -> SseStream {
+    SseStream { thread_id, turn_id }
+}
+
+pub fn sse_stream_send(move stream: SseStream, move delta: str) -> str {
+    let event = SseChatDelta { thread_id: stream.thread_id, turn_id: stream.turn_id, delta, done: false }
+    let json = std.json.encode<SseChatDelta>(event)
+    "data: ${json}\n\n"
+}
+
+pub fn sse_stream_close(move stream: SseStream) -> str {
+    let event = SseChatDelta { thread_id: stream.thread_id, turn_id: stream.turn_id, delta: "".clone(), done: true }
+    let json = std.json.encode<SseChatDelta>(event)
+    "data: ${json}\n\n"
+}
+
+pub fn sse_stream_is_closed(stream: SseStream) -> bool {
+    sse_delta_is_empty(stream)
+}
+
+fn sse_delta_is_empty(stream: SseStream) -> bool {
+    stream.thread_id.is_empty() && stream.turn_id.is_empty()
+}
+
+pub fn handle_sse_chat_delta(
+    state_root: str,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Net }
+{
+    let entries = try {
+        cosmos.modules.costs.read_cost_entries(state_root, thread_id.clone(), thread_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+    HttpReply { status: 200u16, content_type: "text/event-stream", body, set_cookie: .None }
+}

@@ -7,7 +7,7 @@ fn serve_once_live(
     db_ok: bool,
     secure_cookie: bool,
 ) -> bool
-    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let accepted: Option<std.os.Fd> = try { .Some(std.os.accept(listener)?) } catch { std.os.Errno { .. } => .None }
     match (accepted) {
@@ -20,10 +20,28 @@ fn serve_once_live(
                     let reply = if (req.method == "GET") {
                         match try_serve_static(web_dist, p) {
                             .Some(static_reply) => static_reply,
-                            .None => dispatch_live(req, db, db_ok, secure_cookie),
+                            .None => {
+                                match dispatch_live(req, db, db_ok, secure_cookie) {
+                                    .Some(r) => r,
+                                    .None => {
+                                        match dispatch_live_ext(req, db, db_ok, secure_cookie) {
+                                            .Some(r) => r,
+                                            .None => HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None },
+                                        }
+                                    }
+                                }
+                            }
                         }
                     } else {
-                        dispatch_live(req, db, db_ok, secure_cookie)
+                        match dispatch_live(req, db, db_ok, secure_cookie) {
+                            .Some(r) => r,
+                            .None => {
+                                match dispatch_live_ext(req, db, db_ok, secure_cookie) {
+                                    .Some(r) => r,
+                                    .None => HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None },
+                                }
+                            }
+                        }
                     }
                     send_all(client, http_response(reply))
                 },

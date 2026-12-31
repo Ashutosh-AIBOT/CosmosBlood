@@ -163,10 +163,15 @@ test "dispatch malformed login json returns 400 not 500" {
                             headers: [],
                             body: "{broken",
                         }
-                        let reply = dispatch_live(req, db, false, false)
-                        assert reply.status == 400u16
-                        assert reply.content_type == "application/json"
-                        assert reply.body.contains("\"error\":\"email_or_identifier_required\"")
+                        let reply_opt = dispatch_live(req, db, false, false)
+                        match (reply_opt) {
+                            .Some(reply) => {
+                                assert reply.status == 400u16
+                                assert reply.content_type == "application/json"
+                                assert reply.body.contains("\"error\":\"email_or_identifier_required\"")
+                            },
+                            .None => assert false,
+                        }
                     }
                 }
             }
