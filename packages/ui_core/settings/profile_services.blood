@@ -1,0 +1,38 @@
+namespace cosmos.ui_core.settings
+
+/// Settings 01 (Profile & Security) & 02 (Services & Connectors).
+@derive(Eq, Show, std.Json)
+pub struct ProfileSettings {
+    pub display_name: str = ""
+    pub life_goal: str = ""
+    pub active_session_count: u32 = 1u32
+    pub require_password_for_elevation: bool = true
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ConnectorKind {
+    Slack,
+    Google,
+    WhatsApp,
+    GitHub,
+    ComputerUse,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ServiceConnectorState {
+    pub kind: ConnectorKind
+    pub connected: bool = false
+    pub read_only: bool = true
+    pub label: str = ""
+}
+
+pub fn validate_profile(p: ProfileSettings) -> () fails { cosmos.contracts.AppError } {
+    if (p.display_name.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "profile_name_required", "enter_display_name")
+    }
+    ()
+}
+
+pub fn toggle_connector(entry: ServiceConnectorState, connected: bool) -> ServiceConnectorState {
+    ServiceConnectorState { connected, ..entry.clone() }
+}

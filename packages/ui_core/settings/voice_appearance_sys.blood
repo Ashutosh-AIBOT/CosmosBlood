@@ -1,0 +1,71 @@
+namespace cosmos.ui_core.settings
+
+/// Settings 14 (Voice), 15 (Harness-Grade Appearance), 16 (About), 17 (System & Maintenance).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ThemeMode {
+    Dark,
+    Light,
+    System,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum RadiusPreset {
+    Sharp,
+    Soft,
+    Rounded,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AppearanceSettings {
+    pub theme: ThemeMode = .Dark
+    pub preset_id: str = "cosmos-dark"
+    pub ui_font: str = "Inter"
+    pub response_font: str = "Inter"
+    pub mono_font: str = "JetBrains Mono"
+    pub ui_scale_pct: u16 = 100u16
+    pub code_size_px: u8 = 13u8
+    pub radius: RadiusPreset = .Soft
+    pub reduced_motion: bool = false
+    pub high_contrast: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceSettings {
+    pub enabled: bool = true
+    pub language: str = "en"
+    pub dictation_hotkey: str = "Ctrl+Shift+Space"
+    pub offline_mode: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AboutInfo {
+    pub app_name: str = "Cosmos"
+    pub version: str = "0.1.0"
+    pub engine: str = "Blood v0.0.27"
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SystemMaintenanceSettings {
+    pub log_max_bytes: u64 = 2_097_152
+    pub auto_prune_cache: bool = true
+}
+
+pub fn clamp_ui_scale_pct(pct: u16) -> u16 {
+    if (pct < 75u16) { 75u16 }
+    else if (pct > 150u16) { 150u16 }
+    else { pct }
+}
+
+pub fn clamp_code_size_px(px: u8) -> u8 {
+    if (px < 10u8) { 10u8 }
+    else if (px > 20u8) { 20u8 }
+    else { px }
+}
+
+pub fn radius_px(r: RadiusPreset) -> u8 {
+    match r {
+        .Sharp => 2u8
+        .Soft => 8u8
+        .Rounded => 14u8
+    }
+}
