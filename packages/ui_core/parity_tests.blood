@@ -1,0 +1,138 @@
+namespace cosmos.ui_core
+
+test "17 canonical settings section ids have zero duplicates" {
+    let ids = cosmos.ui_core.settings.all_settings_section_ids()
+    assert ids.len() == 17u64
+
+    let expected: Vec<str> = [
+        "profile",
+        "services",
+        "ai-accounts",
+        "browser",
+        "mcp-servers",
+        "plugins-skills",
+        "secrets",
+        "users-access",
+        "connected-servers",
+        "remote-control",
+        "costs",
+        "notifications",
+        "chat",
+        "voice",
+        "appearance",
+        "about",
+        "system-maintenance",
+    ]
+    assert expected.len() == 17u64
+    for i in 0..ids.len() {
+        assert ids[i] == expected[i]
+    }
+
+    // No duplicate Settings mode IDs are allowed.
+    for i in 0..ids.len() {
+        for j in 0..ids.len() {
+            if (i < j) {
+                assert ids[i] != ids[j]
+            }
+        }
+    }
+
+    let sections = cosmos.contracts.all_settings_sections()
+    assert sections.len() == 17u64
+    for i in 0..sections.len() {
+        for j in 0..sections.len() {
+            if (i < j) {
+                assert sections[i] != sections[j]
+            }
+        }
+    }
+
+    let resolved_ids: Vec<str> = []
+    for s in sections {
+        let slug = cosmos.ui_core.settings.settings_section_id(s)
+        assert cosmos.ui_core.settings.settings_section_from_id(slug) == .Some(s)
+        resolved_ids.push(slug)
+    }
+    assert resolved_ids.len() == 17u64
+    for i in 0..resolved_ids.len() {
+        assert resolved_ids[i] == ids[i]
+    }
+
+    assert cosmos.ui_core.settings.settings_section_from_id("  appearance  ") == .Some(.Appearance)
+    assert cosmos.ui_core.settings.settings_section_from_id("secrets") == .Some(.Secrets)
+    assert cosmos.ui_core.settings.settings_section_from_id("costs") == .Some(.Costs)
+    assert cosmos.ui_core.settings.settings_section_from_id("unknown-section") is .None
+    assert cosmos.ui_core.settings.settings_section_from_id("") is .None
+}
+
+test "account accents round-trip every variant with safe fallback" {
+    let accents: Vec<UiAccountAccent> = [
+        .Neutral,
+        .Clay,
+        .Blue,
+        .Moss,
+        .Amber,
+        .Coral,
+    ]
+    assert accents.len() == 6u64
+    for a in accents {
+        assert accent_from_hex(accent_to_hex(a)) == a
+    }
+    assert accent_to_hex(.Neutral) == "#8a8a8e"
+    assert accent_from_hex("  #C47D5A  ") == .Clay
+    assert accent_from_hex("not-a-hex") == .Neutral
+    assert accent_from_hex("#12345") == .Neutral
+    assert accent_from_hex("#zzzzzz") == .Neutral
+    assert accent_from_hex("") == .Neutral
+}
+
+test "mcp navbar badge reflects view/use mode, pending, and visibility" {
+    // read_only = true maps to view mode with zero pending approvals.
+    let view_idle = build_mcp_navbar_badge(0u32, 0u32, true)
+    assert view_idle.visible
+    assert view_idle.read_only_mode
+    assert view_idle.connected_clients == 0u32
+    assert view_idle.pending_approvals == 0u32
+
+    // read_only = false maps to use mode with pending approvals.
+    let use_pending = build_mcp_navbar_badge(2u32, 4u32, false)
+    assert use_pending.visible
+    assert !use_pending.read_only_mode
+    assert use_pending.connected_clients == 2u32
+    assert use_pending.pending_approvals == 4u32
+
+    let view_pending = build_mcp_navbar_badge(1u32, 1u32, true)
+    assert view_pending.visible
+    assert view_pending.read_only_mode
+    assert view_pending.pending_approvals > 0u32
+
+    let default_badge = McpNavbarBadge {}
+    assert default_badge.visible
+
+    let hidden_badge = McpNavbarBadge { visible: false }
+    assert !hidden_badge.visible
+}
+
+test "launch composer rejects empty and whitespace drafts" {
+    let c = new_launch_composer()
+    assert c.draft_text == ""
+    assert !c.can_submit
+    assert c.starter_prompts_visible
+
+    update_composer_draft(mut c, "")
+    assert !c.can_submit
+    assert c.starter_prompts_visible
+
+    update_composer_draft(mut c, "   \t\n  ")
+    assert !c.can_submit
+    assert c.starter_prompts_visible
+
+    update_composer_draft(mut c, "  protect family  ")
+    assert c.can_submit
+    assert !c.starter_prompts_visible
+    assert c.draft_text == "  protect family  "
+
+    update_composer_draft(mut c, " \n ")
+    assert !c.can_submit
+    assert c.starter_prompts_visible
+}
