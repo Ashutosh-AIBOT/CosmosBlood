@@ -1,0 +1,33 @@
+namespace cosmos.ui_core
+
+/// Shared bidirectional account accent color contract (Settings <-> Composer).
+@derive(Copy, Eq, Show, std.Json)
+pub enum UiAccountAccent {
+    Neutral,
+    Clay,
+    Blue,
+    Moss,
+    Amber,
+    Coral,
+}
+
+pub fn accent_to_hex(a: UiAccountAccent) -> str {
+    match a {
+        .Neutral => "#8a8a8e",
+        .Clay => "#c47d5a",
+        .Blue => "#4a8fe7",
+        .Moss => "#5fa06e",
+        .Amber => "#d99b26",
+        .Coral => "#e0625e",
+    }
+}
+
+pub fn accent_from_hex(hex: str) -> UiAccountAccent {
+    let h = hex.trim().lower()
+    if (h == "#c47d5a") { return .Clay }
+    if (h == "#4a8fe7") { return .Blue }
+    if (h == "#5fa06e") { return .Moss }
+    if (h == "#d99b26") { return .Amber }
+    if (h == "#e0625e") { return .Coral }
+    .Neutral
+}

@@ -1,0 +1,77 @@
+namespace cosmos.mcp.controller
+
+test "external mcp grants enforce view/use toggle and revoke" {
+    let g0 = ExternalMcpGrant { token_id: "tok-1", tenant_id: "t1", scope_id: "s1", mode: .View }
+    assert !can_mutate(g0.clone())
+
+    let g1 = set_access_mode(g0, .Use)?
+    assert can_mutate(g1.clone())
+    assert build_http_snippet(.Claude, "https://cosmos.local/mcp", .Use) ==
+        "cosmos-mcp connect --client claude --transport http --url https://cosmos.local/mcp --mode use"
+
+    let g2 = revoke_grant(g1)
+    assert !can_mutate(g2.clone())
+    let revoked_err = match (try { set_access_mode(g2, .View)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Conflict
+    }
+    assert revoked_err
+}
+
+test "approval queue tracks pending count and resolves once" {
+    let q0: Vec<ApprovalRequest> = []
+    let q1 = enqueue_approval(q0, ApprovalRequest { id: "a1", token_id: "tok-1", scope_id: "s1", tool_name: "git.push" })?
+    let q2 = enqueue_approval(q1, ApprovalRequest { id: "a2", token_id: "tok-1", scope_id: "s2", tool_name: "fs.write" })?
+    assert pending_count(q2.clone(), "s1") == 1u32
+    assert pending_count(q2.clone(), "s2") == 1u32
+
+    let (q3, updated) = resolve_approval(q2, "a1", .Approved)
+    assert updated
+    assert pending_count(q3.clone(), "s1") == 0u32
+
+    let (_, second) = resolve_approval(q3, "a1", .Denied)
+    assert !second
+}
+
+test "mcp gateway isolates tenants and blocks unsafe endpoints" {
+    let s1 = cosmos.mcp.gateway.McpServerEntry {
+        id: "m1",
+        tenant_id: "t1",
+        scope_id: "s1",
+        name: "Local Docs",
+        transport: .HttpSse,
+        endpoint: "https://mcp.example.com/sse",
+    }
+    let s2 = cosmos.mcp.gateway.McpServerEntry {
+        id: "m2",
+        tenant_id: "t2",
+        scope_id: "s1",
+        name: "Other Tenant",
+        transport: .Stdio,
+        endpoint: "cosmos-mcp-bin",
+    }
+    let c1 = cosmos.mcp.gateway.register_server([], s1)?
+    let c2 = cosmos.mcp.gateway.register_server(c1, s2)?
+    assert cosmos.mcp.gateway.list_visible_servers(c2.clone(), "t1", "s1").len() == 1
+
+    let bad = cosmos.mcp.gateway.McpServerEntry {
+        id: "m3",
+        tenant_id: "t1",
+        scope_id: "s1",
+        name: "Meta",
+        transport: .HttpSse,
+        endpoint: "http://169.254.169.254/latest",
+    }
+    let blocked = match (try { cosmos.mcp.gateway.register_server(c2.clone(), bad)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert blocked
+
+    let (c3, toggled) = cosmos.mcp.gateway.set_server_enabled(c2, "t1", "m1", false)
+    assert toggled
+    assert !c3[0].enabled
+    let (c4, removed) = cosmos.mcp.gateway.remove_server(c3, "t1", "m1")
+    assert removed
+    assert c4.len() == 1
+}

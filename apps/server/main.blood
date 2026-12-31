@@ -1,0 +1,193 @@
+namespace cosmos.server
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback
+}
+
+fn parse_port_or(text: str, fallback: u64) -> u64 {
+    try {
+        std.num.parse_u64(text.trim())?
+    } catch {
+        std.Malformed { .. } => fallback,
+        std.Overflow {} => fallback,
+    }
+}
+
+fn read_stream(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let buf = [0u8; 4096]
+    let got: u64 = try {
+        std.os.recv(fd, mut buf)?
+    } catch {
+        std.os.Errno { .. } => 0u64,
+    }
+    if (got == 0u64) { return "".clone() }
+    let out = std.bytes.Bytes.with_capacity(got)
+    for i in 0..got {
+        out.push_byte(buf[i])
+    }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+fn send_all(fd: std.os.Fd, text: str) -> bool needs { std.os.Libc } {
+    let out = std.bytes.of_str(text)
+    let sent: u64 = 0u64
+    let ok = true
+    while (sent < out.len() && ok) {
+        let rest = out.view_of()[sent..out.len()]
+        let n: u64 = try {
+            std.os.send(fd, rest)?
+        } catch {
+            std.os.Errno { .. } => 0u64,
+        }
+        if (n == 0u64) { ok = false } else { sent = sent + n }
+    }
+    ok && sent == out.len()
+}
+
+fn http_response(reply: HttpReply) -> str {
+    let reason = if (reply.status == 200u16) { "OK" }
+        else if (reply.status == 404u16) { "Not Found" }
+        else if (reply.status == 405u16) { "Method Not Allowed" }
+        else { "OK" }
+    "HTTP/1.1 ${reply.status} ${reason}\r\nContent-Type: ${reply.content_type}\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n${reply.body}"
+}
+
+fn parse_head(raw: str) -> Option<std.text.Pair> {
+    let line_end = try {
+        std.text.find(raw, "\r\n")?
+    } catch {
+        std.NotFound {} => return .None,
+    }
+    let line = raw[0u64..line_end].clone()
+    let parts = std.text.split(line, " ")
+    if (parts.len() < 2u64) { return .None }
+    .Some(std.text.Pair { before: parts[0].clone(), after: parts[1].clone() })
+}
+
+fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc, std.sys.Net } {
+    let accepted: Option<std.os.Fd> = try {
+        .Some(std.os.accept(listener)?)
+    } catch {
+        std.os.Errno { .. } => .None,
+    }
+    match (accepted) {
+        .None => false,
+        .Some(client) => {
+            let raw = read_stream(client)
+            let _handled = match (parse_head(raw)) {
+                .Some(req) => {
+                    let reply = dispatch_http_request(req.before, req.after)
+                    let resp = http_response(reply)
+                    send_all(client, resp)
+                },
+                .None => false,
+            }
+            std.os.close_quiet(move client)
+            true
+        },
+    }
+}
+
+/// Live pure-Blood `cosmos-server` entrypoint.
+/// Binds a real TCP listener and serves HTTP/1.1 requests via `dispatch_http_request`.
+pub fn main() -> u8
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+{
+    std.sys.Process.ignore_sigpipe()
+    let host = env_or("COSMOS_BIND_HOST", env_or("COSMOS_HOST", "127.0.0.1"))
+    let port = parse_port_or(env_or("COSMOS_PORT", "0"), 0u64)
+    let data_dir = env_or("COSMOS_DATA_DIR", ".cosmos-data")
+    let state_root = env_or("COSMOS_STATE_ROOT", data_dir.clone())
+    let cfg = ServerBindConfig { host: host.clone(), port: port.to_u16(), data_dir, state_root, web_dist_dir: std.sys.Env.var("COSMOS_WEB_DIST"), mcp_bridge_bin: std.sys.Env.var("COSMOS_MCP_BRIDGE_BIN") }
+    if (!validate_bind(cfg.clone())) {
+        std.sys.Stdio.eprintln("cosmos-server: invalid bind configuration")
+        return 1u8
+    }
+    let addr = try {
+        std.sys.SocketAddr.parse("${cfg.host}:${cfg.port}")?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("cosmos-server: invalid bind address")
+            return 1u8
+        },
+    }
+    let listener = try {
+        std.os.tcp_listen_with(addr, std.sys.ListenOptions {})?
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("cosmos-server: listen failed")
+            return 1u8
+        },
+    }
+    let _set_nb = try { std.os.set_nonblocking(listener)?; true } catch { e => { std.os.close_quiet(move listener); std.sys.Stdio.eprintln("cosmos-server: nonblocking failed"); return 1u8 } }
+    let poll = try {
+        std.sys.Poll.open()?
+    } catch {
+        e => {
+            std.os.close_quiet(move listener)
+            std.sys.Stdio.eprintln("cosmos-server: poll open failed")
+            return 1u8
+        },
+    }
+    let signals = try {
+        std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term].to_vec())?
+    } catch {
+        e => {
+            std.sys.Poll.close(mut poll) ?? ()
+            std.os.close_quiet(move listener)
+            std.sys.Stdio.eprintln("cosmos-server: signals open failed")
+            return 1u8
+        },
+    }
+    let sig_fd = match (std.sys.Signals.poll_fd(signals)) {
+        .Some(fd) => std.os.BorrowedFd.raw_fd(fd),
+        .None => -1i32,
+    }
+    let listener_fd = std.os.BorrowedFd.raw_fd(std.os.Fd.borrow(listener))
+    let _ = try { std.sys.Poll.register(mut poll, listener_fd, std.sys.Token { raw: LISTENER_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => false }
+    if (sig_fd >= 0i32) {
+        let _ = try { std.sys.Poll.register(mut poll, sig_fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => false }
+    }
+    let state = transition_server_state(.Booting, .Ready) ?? .Booting
+    std.sys.Stdio.eprintln("COSMOS_SERVER_URL=http://${cfg.host}:${cfg.port}")
+    let ready = Vec.with_capacity(std.sys.POLL_BATCH)
+    let draining = false
+    loop {
+        let wait_err: Option<std.sys.IoError> = try {
+            let _ = std.sys.Poll.wait(mut poll, mut ready, .Some(200000000u64))?
+            .None
+        } catch {
+            err => .Some(err),
+        }
+        if (wait_err is .Some(_)) { break }
+        for i in 0..ready.len() {
+            let ev = ready[i]
+            if (ev.token.raw == SIGNAL_TOKEN) {
+                loop {
+                    let sig = std.sys.Signals.try_recv(signals) ?? std.Option.None
+                    match (sig) {
+                        .Some(_) => { draining = true; continue }
+                        .None => break,
+                    }
+                }
+            } else if (ev.token.raw == LISTENER_TOKEN) {
+                let keep_accepting = !draining
+                while (keep_accepting) {
+                    let did = serve_once(listener)
+                    if (!did) { keep_accepting = false }
+                }
+            }
+        }
+        if (draining) { break }
+    }
+    let _ = transition_server_state(state, .Draining) ?? .Draining
+    std.sys.Signals.close(move signals) ?? ()
+    std.sys.Poll.close(mut poll) ?? ()
+    std.os.close_quiet(move listener)
+    let _ = transition_server_state(.Draining, .Stopped) ?? .Stopped
+    std.sys.Stdio.eprintln("cosmos-server: drained cleanly")
+    0u8
+}
+
+pub const LISTENER_TOKEN: u64 = 9223372036854775808
+pub const SIGNAL_TOKEN: u64 = 9223372036854775807

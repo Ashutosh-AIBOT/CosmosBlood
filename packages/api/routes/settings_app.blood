@@ -1,0 +1,93 @@
+namespace cosmos.api.routes
+
+pub const SETTINGS_NAV_MIN_PX: u16 = 180u16
+pub const SETTINGS_NAV_MAX_PX: u16 = 360u16
+pub const SIDEBAR_MIN_PX: u16 = 220u16
+pub const SIDEBAR_MAX_PX: u16 = 360u16
+
+@derive(Eq, Show, std.Json)
+pub struct AppShellSettings {
+    pub tenant_id: str
+    pub user_id: str
+    pub default_mode: str = "advanced"
+    pub settings_nav_width_px: u16 = 224u16
+    pub sidebar_width_px: u16 = 260u16
+    pub sidebar_mode: str = "fixed"
+    pub revision: u64 = 1
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AppShellSettingsPatch {
+    pub default_mode: Option<str> = .None
+    pub settings_nav_width_px: Option<u16> = .None
+    pub sidebar_width_px: Option<u16> = .None
+    pub sidebar_mode: Option<str> = .None
+    pub expected_revision: u64
+}
+
+pub fn default_app_settings(tenant_id: str, user_id: str) -> AppShellSettings {
+    AppShellSettings {
+        tenant_id: tenant_id.clone(),
+        user_id: user_id.clone(),
+    }
+}
+
+pub fn update_app_settings(
+    auth: cosmos.repo.AuthContext,
+    current: AppShellSettings,
+    patch: AppShellSettingsPatch,
+) -> AppShellSettings fails { cosmos.contracts.AppError } {
+    if (auth.tenant_id != current.tenant_id || auth.user_id != current.user_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "settings_owner_mismatch", "use_own_account")
+    }
+    if (patch.expected_revision != current.revision) {
+        fail cosmos.contracts.AppError.new(.Conflict, "settings_revision_conflict", "reload_settings")
+    }
+    let next_mode = match patch.default_mode {
+        .Some(m) => {
+            let norm = std.text.ascii_lower_str(m.trim())
+            if (norm != "advanced" && norm != "profile" && norm != "ai") {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_default_mode", "use_advanced_profile_or_ai")
+            }
+            norm
+        }
+        .None => current.default_mode.clone()
+    }
+    let next_nav = match patch.settings_nav_width_px {
+        .Some(w) => {
+            if (w < SETTINGS_NAV_MIN_PX || w > SETTINGS_NAV_MAX_PX) {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "settings_nav_width_out_of_range", "use_180_to_360")
+            }
+            w
+        }
+        .None => current.settings_nav_width_px
+    }
+    let next_sidebar = match patch.sidebar_width_px {
+        .Some(w) => {
+            if (w < SIDEBAR_MIN_PX || w > SIDEBAR_MAX_PX) {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "sidebar_width_out_of_range", "use_220_to_360")
+            }
+            w
+        }
+        .None => current.sidebar_width_px
+    }
+    let next_s_mode = match patch.sidebar_mode {
+        .Some(sm) => {
+            let norm = std.text.ascii_lower_str(sm.trim())
+            if (norm != "fixed" && norm != "auto-hide") {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_sidebar_mode", "use_fixed_or_auto_hide")
+            }
+            norm
+        }
+        .None => current.sidebar_mode.clone()
+    }
+    AppShellSettings {
+        tenant_id: current.tenant_id.clone(),
+        user_id: current.user_id.clone(),
+        default_mode: next_mode,
+        settings_nav_width_px: next_nav,
+        sidebar_width_px: next_sidebar,
+        sidebar_mode: next_s_mode,
+        revision: current.revision + 1,
+    }
+}

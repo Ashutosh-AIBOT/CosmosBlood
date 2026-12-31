@@ -1,0 +1,83 @@
+namespace cosmos.modules
+
+test "work journal validates day cap folds summary and skips torn jsonl" {
+    assert cosmos.modules.reports.is_valid_day("2026-12-31")
+    assert !cosmos.modules.reports.is_valid_day("../../etc/p")
+
+    let j = cosmos.modules.reports.new_work_journal()
+    let ev1 = cosmos.modules.reports.WorkEvent {
+        id: "e1", scope_id: "s1", card_id: "c1", source: "cli",
+        kind: "task", status: "done", title: "Ship PR 64",
+        timestamp_ms: 100, day: "2026-12-31",
+    }
+    assert j.record(ev1)
+    let sum = j.fold_day("2026-12-31")
+    assert sum.events == 1
+    assert sum.tasks_done == 1
+    assert j.events.len() == 0u64
+
+    let valid = cosmos.modules.reports.count_valid_jsonl_lines("{\"a\":1}\n{\"b\":2}\n{\"torn")
+    assert valid == 2
+}
+
+test "knowledge desk enforces person id dedup and retention windows" {
+    assert cosmos.modules.knowledge.is_valid_person_id("ashutosh-1")
+    assert !cosmos.modules.knowledge.is_valid_person_id("../admin")
+
+    let store = cosmos.modules.knowledge.new_desk_store()
+    let old_news = cosmos.modules.knowledge.DeskItem {
+        id: "n1", scope_id: "s1", person_id: "ashutosh-1",
+        kind: .News, age_days: 15, title: "Blood release update",
+        summary: "details", score: 10, trust: "external-scraped",
+    }
+    let old_crit = cosmos.modules.knowledge.DeskItem {
+        id: "c1", scope_id: "s1", person_id: "ashutosh-1",
+        kind: .Critical, age_days: 30, title: "Blood safety invariant",
+        summary: "details", score: 50, trust: "operator",
+    }
+    assert store.add_item(old_news.clone())
+    assert !store.add_item(old_news)
+    assert store.duplicates_skipped == 1
+    assert store.add_item(old_crit)
+
+    let rel = store.relevant("blood", 5u64)
+    assert rel.len() == 1u64
+    assert rel[0].id == "c1"
+}
+
+test "teams enforce last owner guard overview rbac and invite state" {
+    assert cosmos.modules.teams.role_can_view_overview(.Owner)
+    assert cosmos.modules.teams.role_can_view_overview(.Admin)
+    assert !cosmos.modules.teams.role_can_view_overview(.Member)
+
+    let team = cosmos.modules.teams.CompanyTeam {
+        id: "t1", tenant_id: "tn1", name: "Core",
+        members: [cosmos.modules.teams.TeamMember { user_id: "u1", role: .Owner }],
+    }
+    assert !team.remove_member("u1")
+
+    let inv = cosmos.modules.teams.ProjectInvite {
+        id: "i1", project_id: "p1", invitee_user_id: "u2", status: .Pending,
+    }
+    assert cosmos.modules.teams.respond_invite(mut inv, true)
+    assert !cosmos.modules.teams.respond_invite(mut inv, false)
+}
+
+test "cost ledger separates shadow cost redacts private labels and escapes csv" {
+    let e1 = cosmos.modules.costs.CostEntry {
+        id: "k1", scope_id: "s1", project_label: "Secret",
+        owner_user_id: "u1", provider: "openai", model_id: "m1",
+        total_cost_microusd: 1500000, source: .Provider, billing: .ApiKey,
+    }
+    let e2 = cosmos.modules.costs.CostEntry {
+        id: "k2", scope_id: "s1", project_label: "Sub",
+        owner_user_id: "u1", provider: "kilo", model_id: "glyph",
+        total_cost_microusd: 500000, source: .Estimated, billing: .Subscription,
+    }
+    let totals = cosmos.modules.costs.compute_cost_totals([e1.clone(), e2])
+    assert totals.metered_api_microusd == 1500000
+    assert totals.shadow_subscription_microusd == 500000
+    assert cosmos.modules.costs.redact_project_for_viewer(e1.clone(), "u2", false) == "[Private Project]"
+    assert cosmos.modules.costs.redact_project_for_viewer(e1, "u2", true) == "Secret"
+    assert cosmos.modules.costs.csv_escape_safe("=SUM(A1)") == "\"'=SUM(A1)\""
+}

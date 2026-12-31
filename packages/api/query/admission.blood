@@ -1,0 +1,244 @@
+namespace cosmos.api.query
+
+@derive(Copy, Eq, Show)
+pub enum TurnStatus {
+    Queued,
+    Running,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+@derive(Eq, Show)
+pub struct AdmissionRecord {
+    pub request_id: str
+    pub tenant_id: str
+    pub thread_id: str
+    pub turn_id: Option<str>
+    pub queue_item_id: Option<str>
+    pub outcome: cosmos.contracts.AdmissionOutcome
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show)
+pub struct TurnRecord {
+    pub id: str
+    pub tenant_id: str
+    pub thread_id: str
+    pub status: TurnStatus
+    pub steered_count: u64
+    pub started_at_ms: u64
+    pub finished_at_ms: Option<u64>
+}
+
+pub fn TurnStatus.wire_name(s: TurnStatus) -> str {
+    match s {
+        .Queued => "queued"
+        .Running => "running"
+        .Completed => "completed"
+        .Interrupted => "interrupted"
+        .Failed => "failed"
+    }
+}
+
+pub fn admission_outcome_wire(o: cosmos.contracts.AdmissionOutcome) -> str {
+    match o {
+        .StartedTurn => "started_turn"
+        .SteeredActiveTurn => "steered_active_turn"
+        .Enqueued => "enqueued"
+        .Deduplicated => "deduplicated"
+    }
+}
+
+pub fn validate_request_id(request_id: str) -> str fails { cosmos.contracts.AppError } {
+    let rid = request_id.trim()
+    if (rid.is_empty()) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "idempotency_key_required",
+            "provide_idempotency_key",
+        )
+    }
+    rid
+}
+
+pub fn validate_submit_request(
+    auth: cosmos.repo.AuthContext,
+    move req: cosmos.contracts.QuerySubmitRequest,
+) -> cosmos.contracts.QuerySubmitRequest fails { cosmos.contracts.AppError } {
+    cosmos.repo.assert_authenticated(auth) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    if (req.thread_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("thread_id_required", "provide_thread_id")
+    }
+    let text_empty = req.text.trim().is_empty()
+    if (text_empty && req.attachment_ids.len() == 0) {
+        fail cosmos.contracts.AppError.validation("prompt_or_attachment_required", "provide_prompt_or_attachment")
+    }
+    req
+}
+
+pub fn derive_revision(existing: Vec<AdmissionRecord>) -> u64 {
+    existing.len()
+}
+
+pub fn make_admission_response(rec: AdmissionRecord, revision: u64) -> cosmos.contracts.QueryAdmissionResponse {
+    cosmos.contracts.QueryAdmissionResponse {
+        request_id: rec.request_id.clone(),
+        thread_id: rec.thread_id.clone(),
+        turn_id: rec.turn_id.clone(),
+        queue_item_id: rec.queue_item_id.clone(),
+        outcome: rec.outcome,
+        revision,
+    }
+}
+
+pub fn submit_admission(
+    move admissions: Vec<AdmissionRecord>,
+    move turns: Vec<TurnRecord>,
+    move queues: Vec<cosmos.contracts.QueuedInput>,
+    move active: Vec<ActiveTurnState>,
+    auth: cosmos.repo.AuthContext,
+    request_id: str,
+    move req: cosmos.contracts.QuerySubmitRequest,
+    turn_id_seed: str,
+    queue_id_seed: str,
+    now_ms: u64,
+) -> (Vec<AdmissionRecord>, Vec<TurnRecord>, Vec<cosmos.contracts.QueuedInput>, Vec<ActiveTurnState>, cosmos.contracts.QueryAdmissionResponse)
+    fails { cosmos.contracts.AppError }
+{
+    let admissions = admissions
+    let turns = turns
+    let queues = queues
+    let active = active
+    let rid = validate_request_id(request_id)?
+    let req = validate_submit_request(auth.clone(), move req)?
+    cosmos.repo.assert_scope_match(auth.clone(), auth.tenant_id.clone(), auth.active_scope_id.clone()) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+
+    let i: u64 = 0
+    while (i < admissions.len()) {
+        let rec = admissions[i].clone()
+        if (rec.request_id == rid && rec.tenant_id == auth.tenant_id) {
+            let rev = derive_revision(admissions.clone())
+            let dedup = AdmissionRecord {
+                request_id: rec.request_id.clone(),
+                tenant_id: rec.tenant_id.clone(),
+                thread_id: rec.thread_id.clone(),
+                turn_id: rec.turn_id.clone(),
+                queue_item_id: rec.queue_item_id.clone(),
+                outcome: .Deduplicated,
+                created_at_ms: rec.created_at_ms,
+            }
+            return (admissions, turns, queues, active, make_admission_response(dedup, rev))
+        }
+        i += 1
+    }
+
+    let outcome = cosmos.contracts.AdmissionOutcome.StartedTurn
+    let out_turn_id: Option<str> = .None
+    let out_queue_id: Option<str> = .None
+    let mode = req.delivery_mode
+
+    let act_idx = find_active_index(active.clone(), auth.tenant_id.clone(), req.thread_id.clone())
+    if (act_idx is .Some(ai)) {
+        let st = active[ai].clone()
+        let should_steer = (mode == .Steer) || (mode == .Auto && st.accepting)
+        if (should_steer && st.accepting) {
+            let updated = ActiveTurnState {
+                tenant_id: st.tenant_id.clone(),
+                thread_id: st.thread_id.clone(),
+                turn_id: st.turn_id.clone(),
+                accepting: true,
+                steered_count: st.steered_count + 1,
+                unread_steered: true,
+            }
+            active[ai] = updated
+            turns = bump_turn_steered(turns, st.turn_id.clone())
+            outcome = .SteeredActiveTurn
+            out_turn_id = .Some(st.turn_id.clone())
+        } else {
+            let qid = queue_id_seed.clone()
+            let q = make_queue_item(
+                qid.clone(), auth.tenant_id.clone(), req.thread_id.clone(),
+                auth.user_id.clone(), req.text.clone(), req.attachment_ids.clone(),
+                next_queue_revision(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                next_queue_position(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                false, now_ms,
+            )
+            queues.push(q)
+            outcome = .Enqueued
+            out_queue_id = .Some(qid)
+        }
+    } else {
+        let should_queue_idle = mode == .Queue
+        if (should_queue_idle) {
+            let qid = queue_id_seed.clone()
+            let q = make_queue_item(
+                qid.clone(), auth.tenant_id.clone(), req.thread_id.clone(),
+                auth.user_id.clone(), req.text.clone(), req.attachment_ids.clone(),
+                next_queue_revision(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                next_queue_position(queues.clone(), auth.tenant_id.clone(), req.thread_id.clone()),
+                false, now_ms,
+            )
+            queues.push(q)
+            outcome = .Enqueued
+            out_queue_id = .Some(qid)
+        } else {
+            let tid = turn_id_seed.clone()
+            let turn = TurnRecord {
+                id: tid.clone(),
+                tenant_id: auth.tenant_id.clone(),
+                thread_id: req.thread_id.clone(),
+                status: .Running,
+                steered_count: 0,
+                started_at_ms: now_ms,
+                finished_at_ms: .None,
+            }
+            turns.push(turn)
+            active.push(ActiveTurnState {
+                tenant_id: auth.tenant_id.clone(),
+                thread_id: req.thread_id.clone(),
+                turn_id: tid.clone(),
+                accepting: true,
+                steered_count: 0,
+                unread_steered: false,
+            })
+            outcome = .StartedTurn
+            out_turn_id = .Some(tid)
+        }
+    }
+
+    let rec = AdmissionRecord {
+        request_id: rid.clone(),
+        tenant_id: auth.tenant_id.clone(),
+        thread_id: req.thread_id.clone(),
+        turn_id: out_turn_id.clone(),
+        queue_item_id: out_queue_id.clone(),
+        outcome,
+        created_at_ms: now_ms,
+    }
+    admissions.push(rec.clone())
+    let rev = derive_revision(admissions.clone())
+    (admissions, turns, queues, active, make_admission_response(rec, rev))
+}
+
+pub fn bump_turn_steered(move turns: Vec<TurnRecord>, turn_id: str) -> Vec<TurnRecord> {
+    let turns = turns
+    let i: u64 = 0
+    while (i < turns.len()) {
+        if (turns[i].id == turn_id) {
+            let t = turns[i].clone()
+            turns[i] = TurnRecord {
+                id: t.id, tenant_id: t.tenant_id, thread_id: t.thread_id,
+                status: t.status, steered_count: t.steered_count + 1,
+                started_at_ms: t.started_at_ms, finished_at_ms: t.finished_at_ms,
+            }
+            return turns
+        }
+        i += 1
+    }
+    turns
+}

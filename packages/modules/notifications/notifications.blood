@@ -1,0 +1,122 @@
+namespace cosmos.modules.notifications
+
+/// Notification preferences & phone device delivery settings.
+@derive(Copy, Eq, Show, std.Json)
+pub enum PhoneDeliveryMode {
+    Instant,
+    QuietHours,
+    Off,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotificationPrefs {
+    pub sound_enabled: bool = true
+    pub sound_volume: u8 = 70
+    pub os_notifications: bool = true
+    pub phone_delivery: PhoneDeliveryMode = .Instant
+    pub quiet_start_minute: u16 = 1320
+    pub quiet_end_minute: u16 = 420
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DeviceEntry {
+    pub device_id: str
+    pub label: str = ""
+    pub enabled: bool = true
+    pub last_seen_ms: u64 = 0
+}
+
+pub fn clamp_volume(v: u8) -> u8 {
+    if (v > 100u8) { 100u8 } else { v }
+}
+
+pub fn normalize_volume(prefs: NotificationPrefs) -> NotificationPrefs {
+    NotificationPrefs {
+        sound_enabled: prefs.sound_enabled,
+        sound_volume: clamp_volume(prefs.sound_volume),
+        os_notifications: prefs.os_notifications,
+        phone_delivery: prefs.phone_delivery,
+        quiet_start_minute: prefs.quiet_start_minute % 1440u16,
+        quiet_end_minute: prefs.quiet_end_minute % 1440u16,
+    }
+}
+
+pub fn minute_of_day_from_ms(ts_ms: u64) -> u16 {
+    let minutes = (ts_ms / 60000u64) % 1440u64
+    minutes.to_u16()
+}
+
+pub fn is_in_quiet_hours(minute_of_day: u16, start_minute: u16, end_minute: u16) -> bool {
+    let m = minute_of_day % 1440u16
+    let s = start_minute % 1440u16
+    let e = end_minute % 1440u16
+    if (s == e) { return false }
+    if (s < e) { m >= s && m < e } else { m >= s || m < e }
+}
+
+pub fn should_deliver_to_phone(prefs: NotificationPrefs, now_ms: u64) -> bool {
+    let p = normalize_volume(prefs)
+    match p.phone_delivery {
+        .Off => false,
+        .Instant => true,
+        .QuietHours => !is_in_quiet_hours(minute_of_day_from_ms(now_ms), p.quiet_start_minute, p.quiet_end_minute),
+    }
+}
+
+pub fn effective_sound_volume(prefs: NotificationPrefs) -> u8 {
+    let p = normalize_volume(prefs)
+    if (!p.sound_enabled) { 0u8 } else { p.sound_volume }
+}
+
+fn validate_device_id(id: str) -> () fails { cosmos.contracts.AppError } {
+    if (id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("device_id must not be empty", "provide_device_id")
+    }
+    ()
+}
+
+pub fn upsert_device(devices: Vec<DeviceEntry>, entry: DeviceEntry) -> Vec<DeviceEntry> fails { cosmos.contracts.AppError } {
+    validate_device_id(entry.device_id.clone())?
+    let out: Vec<DeviceEntry> = []
+    let replaced = false
+    for d in devices {
+        if (d.device_id == entry.device_id) {
+            out.push(DeviceEntry {
+                device_id: entry.device_id.trim(),
+                label: entry.label.trim(),
+                enabled: entry.enabled,
+                last_seen_ms: entry.last_seen_ms,
+            })
+            replaced = true
+        } else {
+            out.push(d.clone())
+        }
+    }
+    if (!replaced) {
+        out.push(DeviceEntry {
+            device_id: entry.device_id.trim(),
+            label: entry.label.trim(),
+            enabled: entry.enabled,
+            last_seen_ms: entry.last_seen_ms,
+        })
+    }
+    out
+}
+
+pub fn remove_device(devices: Vec<DeviceEntry>, device_id: str) -> Vec<DeviceEntry> {
+    let needle = device_id.trim()
+    let out: Vec<DeviceEntry> = []
+    for d in devices {
+        if (d.device_id == needle) { continue }
+        out.push(d.clone())
+    }
+    out
+}
+
+pub fn active_device_ids(devices: Vec<DeviceEntry>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in devices {
+        if (d.enabled && !d.device_id.trim().is_empty()) { out.push(d.device_id.clone()) }
+    }
+    out
+}

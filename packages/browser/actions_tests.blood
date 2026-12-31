@@ -1,0 +1,127 @@
+namespace cosmos.browser
+
+fn make_action_entry(id: str, allowed: Vec<str>) -> CdpSessionEntry {
+    CdpSessionEntry {
+        owner_user_id: "u1",
+        session_owner_session_id: "owner-session-1",
+        info: cosmos.contracts.BrowserSessionInfo {
+            session_id: id.clone(),
+            engine_kind: .Chromium,
+            scope_id: "scope-a",
+            current_url: "about:blank",
+            created_at_ms: 1000,
+            last_active_ms: 1000,
+        },
+        browser_context_id: "ctx-${id}",
+        target_id: "tgt-${id}",
+        cdp_session_id: "cdp-${id}",
+        activity: .Idle,
+        membership: .Admitted,
+        active_leases: 0u32,
+        allowed_origins: allowed.clone(),
+        frame_generation: 1,
+    }
+}
+
+test "plan_navigate approves allowed origin and aborts SSRF redirect to about:blank" {
+    let pool = CdpPool.new()
+    pool.register(make_action_entry("s1", ["https://approved.local"]))
+
+    let ok = plan_navigate(mut pool, "s1", "https://approved.local/home", "https://approved.local/dashboard", 0)?
+    assert ok.final_url == "https://approved.local/dashboard"
+    assert ok.frame_generation == 2
+    assert ok.origin_policy == "approved"
+
+    let ssrf = try {
+        let _r = plan_navigate(
+            mut pool,
+            "s1",
+            "https://approved.local/go",
+            "http://169.254.169.254/latest/meta-data",
+            5000,
+        )?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.DisallowedOrigin { policy, .. } => {
+            policy == "metadata_ip_denied"
+        }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert ssrf
+    assert pool.entries[0].info.current_url == "about:blank"
+}
+
+test "compute_quad_center computes midpoint and rejects zero-area or short quad" {
+    let q: Vec<f64> = [10.0, 20.0, 50.0, 20.0, 50.0, 40.0, 10.0, 40.0]
+    let (cx, cy) = compute_quad_center(q, "#btn")?
+    assert cx == 30.0
+    assert cy == 30.0
+
+    let zero_q: Vec<f64> = [10.0, 20.0, 10.0, 20.0, 10.0, 20.0, 10.0, 20.0]
+    let rejected = try {
+        let _c = compute_quad_center(zero_q, "#hidden")?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.ElementNotFound { selector } => {
+            selector.contains("element_not_visible_or_detached")
+        }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert rejected
+}
+
+test "assert_frame_unchanged detects mid-action navigation" {
+    assert_frame_unchanged(3, 3)?
+    let changed = try {
+        assert_frame_unchanged(3, 4)?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.TargetChanged { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+    }
+    assert changed
+}
+
+test "JSON-encoded CDP params prevent raw JS interpolation and redact cookie values" {
+    let sel_json = build_query_selector_params(42, "input[name=\"email\"]")
+    assert sel_json.contains("\\\"email\\\"")
+    let txt_json = build_insert_text_params("hello \"world\"")?
+    assert txt_json.contains("\\\"world\\\"")
+    let mouse_json = build_mouse_event_params("mousePressed", 30.0, 30.0)
+    assert mouse_json.contains("\"clickCount\":1")
+
+    let cookie = cosmos.contracts.BrowserCookie {
+        name: "cosmos_session",
+        value: "super-secret-session-token",
+        domain: "approved.local",
+        path: "/",
+        secure: true,
+        http_only: true,
+        same_site: "Lax",
+        expires_epoch_s: .None,
+    }
+    let redacted = redact_cookie_for_log(cookie)
+    assert redacted.value == "<redacted>"
+    assert !std.text.show(redacted).contains("super-secret-session-token")
+}

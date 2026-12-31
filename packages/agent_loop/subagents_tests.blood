@@ -1,0 +1,12 @@
+namespace cosmos.agent_loop
+
+test "subagent ledger enforces depth cap and terminal immutability" {
+    let ledger = new_subagent_ledger()
+    assert !ledger.enqueue_task("too-deep", .Some("root"), MAX_SUBAGENT_DEPTH + 1u64, "helper")
+    assert ledger.enqueue_task("t1", .Some("root"), 1u64, "research")
+    assert ledger.transition("t1", .Running, "started")
+    assert ledger.running_count() == 1u64
+    assert ledger.transition("t1", .Done, "complete")
+    assert !ledger.transition("t1", .Failed, "late override")
+    assert ledger.running_count() == 0u64
+}

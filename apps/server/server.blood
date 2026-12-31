@@ -1,0 +1,72 @@
+namespace cosmos.server
+
+/// Single unified server runtime configuration (desktop, web, headless Linux/Docker).
+/// Zero hardcoded laptop paths, usernames, or fixed ports — all loaded via COSMOS_* env/flags.
+@derive(Eq, Show, std.Json)
+pub struct ServerBindConfig {
+    pub host: str = "127.0.0.1"
+    pub port: u16 = 0u16
+    pub data_dir: str
+    pub state_root: str
+    pub web_dist_dir: Option<str> = .None
+    pub mcp_bridge_bin: Option<str> = .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ServerState {
+    Booting,
+    Ready,
+    Draining,
+    Stopped,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HealthSnapshot {
+    pub state: ServerState
+    pub bind_addr: str
+    pub active_requests: u32
+    pub db_ok: bool
+    pub healthy: bool
+}
+
+pub fn validate_bind(cfg: ServerBindConfig) -> bool {
+    !cfg.host.trim().is_empty()
+        && !cfg.data_dir.trim().is_empty()
+        && !cfg.state_root.trim().is_empty()
+        && !cfg.data_dir.contains("..")
+        && !cfg.state_root.contains("..")
+}
+
+pub fn bind_address(cfg: ServerBindConfig) -> str {
+    "${cfg.host.trim()}:${cfg.port}"
+}
+
+pub fn transition_server_state(current: ServerState, next: ServerState) -> ServerState fails { cosmos.contracts.AppError } {
+    let ok = match (current, next) {
+        (.Booting, .Ready) => true
+        (.Booting, .Stopped) => true
+        (.Ready, .Draining) => true
+        (.Draining, .Stopped) => true
+        _ => false
+    }
+    if (!ok) {
+        fail cosmos.contracts.AppError.new(.Conflict, "invalid_server_transition", "follow_lifecycle_order")
+    }
+    next
+}
+
+pub fn health_snapshot(
+    cfg: ServerBindConfig,
+    state: ServerState,
+    active_requests: u32,
+    db_ok: bool,
+) -> HealthSnapshot {
+    let healthy = state == .Ready && db_ok && validate_bind(cfg.clone())
+    HealthSnapshot {
+        state,
+        bind_addr: bind_address(cfg),
+        active_requests,
+        db_ok,
+        healthy,
+    }
+}

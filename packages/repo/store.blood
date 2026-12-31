@@ -1,0 +1,91 @@
+namespace cosmos.repo
+
+@derive(Eq, Show, std.Json)
+pub struct UserRecord {
+    pub id: str
+    pub tenant_id: str
+    pub email: str
+    pub display_name: str
+    pub role: cosmos.contracts.UserRole
+    pub password_hash: str
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SessionRecord {
+    pub id: str
+    pub tenant_id: str
+    pub user_id: str
+    pub token_hash: str
+    pub expires_at_ms: u64
+    pub revoked_at_ms: Option<u64>
+    pub world_epoch: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeEntity {
+    pub id: str
+    pub tenant_id: str
+    pub owner_user_id: str
+    pub level: str
+    pub parent_id: Option<str>
+    pub path_prefix: str
+    pub kind: str
+    pub title: str
+    pub metadata_json: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProjectRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub title: str
+    pub revision: u64
+}
+
+// Cards store independent mode + split_enabled toggle (no split_mode column).
+@derive(Eq, Show, std.Json)
+pub struct CardRecord {
+    pub id: str
+    pub tenant_id: str
+    pub project_id: str
+    pub title: str
+    pub mode: cosmos.contracts.CardMode
+    pub split_enabled: bool
+    pub split_ratio: u16
+    pub revision: u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct PruneStats {
+    pub deleted_system_logs: u64
+    pub deleted_card_run_logs: u64
+}
+
+// 1. AuthRepo (find_user_by_email is the sole pre-auth lookup).
+pub service AuthRepo {
+    fn find_user_by_email(email: str) -> Option<UserRecord> fails { RepoError }
+    fn create_session(auth: AuthContext, sess: SessionRecord) -> SessionRecord fails { RepoError }
+    fn revoke_session(auth: AuthContext, session_id: str) -> bool fails { RepoError }
+}
+
+// 2. ScopeRepo
+pub service ScopeRepo {
+    fn list_scopes(auth: AuthContext) -> Vec<ScopeEntity> fails { RepoError }
+    fn upsert_scope(auth: AuthContext, scope: ScopeEntity) -> ScopeEntity fails { RepoError }
+}
+
+// Top-level Store service combining core read/write/maintenance operations.
+pub service Store {
+    fn get_user_by_id(auth: AuthContext, id: str) -> Option<UserRecord> fails { RepoError }
+    fn get_card(auth: AuthContext, id: str) -> Option<CardRecord> fails { RepoError }
+    fn list_projects(auth: AuthContext, scope_id: str) -> Vec<ProjectRecord> fails { RepoError }
+    fn upsert_setting(
+        auth: AuthContext,
+        section: str,
+        payload_json: str,
+        expected_rev: u64,
+    ) -> u64 fails { RepoError }
+    fn prune_logs(auth: AuthContext, cutoff_ms: u64, max_rows: u64) -> PruneStats fails { RepoError }
+}

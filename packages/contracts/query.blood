@@ -1,0 +1,76 @@
+namespace cosmos.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum DeliveryMode {
+    Auto,
+    Steer,
+    Queue,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AdmissionOutcome {
+    StartedTurn,
+    SteeredActiveTurn,
+    Enqueued,
+    Deduplicated,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct QueryLimits {
+    pub max_steps: Option<u32>
+    pub max_spend_usd: Option<f64>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct QuerySubmitRequest {
+    pub thread_id: str
+    pub text: str
+    pub delivery_mode: DeliveryMode
+    pub attachment_ids: Vec<str>
+    pub requested_skill_id: Option<str>
+    pub plan_mode: bool
+    pub provider_id: Option<str>
+    pub model_id: Option<str>
+    pub connection_id: Option<str>
+    pub limits: Option<QueryLimits>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct QueryAdmissionResponse {
+    pub request_id: str
+    pub thread_id: str
+    pub turn_id: Option<str>
+    pub queue_item_id: Option<str>
+    pub outcome: AdmissionOutcome
+    pub revision: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct QueuedInput {
+    pub id: str
+    pub tenant_id: str
+    pub thread_id: str
+    pub author_user_id: str
+    pub text: str
+    pub attachment_ids_json: str
+    pub revision: u64
+    pub position: u64
+    pub paused: bool
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct InterruptResult {
+    pub thread_id: str
+    pub paused: bool
+    pub interrupted_turn_id: Option<str>
+    pub continuation_turn_id: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThreadContextSnapshot {
+    pub thread_id: str
+    pub context_tokens: u64
+    pub compacted: bool
+    pub revision: u64
+}

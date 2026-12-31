@@ -1,0 +1,235 @@
+namespace cosmos.providers
+
+/// Specification for launching one turn on any of the 8 supported AI CLIs.
+@derive(Eq, Show, std.Json)
+pub struct CliLaunchRequest {
+    pub cli: CliKind
+    pub transport: CliTransport
+    pub model_id: Option<str> = .None
+    pub resume_session_id: Option<str> = .None
+    pub acp_port: Option<u16> = .None
+    pub prompt: str
+    pub mcp_config_path: Option<str> = .None
+    pub bridge_only_tools: bool = false
+}
+
+/// Pure, side-effect-free launch plan returned by a CLI adapter.
+@derive(Eq, Show, std.Json)
+pub struct CliLaunchPlan {
+    pub binary: str
+    pub args: Vec<str>
+    pub uses_isolated_home: bool
+    pub strips_telemetry: bool
+    pub transport: CliTransport
+}
+
+/// Build deterministic CLI argv for all 8 supported runtimes.
+pub fn build_cli_launch_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    match req.cli {
+        .Claude => build_claude_plan(req),
+        .Codex => build_codex_plan(req),
+        .CursorAgent => build_cursor_plan(req),
+        .Pi => build_pi_plan(req),
+        .Muse => build_muse_plan(req),
+        .Agy => build_agy_plan(req),
+        .Opencode => build_acp_pair_plan(req, "opencode"),
+        .Kilo => build_acp_pair_plan(req, "kilo"),
+    }
+}
+
+fn build_claude_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = ["-p", "--output-format", "stream-json"]
+    let .Some(m) = req.model_id else {
+        let .Some(sid) = req.resume_session_id else {
+            args.push(req.prompt.clone())
+            return CliLaunchPlan { binary: "claude", args: args, uses_isolated_home: true, strips_telemetry: true, transport: req.transport }
+        }
+        args.push("--resume")
+        args.push(sid.clone())
+        args.push(req.prompt.clone())
+        return CliLaunchPlan { binary: "claude", args: args, uses_isolated_home: true, strips_telemetry: true, transport: req.transport }
+    }
+    args.push("--model")
+    args.push(m.clone())
+    match req.resume_session_id {
+        .Some(sid) => {
+            args.push("--resume")
+            args.push(sid.clone())
+        },
+        .None => {},
+    }
+    match req.mcp_config_path {
+        .Some(p) => {
+            args.push("--mcp-config")
+            args.push(p.clone())
+        },
+        .None => {},
+    }
+    args.push(req.prompt.clone())
+    CliLaunchPlan {
+        binary: "claude",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}
+
+/// Codex requires `exec resume <session_id>` ordering before prompt flags.
+fn build_codex_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = ["exec"]
+    match req.resume_session_id {
+        .Some(sid) => {
+            args.push("resume")
+            args.push(sid.clone())
+        },
+        .None => {},
+    }
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    args.push("--json")
+    args.push(req.prompt.clone())
+    CliLaunchPlan {
+        binary: "codex",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}
+
+fn build_cursor_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = ["--print", "--output-format", "stream-json"]
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    match req.resume_session_id {
+        .Some(sid) => {
+            args.push("--resume")
+            args.push(sid.clone())
+        },
+        .None => {},
+    }
+    args.push(req.prompt.clone())
+    CliLaunchPlan {
+        binary: "cursor-agent",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}
+
+/// Pi adapter uses `--mode rpc` for structured streaming.
+fn build_pi_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = ["--mode", "rpc"]
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    match req.resume_session_id {
+        .Some(sid) => {
+            args.push("--session")
+            args.push(sid.clone())
+        },
+        .None => {},
+    }
+    CliLaunchPlan {
+        binary: "pi",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: .Rpc,
+    }
+}
+
+/// Muse adapter supports `serve` (MSP) and `exec --json` structured fallback.
+fn build_muse_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = if (req.transport == .Msp) {
+        ["serve"]
+    } else {
+        ["exec", "--json"]
+    }
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    if (req.transport != .Msp) {
+        args.push(req.prompt.clone())
+    }
+    CliLaunchPlan {
+        binary: "muse",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}
+
+/// Agy adapter ALWAYS disables telemetry and uses an ephemeral isolated HOME.
+fn build_agy_plan(req: CliLaunchRequest) -> CliLaunchPlan {
+    let args: Vec<str> = if (req.transport == .Acp) {
+        ["acp", "--disable-telemetry"]
+    } else {
+        ["exec", "--disable-telemetry"]
+    }
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    if (req.transport != .Acp) {
+        args.push(req.prompt.clone())
+    }
+    CliLaunchPlan {
+        binary: "agy",
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}
+
+/// Shared ACP client launcher for `opencode` and `kilo` with explicit port isolation.
+fn build_acp_pair_plan(req: CliLaunchRequest, binary_name: str) -> CliLaunchPlan {
+    let args: Vec<str> = ["run"]
+    match req.acp_port {
+        .Some(p) => {
+            args.push("--port")
+            args.push("${p}")
+        },
+        .None => {},
+    }
+    match req.model_id {
+        .Some(m) => {
+            args.push("--model")
+            args.push(m.clone())
+        },
+        .None => {},
+    }
+    args.push(req.prompt.clone())
+    CliLaunchPlan {
+        binary: binary_name.clone(),
+        args: args,
+        uses_isolated_home: true,
+        strips_telemetry: true,
+        transport: req.transport,
+    }
+}

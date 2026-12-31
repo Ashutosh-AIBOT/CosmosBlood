@@ -1,0 +1,29 @@
+namespace cosmos.security
+
+pub fn is_tauri_desktop_origin(origin_lower: str) -> bool {
+    origin_lower == "tauri://localhost" || origin_lower == "http://tauri.localhost" || origin_lower == "https://tauri.localhost"
+}
+
+pub fn check_ws_origin(
+    origin_hdr: Option<str>,
+    trusted_origins: [str],
+    allow_tauri_desktop: bool,
+) -> () fails { cosmos.contracts.AppError } {
+    let .Some(raw) = origin_hdr else {
+        fail cosmos.contracts.AppError.new(.Forbidden, "missing_ws_origin", "verify_trusted_origin")
+    }
+    let needle = std.text.ascii_lower_str(raw.trim())
+    if (needle.is_empty() || needle == "null") {
+        fail cosmos.contracts.AppError.new(.Forbidden, "invalid_ws_origin", "verify_trusted_origin")
+    }
+    if (allow_tauri_desktop && is_tauri_desktop_origin(needle)) {
+        return
+    }
+    for allowed in trusted_origins {
+        let a = std.text.ascii_lower_str(allowed.trim())
+        if (a != "*" && a == needle) {
+            return
+        }
+    }
+    fail cosmos.contracts.AppError.new(.Forbidden, "untrusted_ws_origin", "verify_trusted_origin")
+}

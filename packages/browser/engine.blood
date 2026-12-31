@@ -1,0 +1,121 @@
+namespace cosmos.browser
+
+pub const MIN_VIEWPORT_DIM: u32 = 1
+pub const MAX_VIEWPORT_DIM: u32 = 4096
+pub const MAX_URL_BYTES: u64 = 8192
+pub const MAX_TIMEOUT_MS: u64 = 300000
+
+/// Pure Blood algebraic service contract for swappable browser engines.
+pub service BrowserEngine {
+    fn capabilities() -> cosmos.contracts.BrowserCapabilities
+    fn create_session(req: cosmos.contracts.CreateBrowserSessionReq) -> cosmos.contracts.BrowserSessionInfo fails { cosmos.contracts.BrowserError }
+    fn navigate(session_id: str, url: str, timeout_ms: u64) -> cosmos.contracts.NavigateResult fails { cosmos.contracts.BrowserError }
+    fn snapshot_dom(session_id: str, opts: cosmos.contracts.SnapshotOpts) -> cosmos.contracts.DomSnapshotResult fails { cosmos.contracts.BrowserError }
+    fn click(session_id: str, selector: str, timeout_ms: u64) -> cosmos.contracts.ActionResult fails { cosmos.contracts.BrowserError }
+    fn fill(session_id: str, selector: str, value: str, timeout_ms: u64) -> cosmos.contracts.ActionResult fails { cosmos.contracts.BrowserError }
+    fn screenshot(session_id: str, opts: cosmos.contracts.ScreenshotOpts) -> cosmos.contracts.ScreenshotResult fails { cosmos.contracts.BrowserError }
+    fn cookies(session_id: str) -> Vec<cosmos.contracts.BrowserCookie> fails { cosmos.contracts.BrowserError }
+    fn dispose(session_id: str) -> bool fails { cosmos.contracts.BrowserError }
+    fn dispose_scope(scope_id: str) -> u32 fails { cosmos.contracts.BrowserError }
+}
+
+pub fn validate_viewport(width: u32, height: u32) -> () fails { cosmos.contracts.BrowserError } {
+    if (width < MIN_VIEWPORT_DIM || width > MAX_VIEWPORT_DIM || height < MIN_VIEWPORT_DIM || height > MAX_VIEWPORT_DIM) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "viewport_dimension",
+            cap_bytes: MAX_VIEWPORT_DIM.to_u64(),
+        }
+    }
+}
+
+pub fn validate_timeout_ms(op: str, timeout_ms: u64) -> () fails { cosmos.contracts.BrowserError } {
+    if (timeout_ms == 0 || timeout_ms > MAX_TIMEOUT_MS) {
+        fail cosmos.contracts.BrowserError.Timeout {
+            op: op.clone(),
+            timeout_ms,
+        }
+    }
+}
+
+pub fn extract_origin(url: str) -> str fails { cosmos.contracts.BrowserError } {
+    let trimmed = url.trim()
+    if (trimmed.is_empty() || trimmed.len() > MAX_URL_BYTES) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(trimmed),
+            policy: "url_length_or_empty",
+        }
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    let is_http = lower.starts_with("http://")
+    let is_https = lower.starts_with("https://")
+    if (!is_http && !is_https) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(trimmed),
+            policy: "scheme_allowlist_http_https",
+        }
+    }
+    let scheme_end: u64 = if (is_https) { 8 } else { 7 }
+    let rest = trimmed[scheme_end..trimmed.len()]
+    let end = rest.len()
+    let slash = rest.find("/") catch { NotFound => end }
+    if (slash < end) { end = slash }
+    let q = rest.find("?") catch { NotFound => end }
+    if (q < end) { end = q }
+    let h = rest.find("#") catch { NotFound => end }
+    if (h < end) { end = h }
+    let host_port = rest[0..end].clone()
+    if (host_port.is_empty() || host_port.contains(" ") || host_port.contains("\t")) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(trimmed),
+            policy: "invalid_host",
+        }
+    }
+    if (host_port.contains("@")) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(trimmed),
+            policy: "userinfo_disallowed",
+        }
+    }
+    let out = if (is_https) { "https://" } else { "http://" }
+    out.push(std.text.ascii_lower_str(host_port))
+    out
+}
+
+pub fn validate_origin_allowed(url: str, allowed_origins: [str]) -> str fails { cosmos.contracts.BrowserError } {
+    let origin = extract_origin(url)?
+    if (allowed_origins.len() == 0) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(url),
+            policy: "empty_allowlist",
+        }
+    }
+    for entry in allowed_origins {
+        let candidate = std.text.ascii_lower_str(entry.trim())
+        if (candidate == origin) {
+            return origin
+        }
+    }
+    fail cosmos.contracts.BrowserError.DisallowedOrigin {
+        url: cosmos.contracts.redact_url_for_error(url),
+        policy: "origin_not_in_allowlist",
+    }
+}
+
+pub fn validate_session_request(req: cosmos.contracts.CreateBrowserSessionReq) -> () fails { cosmos.contracts.BrowserError } {
+    if (req.owner_user_id.trim().is_empty() || req.scope_id.trim().is_empty() || req.profile_partition.trim().is_empty()) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "required_session_identity",
+            cap_bytes: 0,
+        }
+    }
+    validate_viewport(req.viewport_width, req.viewport_height)?
+    if (req.allowed_origins.len() == 0) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: "",
+            policy: "empty_allowlist",
+        }
+    }
+    for entry in req.allowed_origins {
+        let _o = extract_origin(entry)?
+    }
+}

@@ -1,0 +1,41 @@
+namespace cosmos.ui_core.settings
+
+/// Settings 10 (Remote Control), 11 (Costs), 12 (Notifications), 13 (Chat).
+@derive(Eq, Show, std.Json)
+pub struct RemoteSettings {
+    pub enabled: bool = false
+    pub mode: str = "direct"
+    pub pairing_ttl_s: u32 = 600u32
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostsSettings {
+    pub window_days: u16 = 30u16
+    pub monthly_budget_cents: u64 = 10_000
+    pub alert_at_pct: u8 = 80u8
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotificationsSettings {
+    pub sound_enabled: bool = true
+    pub volume_pct: u8 = 70u8
+    pub quiet_hours_enabled: bool = false
+    pub os_notifications: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ChatSettings {
+    pub slash_menu_enabled: bool = true
+    pub skills_dollar_trigger: bool = true
+    pub compact_messages: bool = false
+    pub show_provider_badge: bool = true
+    pub scroll_on_send: bool = true
+}
+
+pub fn clamp_volume(v: u8) -> u8 {
+    if (v > 100u8) { 100u8 } else { v }
+}
+
+pub fn is_valid_cost_window(days: u16) -> bool {
+    days == 7u16 || days == 30u16 || days == 90u16
+}

@@ -1,0 +1,11 @@
+namespace cosmos.android
+
+test "android shell initializes compact viewport and dispatches ui_core messages" {
+    let a0 = create_android_shell("/L8/mobile")
+    assert a0.ui.active_surface == .Android
+    assert is_compact_layout(a0.clone())
+
+    let a1 = dispatch(a0, move cosmos.ui_core.CosmosUiMsg.SetMode(.Code))
+    assert a1.ui.active_mode == .Code
+    assert a1.ui.revision == 1
+}

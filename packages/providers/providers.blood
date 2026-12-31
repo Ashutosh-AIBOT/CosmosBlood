@@ -1,0 +1,146 @@
+namespace cosmos.providers
+
+/// The 8 supported local AI CLI runtimes for Cosmos multi-account routing.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CliKind {
+    Claude,
+    Codex,
+    CursorAgent,
+    Pi,
+    Muse,
+    Agy,
+    Opencode,
+    Kilo,
+}
+
+pub fn all_cli_kinds() -> Vec<CliKind> {
+    [
+        .Claude,
+        .Codex,
+        .CursorAgent,
+        .Pi,
+        .Muse,
+        .Agy,
+        .Opencode,
+        .Kilo,
+    ]
+}
+
+/// Canonical stable id used in config, routes, and persistence.
+pub fn cli_canonical_id(cli: CliKind) -> str {
+    match cli {
+        .Claude => "claude",
+        .Codex => "codex",
+        .CursorAgent => "cursor-agent",
+        .Pi => "pi",
+        .Muse => "muse",
+        .Agy => "agy",
+        .Opencode => "opencode",
+        .Kilo => "kilo",
+    }
+}
+
+/// Login-shell binary name for the CLI (no hardcoded absolute paths).
+pub fn cli_binary_name(cli: CliKind) -> str {
+    match cli {
+        .Claude => "claude",
+        .Codex => "codex",
+        .CursorAgent => "cursor-agent",
+        .Pi => "pi",
+        .Muse => "muse",
+        .Agy => "agy",
+        .Opencode => "opencode",
+        .Kilo => "kilo",
+    }
+}
+
+pub fn cli_from_canonical_id(id: str) -> Option<CliKind> {
+    let v = id.trim()
+    if (v == "claude") { return .Some(.Claude) }
+    if (v == "codex") { return .Some(.Codex) }
+    if (v == "cursor-agent") { return .Some(.CursorAgent) }
+    if (v == "pi") { return .Some(.Pi) }
+    if (v == "muse") { return .Some(.Muse) }
+    if (v == "agy") { return .Some(.Agy) }
+    if (v == "opencode") { return .Some(.Opencode) }
+    if (v == "kilo") { return .Some(.Kilo) }
+    .None
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum RoutingMode {
+    Auto,
+    Pinned,
+}
+
+/// Shared bidirectional account accent color tokens (Settings & Composer parity).
+@derive(Copy, Eq, Show, std.Json)
+pub enum AccountAccent {
+    Neutral,
+    Clay,
+    Blue,
+    Moss,
+    Amber,
+    Coral,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AccountHealth {
+    Ready,
+    NeedsSignIn,
+    LimitReached,
+    Paused,
+}
+
+/// Scope precedence for provider selection: L12 -> L9 -> L8 -> Global.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ProviderScope {
+    L12,
+    L9,
+    L8,
+    Global,
+}
+
+pub fn scope_rank(scope: ProviderScope) -> u8 {
+    match scope {
+        .L12 => 4u8
+        .L9 => 3u8
+        .L8 => 2u8
+        .Global => 1u8
+    }
+}
+
+pub fn all_provider_scopes_desc() -> Vec<ProviderScope> {
+    [.L12, .L9, .L8, .Global]
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProviderAccount {
+    pub id: str
+    pub cli: CliKind
+    pub label: str
+    pub health: AccountHealth = .NeedsSignIn
+    pub accent: AccountAccent = .Neutral
+    pub priority: u32 = 100
+    pub model_id: Option<str> = .None
+    pub last_worked_at_ms: Option<u64> = .None
+    pub home_path: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeRoutingPolicy {
+    pub scope: ProviderScope
+    pub mode: RoutingMode = .Auto
+    pub pinned_id: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopedAccounts {
+    pub scope: ProviderScope
+    pub accounts: Vec<ProviderAccount> = []
+    pub policy: ScopeRoutingPolicy
+}
+
+pub fn account_is_usable(acct: ProviderAccount) -> bool {
+    acct.health == .Ready
+}

@@ -1,0 +1,24 @@
+namespace cosmos.desktop
+
+test "desktop window actions bounds sidecar backoff and path merge" {
+    let w = DesktopWindowState { width: 1280u32, height: 720u32, maximized: false, minimized: false, closed: false }
+    apply_window_action(mut w, .ToggleMaximize)
+    assert w.maximized
+    apply_window_action(mut w, .Minimize)
+    assert w.minimized
+    apply_window_action(mut w, .Close)
+    assert w.closed
+
+    let clamped = clamp_window_size(800u32, 480u32)
+    assert clamped.0 == 1024u32
+    assert clamped.1 == 640u32
+
+    assert sidecar_restart_backoff_ms(0u32) == .Some(500u64)
+    assert sidecar_restart_backoff_ms(4u32) == .Some(8000u64)
+    assert sidecar_restart_backoff_ms(5u32) is .None
+
+    assert merge_path_entry("/usr/bin", "/home/u/.local/bin") == "/home/u/.local/bin:/usr/bin"
+    assert merge_path_entry("/usr/bin", "/usr/bin") == "/usr/bin"
+    assert is_valid_keychain_ref("cosmos-vault-key")
+    assert !is_valid_keychain_ref("../bad key")
+}

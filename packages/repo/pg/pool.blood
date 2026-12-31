@@ -1,0 +1,149 @@
+namespace cosmos.repo.pg
+
+@derive(Copy, Eq, Show)
+pub enum SslMode {
+    Disable
+    Require
+    VerifyFull
+}
+
+@derive(Copy, Eq, Show)
+pub enum StmtCacheMode {
+    Lru
+    Off
+}
+
+@derive(Show)
+pub struct PgConfig {
+    pub url: std.Redacted<str>
+    pub max_conns: u32 = 16
+    pub min_idle: u32 = 2
+    pub ssl_mode: SslMode = .VerifyFull
+    pub pgbouncer_compat: bool = false
+    pub test_on_checkout: bool = true
+    pub connect_timeout_ms: u64 = 5000
+}
+
+@derive(Eq, Show)
+pub struct ParsedPgDsn {
+    pub host: str
+    pub port: u16
+    pub database: str
+    pub is_loopback_ipv4: bool
+}
+
+pub fn effective_stmt_cache(cfg: PgConfig) -> StmtCacheMode {
+    if (cfg.pgbouncer_compat) {
+        .Off
+    } else {
+        .Lru
+    }
+}
+
+/// Strips credentials (`user:pass@`) and query string from a Postgres DSN before logging/errors.
+pub fn redact_dsn(raw: str) -> str {
+    let t = raw.trim()
+    let sep = t.find("://") catch { NotFound => { return "<redacted>" } }
+    let after = sep + 3
+    let q_cut = t.find("?") catch { NotFound => t.len() }
+    let body = t[after..q_cut]
+    let path_idx = body.find("/") catch { NotFound => body.len() }
+    let authority = body[0..path_idx]
+    let path_part = body[path_idx..body.len()]
+    let host_part = if (authority.contains("@")) {
+        let at = authority.rfind("@") catch { NotFound => 0u64 }
+        authority[(at + 1)..authority.len()].clone()
+    } else {
+        authority.clone()
+    }
+    let out = t[0..after].clone()
+    if (authority.contains("@")) {
+        out.push("<redacted>@")
+    }
+    out.push(host_part)
+    out.push(path_part)
+    out
+}
+
+pub fn parse_and_validate_dsn(raw: str) -> ParsedPgDsn fails { cosmos.repo.RepoError } {
+    let t = raw.trim()
+    if (!t.starts_with("postgres://") && !t.starts_with("postgresql://")) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "postgres DSN must start with postgres:// or postgresql://",
+        }
+    }
+    let sep = t.find("://") catch { NotFound => {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "invalid postgres DSN" }
+    } }
+    let q_cut = t.find("?") catch { NotFound => t.len() }
+    let body = t[(sep + 3)..q_cut]
+    let path_idx = body.find("/") catch { NotFound => body.len() }
+    let authority = body[0..path_idx]
+    let host_port = if (authority.contains("@")) {
+        let at = authority.rfind("@") catch { NotFound => 0u64 }
+        authority[(at + 1)..authority.len()].clone()
+    } else {
+        authority.clone()
+    }
+    if (host_port.starts_with("[") || host_port.contains("::")) {
+        fail cosmos.repo.RepoError.Driver {
+            detail: "IPv6 Postgres host unsupported by IPv4-only dial_tcp; configure_ipv4_postgres_host (${redact_dsn(t)})",
+        }
+    }
+    let host = host_port.clone()
+    let port: u16 = 5432
+    if (host_port.contains(":")) {
+        let colon = host_port.rfind(":") catch { NotFound => 0u64 }
+        host = host_port[0..colon].clone()
+        let port_str = host_port[(colon + 1)..host_port.len()]
+        let parsed = std.num.parse_u64(port_str) catch {
+            std.Malformed { .. } | std.Overflow { .. } => {
+                fail cosmos.repo.RepoError.ConstraintViolation {
+                    detail: "invalid postgres port in ${redact_dsn(t)}",
+                }
+            }
+        }
+        if (parsed == 0 || parsed > 65535) {
+            fail cosmos.repo.RepoError.ConstraintViolation {
+                detail: "postgres port out of range in ${redact_dsn(t)}",
+            }
+        }
+        port = parsed.to_u16()
+    }
+    if (host.trim().is_empty()) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "missing postgres host in ${redact_dsn(t)}",
+        }
+    }
+    let db = if (path_idx < body.len()) {
+        let raw_db = body[(path_idx + 1)..body.len()].trim()
+        if (raw_db.is_empty()) { "postgres" } else { raw_db }
+    } else {
+        "postgres"
+    }
+    ParsedPgDsn {
+        host: host.clone(),
+        port,
+        database: db,
+        is_loopback_ipv4: host == "127.0.0.1",
+    }
+}
+
+pub fn validate_pg_config(cfg: PgConfig) -> ParsedPgDsn fails { cosmos.repo.RepoError } {
+    if (cfg.max_conns == 0 || cfg.max_conns > 256) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "max_conns must be in 1..=256" }
+    }
+    if (cfg.min_idle > cfg.max_conns) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "min_idle must not exceed max_conns" }
+    }
+    if (cfg.connect_timeout_ms == 0 || cfg.connect_timeout_ms > 60000) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "connect_timeout_ms must be in 1..=60000" }
+    }
+    let dsn = parse_and_validate_dsn(cfg.url.expose().to_owned())?
+    if (cfg.ssl_mode == .Disable && !dsn.is_loopback_ipv4) {
+        fail cosmos.repo.RepoError.Forbidden {
+            reason: "SslMode.Disable is only allowed on 127.0.0.1 (${redact_dsn(cfg.url.expose().to_owned())})",
+        }
+    }
+    dsn
+}

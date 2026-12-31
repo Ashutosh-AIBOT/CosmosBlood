@@ -1,0 +1,173 @@
+namespace cosmos.mcp
+
+pub const MAX_DELEGATION_DEPTH: u64 = 64u64
+
+/// Server-owned approval mode per thread/card.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ApprovalMode {
+    Review,
+    Auto,
+    Yolo,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SetModeResult {
+    Updated,
+    StaleRevision,
+    ParentReviewLocked,
+    AgentSenderBlocked,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ThreadModeRecord {
+    pub thread_id: str
+    pub parent_thread_id: Option<str> = .None
+    pub mode: ApprovalMode = .Review
+    pub revision: u64 = 1u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EffectiveApprovalMode {
+    pub thread_id: str
+    pub mode: ApprovalMode
+    pub source_thread_id: str
+    pub inherited: bool
+    pub revision: u64
+}
+
+pub struct ApprovalModeStore {
+    pub records: Vec<ThreadModeRecord> = []
+}
+
+pub fn new_approval_mode_store() -> ApprovalModeStore {
+    ApprovalModeStore { records: [] }
+}
+
+pub fn ApprovalModeStore.upsert(
+    mut s: ApprovalModeStore,
+    thread_id: str,
+    parent_thread_id: Option<str>,
+    mode: ApprovalMode
+) {
+    for i in 0..s.records.len() {
+        if (s.records[i].thread_id == thread_id) {
+            s.records[i].parent_thread_id = parent_thread_id.clone()
+            s.records[i].mode = mode
+            s.records[i].revision = s.records[i].revision + 1u64
+            return
+        }
+    }
+    s.records.push(ThreadModeRecord {
+        thread_id: thread_id.clone(),
+        parent_thread_id: parent_thread_id.clone(),
+        mode: mode,
+        revision: 1u64,
+    })
+}
+
+fn ApprovalModeStore.find_idx(s: ApprovalModeStore, thread_id: str) -> Option<u64> {
+    for i in 0..s.records.len() {
+        if (s.records[i].thread_id == thread_id) {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+fn visited_contains(visited: Vec<str>, id: str) -> bool {
+    for i in 0..visited.len() {
+        if (visited[i] == id) { return true }
+    }
+    false
+}
+
+/// Resolve effective approval mode walking up delegation chain (Review always wins).
+pub fn ApprovalModeStore.effective(s: ApprovalModeStore, thread_id: str) -> EffectiveApprovalMode {
+    let .Some(self_idx) = s.find_idx(thread_id) else {
+        return EffectiveApprovalMode {
+            thread_id: thread_id.clone(),
+            mode: .Review,
+            source_thread_id: thread_id.clone(),
+            inherited: false,
+            revision: 0u64,
+        }
+    }
+    let self_rec = s.records[self_idx]
+    let cur_mode = self_rec.mode
+    let source_id = self_rec.thread_id.clone()
+    let inherited = false
+    let visited: Vec<str> = [self_rec.thread_id.clone()]
+    let next_parent = self_rec.parent_thread_id.clone()
+    let depth: u64 = 0u64
+
+    while (depth < MAX_DELEGATION_DEPTH) {
+        let .Some(pid) = next_parent else { break }
+        if (visited_contains(visited, pid)) { break }
+        visited.push(pid.clone())
+        let .Some(pidx) = s.find_idx(pid) else { break }
+        let prec = s.records[pidx]
+        if (prec.mode == .Review) {
+            return EffectiveApprovalMode {
+                thread_id: thread_id.clone(),
+                mode: .Review,
+                source_thread_id: prec.thread_id.clone(),
+                inherited: true,
+                revision: self_rec.revision,
+            }
+        }
+        next_parent = prec.parent_thread_id.clone()
+        depth = depth + 1u64
+    }
+
+    EffectiveApprovalMode {
+        thread_id: thread_id.clone(),
+        mode: cur_mode,
+        source_thread_id: source_id,
+        inherited: inherited,
+        revision: self_rec.revision,
+    }
+}
+
+/// Update a thread's approval mode with provenance, optimistic revision, and parent Review lock.
+pub fn ApprovalModeStore.set_mode(
+    mut s: ApprovalModeStore,
+    human_verified: bool,
+    thread_id: str,
+    next_mode: ApprovalMode,
+    expected_revision: u64
+) -> SetModeResult {
+    if (!human_verified) {
+        return .AgentSenderBlocked
+    }
+    let .Some(idx) = s.find_idx(thread_id) else {
+        if (expected_revision != 0u64) { return .StaleRevision }
+        s.upsert(thread_id, .None, next_mode)
+        return .Updated
+    }
+    let rec = s.records[idx]
+    if (rec.revision != expected_revision) {
+        return .StaleRevision
+    }
+    if (next_mode != .Review) {
+        let .Some(pid) = rec.parent_thread_id else {
+            s.records[idx].mode = next_mode
+            s.records[idx].revision = s.records[idx].revision + 1u64
+            return .Updated
+        }
+        let parent_eff = s.effective(pid)
+        if (parent_eff.mode == .Review) {
+            return .ParentReviewLocked
+        }
+    }
+    s.records[idx].mode = next_mode
+    s.records[idx].revision = s.records[idx].revision + 1u64
+    .Updated
+}
+
+/// Effective execution decision: protected targets always prompt human even in Yolo.
+pub fn requires_human_prompt(eff_mode: ApprovalMode, target_path: str) -> bool {
+    if (cosmos.mcp.approval.is_protected_target(target_path)) {
+        return true
+    }
+    eff_mode == .Review
+}

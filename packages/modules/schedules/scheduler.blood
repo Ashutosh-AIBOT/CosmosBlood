@@ -1,0 +1,87 @@
+namespace cosmos.modules.schedules
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CollisionPolicy {
+    Skip,
+    Queue,
+    Allow,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum LeaseOutcome {
+    Acquired,
+    Busy,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScheduleLease {
+    pub schedule_id: str
+    pub owner_id: str
+    pub expires_at_ms: i64
+    pub fencing_token: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScheduleEdge {
+    pub from_id: str
+    pub to_id: str
+}
+
+/// Detect dependency cycle using iterative DFS (no recursion, no WITH RECURSIVE).
+pub fn has_dependency_cycle(edges: Vec<ScheduleEdge>, start_id: str) -> bool {
+    let stack: Vec<str> = [start_id.clone()]
+    let visited: Vec<str> = []
+    while (stack.len() > 0u64) {
+        let cur = try { stack.pop()? } catch { _ => break }
+        if (cur == start_id && visited.len() > 0u64) {
+            return true
+        }
+        let already = false
+        for v in 0..visited.len() {
+            if (visited[v] == cur) {
+                already = true
+                break
+            }
+        }
+        if (already) { continue }
+        visited.push(cur.clone())
+        for i in 0..edges.len() {
+            if (edges[i].from_id == cur) {
+                stack.push(edges[i].to_id.clone())
+            }
+        }
+    }
+    false
+}
+
+/// Acquire or renew a lease with monotonic fencing token for one schedule tick.
+pub fn try_acquire_lease(
+    mut leases: Vec<ScheduleLease>,
+    schedule_id: str,
+    owner_id: str,
+    now_ms: i64,
+    ttl_ms: i64
+) -> LeaseOutcome {
+    for i in 0..leases.len() {
+        if (leases[i].schedule_id == schedule_id) {
+            if (leases[i].expires_at_ms > now_ms && leases[i].owner_id != owner_id) {
+                return .Busy
+            }
+            let next_tok = leases[i].fencing_token + 1u64
+            leases[i] = ScheduleLease {
+                schedule_id: schedule_id.clone(),
+                owner_id: owner_id.clone(),
+                expires_at_ms: now_ms + ttl_ms,
+                fencing_token: next_tok,
+            }
+            return .Acquired
+        }
+    }
+    leases.push(ScheduleLease {
+        schedule_id: schedule_id.clone(),
+        owner_id: owner_id.clone(),
+        expires_at_ms: now_ms + ttl_ms,
+        fencing_token: 1u64,
+    })
+    .Acquired
+}

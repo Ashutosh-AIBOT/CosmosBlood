@@ -1,0 +1,24 @@
+namespace cosmos.repo.sqlite
+
+pub fn list_projects_v2_sql() -> str {
+    "SELECT id, title, card_type, scope_level, scope_id, workspace_dir, powers_json, revision, updated_at FROM projects_v2 WHERE tenant_id = ?1 AND scope_id = ?2 ORDER BY updated_at DESC"
+}
+
+pub fn list_threads_inbox_sql() -> str {
+    "SELECT id, project_id, parent_thread_id, forked_from_id, title, status, pinned, archived, is_default, provider, model_id, connection_id, work_context, position, revision, updated_at FROM threads_v2 WHERE tenant_id = ?1 AND archived = ?2 ORDER BY pinned DESC, position ASC LIMIT ?3"
+}
+
+pub fn update_sidebar_order_sql() -> str {
+    "UPDATE sidebar_user_prefs SET pinned_project_ids_json = ?1, agent_order_json = ?2, revision = ?3, updated_at = ?4 WHERE user_id = ?5 AND tenant_id = ?6 AND scope_key = ?7 AND revision = ?8"
+}
+
+pub fn list_sidebar_sections_sql() -> str {
+    "SELECT id, scope_key, name, collapsed, position, revision FROM sidebar_sections_v2 WHERE tenant_id = ?1 AND scope_key = ?2 ORDER BY position ASC"
+}
+
+pub fn verify_projects_sidebar_sql() -> () fails { cosmos.repo.RepoError } {
+    assert_bsqlite_safe_sql(list_projects_v2_sql())?
+    assert_bsqlite_safe_sql(list_threads_inbox_sql())?
+    assert_bsqlite_safe_sql(update_sidebar_order_sql())?
+    assert_bsqlite_safe_sql(list_sidebar_sections_sql())?
+}

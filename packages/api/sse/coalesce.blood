@@ -1,0 +1,100 @@
+namespace cosmos.api.sse
+
+pub const PENDING_EVENTS_LIMIT: u64 = 16777216
+pub const JOINED_DELTA_LIMIT: u64 = 65536
+pub const REPLAY_RING_CAP: u64 = 4096
+pub const KEEPALIVE_INTERVAL_MS: u64 = 15000
+
+@derive(Eq, Show)
+pub struct PendingEvents {
+    pub items: Vec<cosmos.contracts.StreamEnvelope> = []
+    pub total_bytes: u64 = 0
+    pub closed_resync: bool = false
+}
+
+pub fn PendingEvents.new() -> PendingEvents {
+    PendingEvents {}
+}
+
+pub fn can_coalesce(a: cosmos.contracts.StreamEnvelope, b: cosmos.contracts.StreamEnvelope) -> bool {
+    if (a.thread_id != b.thread_id || a.kind != b.kind) {
+        return false
+    }
+    if (!cosmos.contracts.StreamEventKind.is_coalescable(a.kind)) {
+        return false
+    }
+    if (a.tenant_id != b.tenant_id || a.scope_id != b.scope_id) {
+        return false
+    }
+    (a.payload_json.len() + b.payload_json.len()) <= JOINED_DELTA_LIMIT
+}
+
+/// Joins two consecutive delta envelopes, advancing cursor to `b.cursor`.
+pub fn join_delta(
+    a: cosmos.contracts.StreamEnvelope,
+    b: cosmos.contracts.StreamEnvelope,
+) -> cosmos.contracts.StreamEnvelope {
+    let joined = a.payload_json.clone()
+    joined.push(b.payload_json)
+    cosmos.contracts.StreamEnvelope {
+        cursor: b.cursor,
+        tenant_id: b.tenant_id.clone(),
+        scope_id: b.scope_id.clone(),
+        root_thread_id: b.root_thread_id.clone(),
+        thread_id: b.thread_id.clone(),
+        kind: b.kind,
+        payload_json: joined,
+        timestamp_ms: b.timestamp_ms,
+    }
+}
+
+pub fn make_resync_envelope(
+    cursor: u64,
+    tenant_id: str,
+    scope_id: str,
+    reason: str,
+    earliest_cursor: u64,
+) -> cosmos.contracts.StreamEnvelope {
+    cosmos.contracts.StreamEnvelope {
+        cursor,
+        tenant_id: tenant_id.clone(),
+        scope_id: scope_id.clone(),
+        root_thread_id: "",
+        thread_id: "",
+        kind: .ResyncRequired,
+        payload_json: "{\"reason\":\"${reason}\",\"earliest_cursor\":${earliest_cursor}}",
+        timestamp_ms: 0,
+    }
+}
+
+pub fn PendingEvents.push_or_resync(
+    mut q: PendingEvents,
+    ev: cosmos.contracts.StreamEnvelope,
+) -> bool {
+    if (q.closed_resync) {
+        return false
+    }
+    if (q.items.len() > 0) {
+        let last_idx = q.items.len() - 1
+        let prev = q.items[last_idx].clone()
+        if (can_coalesce(prev, ev)) {
+            let prev_len = prev.payload_json.len()
+            let merged = join_delta(prev, ev)
+            let merged_len = merged.payload_json.len()
+            q.items[last_idx] = merged
+            q.total_bytes = (q.total_bytes - prev_len) + merged_len
+            return true
+        }
+    }
+    let add_bytes = ev.payload_json.len()
+    if (q.total_bytes + add_bytes > PENDING_EVENTS_LIMIT) {
+        let resync = make_resync_envelope(ev.cursor, ev.tenant_id, ev.scope_id, "slow_consumer", ev.cursor)
+        q.items = [resync]
+        q.total_bytes = q.items[0].payload_json.len()
+        q.closed_resync = true
+        return false
+    }
+    q.items.push(ev.clone())
+    q.total_bytes += add_bytes
+    true
+}

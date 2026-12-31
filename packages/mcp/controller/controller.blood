@@ -1,0 +1,109 @@
+namespace cosmos.mcp.controller
+
+/// External Agent MCP Control contract (always visible on every card).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExternalAccessMode {
+    View,
+    Use,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ExternalAgentClient {
+    Claude,
+    Agy,
+    Hermes,
+    OpenClaw,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ApprovalDecision {
+    Pending,
+    Approved,
+    Denied,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ExternalMcpGrant {
+    pub token_id: str
+    pub tenant_id: str = ""
+    pub scope_id: str
+    pub mode: ExternalAccessMode = .View
+    pub pending_approvals: u32 = 0u32
+    pub revoked: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ApprovalRequest {
+    pub id: str
+    pub token_id: str
+    pub scope_id: str
+    pub tool_name: str
+    pub decision: ApprovalDecision = .Pending
+}
+
+pub fn can_mutate(grant: ExternalMcpGrant) -> bool {
+    !grant.revoked && grant.mode == .Use
+}
+
+pub fn set_access_mode(grant: ExternalMcpGrant, next: ExternalAccessMode) -> ExternalMcpGrant fails { cosmos.contracts.AppError } {
+    if (grant.revoked) {
+        fail cosmos.contracts.AppError.new(.Conflict, "mcp_grant_revoked", "issue_new_token")
+    }
+    ExternalMcpGrant { mode: next, ..grant.clone() }
+}
+
+pub fn revoke_grant(grant: ExternalMcpGrant) -> ExternalMcpGrant {
+    ExternalMcpGrant { revoked: true, pending_approvals: 0u32, ..grant.clone() }
+}
+
+pub fn client_slug(client: ExternalAgentClient) -> str {
+    match client {
+        .Claude => "claude"
+        .Agy => "agy"
+        .Hermes => "hermes"
+        .OpenClaw => "openclaw"
+    }
+}
+
+pub fn build_http_snippet(client: ExternalAgentClient, server_url: str, mode: ExternalAccessMode) -> str {
+    let access = match mode { .View => "view", .Use => "use" }
+    let name = client_slug(client)
+    "cosmos-mcp connect --client ${name} --transport http --url ${server_url.trim()} --mode ${access}"
+}
+
+pub fn enqueue_approval(queue: Vec<ApprovalRequest>, req: ApprovalRequest) -> Vec<ApprovalRequest> fails { cosmos.contracts.AppError } {
+    if (req.id.trim().is_empty() || req.tool_name.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "approval_fields_required", "provide_id_and_tool")
+    }
+    let out = queue.clone()
+    out.push(ApprovalRequest { decision: .Pending, ..req.clone() })
+    out
+}
+
+pub fn resolve_approval(
+    queue: Vec<ApprovalRequest>,
+    request_id: str,
+    decision: ApprovalDecision,
+) -> (Vec<ApprovalRequest>, bool) {
+    let out: Vec<ApprovalRequest> = []
+    let updated = false
+    for item in queue {
+        if (item.id == request_id && item.decision == .Pending) {
+            out.push(ApprovalRequest { decision, ..item.clone() })
+            updated = true
+        } else {
+            out.push(item.clone())
+        }
+    }
+    (out, updated)
+}
+
+pub fn pending_count(queue: Vec<ApprovalRequest>, scope_id: str) -> u32 {
+    let n: u32 = 0u32
+    for item in queue {
+        if (item.scope_id == scope_id && item.decision == .Pending) {
+            n = n + 1u32
+        }
+    }
+    n
+}

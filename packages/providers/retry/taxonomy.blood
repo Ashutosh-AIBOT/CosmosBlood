@@ -1,0 +1,154 @@
+namespace cosmos.providers
+
+/// 20-variant failure taxonomy covering all 8 AI CLI runtimes.
+@derive(Copy, Eq, Show, std.Json)
+pub enum FailureKind {
+    RateLimited,
+    Quota,
+    Auth,
+    ModelUnavailable,
+    UnsupportedInput,
+    ContextOverflow,
+    Overloaded,
+    ProviderError,
+    InvalidRequest,
+    Endpoint,
+    Network,
+    Timeout,
+    Incomplete,
+    EmptyReply,
+    Blocked,
+    ToolCallUnreadable,
+    Compaction,
+    Hook,
+    Internal,
+    Other,
+}
+
+/// Structured classification result for one failed CLI/provider call.
+@derive(Eq, Show, std.Json)
+pub struct ClassifiedFailure {
+    pub kind: FailureKind
+    pub retry_after_ms: Option<u64> = .None
+    pub permanent: bool = false
+}
+
+fn contains_ci(haystack: str, needle: str) -> bool {
+    let h = haystack.lower()
+    let n = needle.lower()
+    h.contains(n)
+}
+
+/// Extract an optional integer `Retry-After` seconds value (clamped safely).
+/// Returns milliseconds when present and valid, `.None` on malformed input.
+pub fn parse_retry_after_ms(raw: str) -> Option<u64> {
+    let s = raw.trim()
+    if (s.len() == 0) {
+        return .None
+    }
+    let val: u64 = 0
+    let digits: u32 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b >= 48u8 && b <= 57u8) {
+            if (val > 86400u64) {
+                return .Some(86400000u64)
+            }
+            val = val * 10u64 + (b - 48u8).to_u64()
+            digits = digits + 1
+        } else {
+            return .None
+        }
+    }
+    if (digits == 0) {
+        return .None
+    }
+    .Some(val * 1000u64)
+}
+
+/// Classify a failed provider invocation into one of the 20 `FailureKind` variants.
+pub fn classify_failure(
+    exit_code: i32,
+    stderr_tail: str,
+    http_status: Option<u16>,
+    retry_after_header: Option<str>
+) -> ClassifiedFailure {
+    let ra_ms: Option<u64> = match retry_after_header {
+        .Some(h) => parse_retry_after_ms(h),
+        .None => .None,
+    }
+    match http_status {
+        .Some(429u16) => return ClassifiedFailure { kind: .RateLimited, retry_after_ms: ra_ms, permanent: false },
+        .Some(401u16) => return ClassifiedFailure { kind: .Auth, retry_after_ms: .None, permanent: true },
+        .Some(403u16) => return ClassifiedFailure { kind: .Auth, retry_after_ms: .None, permanent: true },
+        .Some(402u16) => return ClassifiedFailure { kind: .Quota, retry_after_ms: .None, permanent: true },
+        .Some(404u16) => return ClassifiedFailure { kind: .ModelUnavailable, retry_after_ms: .None, permanent: true },
+        .Some(413u16) => return ClassifiedFailure { kind: .ContextOverflow, retry_after_ms: .None, permanent: false },
+        .Some(408u16) => return ClassifiedFailure { kind: .Timeout, retry_after_ms: .None, permanent: false },
+        .Some(503u16) => return ClassifiedFailure { kind: .Overloaded, retry_after_ms: ra_ms, permanent: false },
+        .Some(529u16) => return ClassifiedFailure { kind: .Overloaded, retry_after_ms: ra_ms, permanent: false },
+        .Some(400u16) => {
+            if (contains_ci(stderr_tail, "context") || contains_ci(stderr_tail, "too many tokens")) {
+                return ClassifiedFailure { kind: .ContextOverflow, retry_after_ms: .None, permanent: false }
+            }
+            if (contains_ci(stderr_tail, "unsupported")) {
+                return ClassifiedFailure { kind: .UnsupportedInput, retry_after_ms: .None, permanent: true }
+            }
+            return ClassifiedFailure { kind: .InvalidRequest, retry_after_ms: .None, permanent: true }
+        },
+        _ => {},
+    }
+
+    if (contains_ci(stderr_tail, "rate limit") || contains_ci(stderr_tail, "too many requests")) {
+        return ClassifiedFailure { kind: .RateLimited, retry_after_ms: ra_ms, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "usage limit") || contains_ci(stderr_tail, "quota") || contains_ci(stderr_tail, "insufficient_quota")) {
+        return ClassifiedFailure { kind: .Quota, retry_after_ms: .None, permanent: true }
+    }
+    if (contains_ci(stderr_tail, "sign in") || contains_ci(stderr_tail, "sign up") || contains_ci(stderr_tail, "unauthorized") || contains_ci(stderr_tail, "api key")) {
+        return ClassifiedFailure { kind: .Auth, retry_after_ms: .None, permanent: true }
+    }
+    if (contains_ci(stderr_tail, "context length") || contains_ci(stderr_tail, "maximum context") || contains_ci(stderr_tail, "too many tokens")) {
+        return ClassifiedFailure { kind: .ContextOverflow, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "model not found") || contains_ci(stderr_tail, "unknown model")) {
+        return ClassifiedFailure { kind: .ModelUnavailable, retry_after_ms: .None, permanent: true }
+    }
+    if (contains_ci(stderr_tail, "unsupported")) {
+        return ClassifiedFailure { kind: .UnsupportedInput, retry_after_ms: .None, permanent: true }
+    }
+    if (contains_ci(stderr_tail, "overloaded")) {
+        return ClassifiedFailure { kind: .Overloaded, retry_after_ms: ra_ms, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "connection refused") || contains_ci(stderr_tail, "dns") || contains_ci(stderr_tail, "econnreset")) {
+        return ClassifiedFailure { kind: .Network, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "timed out") || contains_ci(stderr_tail, "timeout")) {
+        return ClassifiedFailure { kind: .Timeout, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "truncated") || contains_ci(stderr_tail, "incomplete")) {
+        return ClassifiedFailure { kind: .Incomplete, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "empty reply") || contains_ci(stderr_tail, "empty response")) {
+        return ClassifiedFailure { kind: .EmptyReply, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "blocked") || contains_ci(stderr_tail, "safety")) {
+        return ClassifiedFailure { kind: .Blocked, retry_after_ms: .None, permanent: true }
+    }
+    if (contains_ci(stderr_tail, "tool call")) {
+        return ClassifiedFailure { kind: .ToolCallUnreadable, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "compaction")) {
+        return ClassifiedFailure { kind: .Compaction, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "hook")) {
+        return ClassifiedFailure { kind: .Hook, retry_after_ms: .None, permanent: false }
+    }
+    if (contains_ci(stderr_tail, "endpoint")) {
+        return ClassifiedFailure { kind: .Endpoint, retry_after_ms: .None, permanent: false }
+    }
+    if (exit_code == 0) {
+        return ClassifiedFailure { kind: .EmptyReply, retry_after_ms: .None, permanent: false }
+    }
+    ClassifiedFailure { kind: .Other, retry_after_ms: .None, permanent: false }
+}

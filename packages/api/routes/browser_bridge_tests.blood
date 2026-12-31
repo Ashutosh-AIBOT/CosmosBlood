@@ -1,0 +1,109 @@
+namespace cosmos.api.routes
+
+fn mk_auth(tenant_id: str, user_id: str, scope_id: str, role: cosmos.contracts.UserRole) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        tenant_id: tenant_id.clone(),
+        user_id: user_id.clone(),
+        session_id: "sess-1",
+        active_scope_id: scope_id.clone(),
+        active_level: "L8",
+        role,
+    }
+}
+
+test "bridge route policy enforces csrf on mutations" {
+    let .Some(g) = bridge_route_policy("GET", "/api/v1/browser/pairing") else { assert false }
+    assert !g.require_csrf
+    let .Some(p) = bridge_route_policy("POST", "/api/v1/browser/pairing") else { assert false }
+    assert p.require_csrf
+    let .Some(d) = bridge_route_policy("DELETE", "/api/v1/browser/pairing/br-1") else { assert false }
+    assert d.require_csrf
+    let .Some(z) = bridge_route_policy("GET", "/api/v1/browser/extension.zip") else { assert false }
+    assert !z.require_csrf
+}
+
+test "create and list pairing enforces owner and scope isolation" {
+    let owner = mk_auth("t1", "u1", "s1", .Member)
+    let other_user = mk_auth("t1", "u2", "s1", .Member)
+    let other_scope = mk_auth("t1", "u1", "s2", .Member)
+    let admin = mk_auth("t1", "u-admin", "s9", .Admin)
+
+    let (row, created) = create_bridge_pairing(owner.clone(), "br-1", " Laptop ", "a1b2c3d4", "hash-ok", 1000)?
+    assert created.pair_code == "A1B2C3D4"
+    assert created.expires_at_ms == 1000 + BRIDGE_PAIR_TTL_MS
+    assert row.label == "Laptop"
+    assert row.status == .Pending
+
+    let rows: Vec<BridgeSessionRecord> = [row]
+    assert list_bridge_pairings(owner, rows.clone(), false).len() == 1
+    assert list_bridge_pairings(other_user, rows.clone(), false).len() == 0
+    assert list_bridge_pairings(other_scope, rows.clone(), false).len() == 0
+    assert list_bridge_pairings(admin, rows, true).len() == 1
+}
+
+test "activate pairing verifies hash, clears secret, and blocks replay" {
+    let owner = mk_auth("t1", "u1", "s1", .Member)
+    let (row, _) = create_bridge_pairing(owner.clone(), "br-2", "Work", "DEADBEEF", "hash-abc", 1000)?
+
+    let (active, resp) = activate_bridge_pairing(owner.clone(), row, "hash-abc", "tok-1", 5000)?
+    assert active.status == .Active
+    assert active.pair_code_hash == ""
+    assert resp.status == .Active
+    assert resp.paired_at_ms == 5000
+
+    let replay_failed = match (try { activate_bridge_pairing(owner, active, "hash-abc", "tok-2", 6000)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Conflict
+    }
+    assert replay_failed
+}
+
+test "activate pairing rejects expired code with 410 and cross-user with 403" {
+    let owner = mk_auth("t1", "u1", "s1", .Member)
+    let attacker = mk_auth("t1", "u2", "s1", .Member)
+    let (row, _) = create_bridge_pairing(owner.clone(), "br-3", "Home", "0123ABCD", "hash-xyz", 1000)?
+
+    let expired = match (try { activate_bridge_pairing(owner, row.clone(), "hash-xyz", "tok", 1000 + BRIDGE_PAIR_TTL_MS)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Conflict && err.message == "bridge_pairing_expired"
+    }
+    assert expired
+
+    let forbidden = match (try { activate_bridge_pairing(attacker, row, "hash-xyz", "tok", 2000)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Forbidden
+    }
+    assert forbidden
+}
+
+test "revoke pairing allows owner or admin and blocks other user" {
+    let owner = mk_auth("t1", "u1", "s1", .Member)
+    let other = mk_auth("t1", "u2", "s1", .Member)
+    let admin = mk_auth("t1", "u-admin", "s1", .Admin)
+    let (row, _) = create_bridge_pairing(owner.clone(), "br-4", "Desk", "CAFEBABE", "hash-r", 1000)?
+
+    let denied = match (try { revoke_bridge_pairing(other, row.clone())? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Forbidden
+    }
+    assert denied
+
+    let revoked = revoke_bridge_pairing(admin, row)?
+    assert revoked.status == .Revoked
+    assert revoked.pair_code_hash == ""
+}
+
+test "extension zip path validation blocks traversal" {
+    assert is_safe_zip_entry_path("manifest.json")
+    assert is_safe_zip_entry_path("icons/icon-48.png")
+    assert !is_safe_zip_entry_path("../secret.env")
+    assert !is_safe_zip_entry_path("/etc/passwd")
+    assert !is_safe_zip_entry_path("icons\\evil.png")
+    assert extension_zip_headers("/opt/cosmos/extension")?.len() == 3
+
+    let bad_dir = match (try { extension_zip_headers("../bad")? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .NotFound
+    }
+    assert bad_dir
+}

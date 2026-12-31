@@ -1,0 +1,171 @@
+namespace cosmos.browser
+
+test "BrowserEngineKind canonical wire strings match chromium and blood" {
+    assert cosmos.contracts.BrowserEngineKind.as_wire(.Chromium) == "chromium"
+    assert cosmos.contracts.BrowserEngineKind.as_wire(.Blood) == "blood"
+    assert (cosmos.contracts.BrowserEngineKind.from_wire("chromium")?) == .Chromium
+    assert (cosmos.contracts.BrowserEngineKind.from_wire("blood")?) == .Blood
+    let rejected = false
+    let _bad = cosmos.contracts.BrowserEngineKind.from_wire("blood_stub") catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            rejected = true
+            cosmos.contracts.BrowserEngineKind.Blood
+        }
+    }
+    assert rejected
+}
+
+test "BrowserCapabilities JSON round-trip preserves honest capability flags" {
+    let caps = cosmos.contracts.BrowserCapabilities {
+        engine_kind: .Blood,
+        supports_js: false,
+        supports_screenshot: false,
+        supports_dom_mutation: false,
+        supports_axtree: false,
+        supports_cookies: true,
+        supports_tls_audited: false,
+    }
+    let encoded = std.json.encode(caps)
+    let decoded = std.json.decode<cosmos.contracts.BrowserCapabilities>(encoded)?
+    assert decoded == caps
+    assert encoded.contains("Blood")
+}
+
+test "BrowserError JSON round-trip and to_app_error redact secrets and set remediation" {
+    let err = cosmos.contracts.BrowserError.DisallowedOrigin {
+        url: "https://user:supersecret@evil.example/cb?token=tok123#frag",
+        policy: "origin_not_in_allowlist",
+    }
+    let app_err = cosmos.contracts.BrowserError.to_app_error(err)
+    assert app_err.code == .Forbidden
+    assert app_err.http_status == 403u16
+    assert !app_err.remediation_action.is_empty()
+    assert !app_err.message.contains("supersecret")
+    assert !app_err.message.contains("tok123")
+    assert !app_err.message.contains("frag")
+    assert app_err.message.contains("<redacted>@evil.example/cb")
+
+    let nav_err = cosmos.contracts.BrowserError.NavigationFailed {
+        url: "https://app.example/oauth?code=secretcode",
+        reason: "connection reset",
+    }
+    let nav_app = cosmos.contracts.BrowserError.to_app_error(nav_err)
+    assert nav_app.code == .UpstreamUnavailable
+    assert !nav_app.message.contains("secretcode")
+    assert !nav_app.remediation_action.is_empty()
+
+    let encoded = std.json.encode(app_err)
+    let decoded = std.json.decode<cosmos.contracts.AppError>(encoded)?
+    assert decoded == app_err
+}
+
+test "origin allowlist blocks disallowed schemes, userinfo, and unapproved hosts" {
+    let allow = ["https://app.example.com", "http://127.0.0.1:8420"]
+    let ok = validate_origin_allowed("https://app.example.com/dashboard?x=1", allow)?
+    assert ok == "https://app.example.com"
+
+    let bad_schemes = ["file:///etc/passwd", "chrome://settings", "javascript:alert(1)", "https://user:pw@app.example.com/"]
+    for u in bad_schemes {
+        let denied = false
+        let _r = validate_origin_allowed(u, allow) catch {
+            cosmos.contracts.BrowserError.DisallowedOrigin { url, .. } => {
+                assert !url.contains("pw")
+                denied = true
+                ""
+            }
+            cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+            | cosmos.contracts.BrowserError.SessionNotFound { .. }
+            | cosmos.contracts.BrowserError.TargetChanged { .. }
+            | cosmos.contracts.BrowserError.NavigationFailed { .. }
+            | cosmos.contracts.BrowserError.ElementNotFound { .. }
+            | cosmos.contracts.BrowserError.Timeout { .. }
+            | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+            | cosmos.contracts.BrowserError.TransportClosed { .. } => {
+                assert false
+                ""
+            }
+        }
+        assert denied
+    }
+
+    let unapproved = false
+    let _r2 = validate_origin_allowed("https://attacker.example/steal?k=secret", allow) catch {
+        cosmos.contracts.BrowserError.DisallowedOrigin { url, policy } => {
+            assert policy == "origin_not_in_allowlist"
+            assert !url.contains("secret")
+            unapproved = true
+            ""
+        }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => {
+                assert false
+                ""
+            }
+    }
+    assert unapproved
+}
+
+test "viewport and timeout bounds reject out-of-range inputs without trapping" {
+    let bad_vp = false
+    validate_viewport(0, 720) catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { limit_name, .. } => {
+            assert limit_name == "viewport_dimension"
+            bad_vp = true
+        }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => { assert false }
+    }
+    assert bad_vp
+
+    let huge_vp = false
+    validate_viewport(8192, 720) catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => { huge_vp = true }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => { assert false }
+    }
+    assert huge_vp
+
+    validate_viewport(1280, 720)?
+    validate_timeout_ms("navigate", 5000)?
+
+    let bad_req = cosmos.contracts.CreateBrowserSessionReq {
+        owner_user_id: "u1",
+        scope_id: "s1",
+        profile_partition: "p1",
+        allowed_origins: ["https://app.example.com"],
+        viewport_width: 0,
+        viewport_height: 720,
+    }
+    let req_rejected = false
+    validate_session_request(bad_req) catch {
+        cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => { req_rejected = true }
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => { assert false }
+    }
+    assert req_rejected
+}

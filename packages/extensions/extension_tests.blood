@@ -1,0 +1,47 @@
+namespace cosmos.extensions
+
+test "validate_manifest enforces mv3 and least-privilege permissions" {
+    let ok = ExtensionManifest {}
+    validate_manifest(ok)?
+
+    let bad_perm = ExtensionManifest { permissions: ["tabs", "<all_urls>"] }
+    let denied = match (try { validate_manifest(bad_perm)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert denied
+
+    let bad_ver = ExtensionManifest { manifest_version: 2u8 }
+    let rejected = match (try { validate_manifest(bad_ver)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert rejected
+}
+
+test "validate_bundle_entries requires manifest.json and blocks traversal" {
+    let good: Vec<ExtensionBundleEntry> = [
+        ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 256 },
+        ExtensionBundleEntry { rel_path: "background.js", content_type: "text/javascript", size_bytes: 512 },
+    ]
+    validate_bundle_entries(good)?
+
+    let trav: Vec<ExtensionBundleEntry> = [
+        ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 256 },
+        ExtensionBundleEntry { rel_path: "../secret.env", content_type: "text/plain", size_bytes: 16 },
+    ]
+    let blocked = match (try { validate_bundle_entries(trav)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert blocked
+
+    let no_manifest: Vec<ExtensionBundleEntry> = [
+        ExtensionBundleEntry { rel_path: "background.js", content_type: "text/javascript", size_bytes: 512 },
+    ]
+    let missing = match (try { validate_bundle_entries(no_manifest)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert missing
+}

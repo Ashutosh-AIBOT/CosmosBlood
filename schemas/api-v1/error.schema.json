@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://cosmos.local/schemas/api-v1/error.schema.json",
+  "title": "AppError",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "code",
+    "message",
+    "remediation_action",
+    "retryable",
+    "http_status",
+    "retry_after_ms"
+  ],
+  "properties": {
+    "code": { "$ref": "#/$defs/ErrorCode" },
+    "message": { "type": "string" },
+    "remediation_action": { "type": "string" },
+    "retryable": { "type": "boolean" },
+    "http_status": { "type": "integer", "minimum": 100, "maximum": 599 },
+    "retry_after_ms": { "type": ["integer", "null"], "minimum": 0 }
+  },
+  "$defs": {
+    "ErrorCode": {
+      "type": "string",
+      "enum": [
+        "ValidationFailed",
+        "Unauthorized",
+        "Forbidden",
+        "NotFound",
+        "Conflict",
+        "RateLimited",
+        "UnsupportedCapability",
+        "ResourceLimitExceeded",
+        "UpstreamUnavailable",
+        "InternalError"
+      ]
+    }
+  }
+}

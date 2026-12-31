@@ -1,0 +1,203 @@
+/* Raw color primitives — ONLY file allowed to contain hex/rgb/hsl literals. */
+@layer tokens {
+  :root {
+    /* Neutral light & dark anchors */
+    --p-white: #fcfcfa;
+    --p-black: #0a0a0b;
+    --p-hc-light-text: #111111;
+    --p-hc-light-muted: #343438;
+    --p-hc-light-line: #48484f;
+    --p-hc-dark-text: #f7f7f5;
+    --p-hc-dark-muted: #d2d2d8;
+    --p-hc-dark-line: #9a9aa6;
+
+    /* 1. cosmos-clay (warm charcoal & paper, default) */
+    --p-clay-l-page: #f7f3ed;
+    --p-clay-l-sidebar: #eee8df;
+    --p-clay-l-surface: #fcfaf6;
+    --p-clay-l-raised: #ffffff;
+    --p-clay-l-hover: #e8e0d5;
+    --p-clay-l-line: #d4cabd;
+    --p-clay-l-selected: #e3d6c7;
+    --p-clay-l-text: #221d18;
+    --p-clay-l-muted: #5d5348;
+    --p-clay-l-primary: #a34c2b;
+    --p-clay-l-primary-hover: #8a3d20;
+    --p-clay-l-accent: #2f6b5f;
+    --p-clay-l-user: #e6dbd0;
+    --p-clay-d-page: #171412;
+    --p-clay-d-sidebar: #1e1a17;
+    --p-clay-d-surface: #221d1a;
+    --p-clay-d-raised: #2a2420;
+    --p-clay-d-hover: #332c27;
+    --p-clay-d-line: #423932;
+    --p-clay-d-selected: #3f3028;
+    --p-clay-d-text: #ede6dc;
+    --p-clay-d-muted: #aba094;
+    --p-clay-d-primary: #df7d56;
+    --p-clay-d-primary-hover: #ea916e;
+    --p-clay-d-accent: #68b5a6;
+    --p-clay-d-user: #2d2520;
+
+    /* 2. obsidian-blue */
+    --p-blue-l-page: #f4f6fa;
+    --p-blue-l-sidebar: #e9edf5;
+    --p-blue-l-surface: #fbfcfe;
+    --p-blue-l-raised: #ffffff;
+    --p-blue-l-hover: #dfe6f2;
+    --p-blue-l-line: #c7d1e3;
+    --p-blue-l-selected: #d6e2f7;
+    --p-blue-l-text: #161c28;
+    --p-blue-l-muted: #4b556b;
+    --p-blue-l-primary: #1f56b8;
+    --p-blue-l-primary-hover: #184496;
+    --p-blue-l-accent: #0f766e;
+    --p-blue-l-user: #dce5f5;
+    --p-blue-d-page: #0f131a;
+    --p-blue-d-sidebar: #141a24;
+    --p-blue-d-surface: #18202c;
+    --p-blue-d-raised: #202a38;
+    --p-blue-d-hover: #283446;
+    --p-blue-d-line: #344359;
+    --p-blue-d-selected: #1f3354;
+    --p-blue-d-text: #e6ecf5;
+    --p-blue-d-muted: #9aa8bf;
+    --p-blue-d-primary: #6ba0ff;
+    --p-blue-d-primary-hover: #8ab4ff;
+    --p-blue-d-accent: #4cc4b8;
+    --p-blue-d-user: #1c2738;
+
+    /* 3. forest-moss */
+    --p-moss-l-page: #f3f6f2;
+    --p-moss-l-sidebar: #e7ede5;
+    --p-moss-l-surface: #fafcfa;
+    --p-moss-l-raised: #ffffff;
+    --p-moss-l-hover: #dde6da;
+    --p-moss-l-line: #c5d1c0;
+    --p-moss-l-selected: #d3e2ce;
+    --p-moss-l-text: #192218;
+    --p-moss-l-muted: #4b5a49;
+    --p-moss-l-primary: #2d6a42;
+    --p-moss-l-primary-hover: #225333;
+    --p-moss-l-accent: #6c5b34;
+    --p-moss-l-user: #dae5d7;
+    --p-moss-d-page: #111612;
+    --p-moss-d-sidebar: #161d17;
+    --p-moss-d-surface: #1a231c;
+    --p-moss-d-raised: #222d24;
+    --p-moss-d-hover: #2a372c;
+    --p-moss-d-line: #364739;
+    --p-moss-d-selected: #243b2a;
+    --p-moss-d-text: #e6efe5;
+    --p-moss-d-muted: #9bb099;
+    --p-moss-d-primary: #6fc288;
+    --p-moss-d-primary-hover: #88d19e;
+    --p-moss-d-accent: #cfb578;
+    --p-moss-d-user: #202b22;
+
+    /* 4. amber-gold */
+    --p-amber-l-page: #faf6ee;
+    --p-amber-l-sidebar: #f1eadc;
+    --p-amber-l-surface: #fefcf7;
+    --p-amber-l-raised: #ffffff;
+    --p-amber-l-hover: #e9dec7;
+    --p-amber-l-line: #d6c8aa;
+    --p-amber-l-selected: #ead8b3;
+    --p-amber-l-text: #241d11;
+    --p-amber-l-muted: #5f523a;
+    --p-amber-l-primary: #935b08;
+    --p-amber-l-primary-hover: #774905;
+    --p-amber-l-accent: #2c6472;
+    --p-amber-l-user: #ebe0c8;
+    --p-amber-d-page: #16130e;
+    --p-amber-d-sidebar: #1d1912;
+    --p-amber-d-surface: #221d14;
+    --p-amber-d-raised: #2b2419;
+    --p-amber-d-hover: #352c1f;
+    --p-amber-d-line: #473b29;
+    --p-amber-d-selected: #44341c;
+    --p-amber-d-text: #f1eadb;
+    --p-amber-d-muted: #b3a487;
+    --p-amber-d-primary: #e0a742;
+    --p-amber-d-primary-hover: #ecb85d;
+    --p-amber-d-accent: #6ab5c7;
+    --p-amber-d-user: #2e261a;
+
+    /* 5. violet-dusk */
+    --p-violet-l-page: #f6f4fa;
+    --p-violet-l-sidebar: #ece7f4;
+    --p-violet-l-surface: #fcfbfe;
+    --p-violet-l-raised: #ffffff;
+    --p-violet-l-hover: #e2daf0;
+    --p-violet-l-line: #cfc3e2;
+    --p-violet-l-selected: #dfd2f5;
+    --p-violet-l-text: #1f192b;
+    --p-violet-l-muted: #564a6d;
+    --p-violet-l-primary: #6b3db5;
+    --p-violet-l-primary-hover: #562e96;
+    --p-violet-l-accent: #2b6f8a;
+    --p-violet-l-user: #e3dbf2;
+    --p-violet-d-page: #13111a;
+    --p-violet-d-sidebar: #191622;
+    --p-violet-d-surface: #1f1b2a;
+    --p-violet-d-raised: #272235;
+    --p-violet-d-hover: #312a42;
+    --p-violet-d-line: #403756;
+    --p-violet-d-selected: #342552;
+    --p-violet-d-text: #ece8f5;
+    --p-violet-d-muted: #a69abc;
+    --p-violet-d-primary: #a987f0;
+    --p-violet-d-primary-hover: #bc9ff7;
+    --p-violet-d-accent: #69bcd9;
+    --p-violet-d-user: #252033;
+
+    /* 6. neutral-slate */
+    --p-slate-l-page: #f5f5f6;
+    --p-slate-l-sidebar: #ebecee;
+    --p-slate-l-surface: #fcfcfd;
+    --p-slate-l-raised: #ffffff;
+    --p-slate-l-hover: #e1e2e5;
+    --p-slate-l-line: #cbccd1;
+    --p-slate-l-selected: #d7d9df;
+    --p-slate-l-text: #18181b;
+    --p-slate-l-muted: #52525b;
+    --p-slate-l-primary: #2f3542;
+    --p-slate-l-primary-hover: #1f242e;
+    --p-slate-l-accent: #0f6b78;
+    --p-slate-l-user: #e0e2e6;
+    --p-slate-d-page: #111214;
+    --p-slate-d-sidebar: #17181b;
+    --p-slate-d-surface: #1c1d21;
+    --p-slate-d-raised: #24262b;
+    --p-slate-d-hover: #2d3036;
+    --p-slate-d-line: #3b3e47;
+    --p-slate-d-selected: #323640;
+    --p-slate-d-text: #ececef;
+    --p-slate-d-muted: #a1a3ad;
+    --p-slate-d-primary: #93a3c0;
+    --p-slate-d-primary-hover: #aebbd3;
+    --p-slate-d-accent: #5ec0ce;
+    --p-slate-d-user: #22242a;
+
+    /* Shared status, diff & syntax primitives */
+    --p-l-danger: #b42318;
+    --p-l-green: #166534;
+    --p-l-diff-add: #e6f4ea;
+    --p-l-diff-remove: #fce8e6;
+    --p-l-word-change: #fff0c2;
+    --p-l-syn-keyword: #8c2d6e;
+    --p-l-syn-string: #1f6b3a;
+    --p-l-syn-number: #9a4a12;
+    --p-l-syn-property: #1d4e89;
+
+    --p-d-danger: #f97066;
+    --p-d-green: #5ed085;
+    --p-d-diff-add: #163022;
+    --p-d-diff-remove: #381b1e;
+    --p-d-word-change: #423414;
+    --p-d-syn-keyword: #e692c8;
+    --p-d-syn-string: #8ad6a0;
+    --p-d-syn-number: #f0ae72;
+    --p-d-syn-property: #82b8f5;
+  }
+}

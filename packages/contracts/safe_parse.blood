@@ -1,0 +1,56 @@
+namespace cosmos.contracts
+
+pub const DEFAULT_MAX_JSON_BYTES: u64 = 1048576
+
+pub fn safe_slice_str(input: str, start: u64, end: u64) -> view str fails { AppError } {
+    if (start > end) {
+        fail AppError.validation("slice start exceeds end", "use_valid_utf8_boundaries")
+    }
+    let len = input.len()
+    if (end > len) {
+        fail AppError.validation("slice end exceeds string length", "use_valid_utf8_boundaries")
+    }
+    if (!std.text.is_char_boundary(input, start) || !std.text.is_char_boundary(input, end)) {
+        fail AppError.validation("slice splits UTF-8 codepoint boundary", "use_valid_utf8_boundaries")
+    }
+    match std.text.get_view(input, start, end) {
+        .Some(v) => v
+        .None => {
+            fail AppError.validation("invalid UTF-8 slice range", "use_valid_utf8_boundaries")
+        }
+    }
+}
+
+pub fn safe_utf8(bytes: [u8]) -> str fails { AppError } {
+    std.text.from_utf8_slice(bytes) catch {
+        std.Malformed { at } => {
+            fail AppError.validation("invalid UTF-8 byte sequence at offset ${at}", "provide_valid_utf8_bytes")
+        }
+    }
+}
+
+pub fn safe_checked_add_u64(a: u64, b: u64) -> u64 fails { AppError } {
+    std.u64.checked_add(a, b) catch {
+        std.Overflow { .. } => {
+            fail AppError.validation("unsigned 64-bit integer addition overflow", "check_arithmetic_bounds")
+        }
+    }
+}
+
+pub fn safe_get_elem<T>(items: [T], idx: u64) -> view T fails { AppError } {
+    if (idx >= items.len) {
+        fail AppError.validation("slice index ${idx} out of bounds for len ${items.len}", "check_collection_bounds")
+    }
+    items[idx]
+}
+
+pub fn decode_bounded_json<T: std.Json>(bytes: [u8], max_bytes: u64) -> T fails { AppError } {
+    if (bytes.len > max_bytes) {
+        fail AppError.resource_limit("JSON payload size ${bytes.len} exceeds max_bytes ${max_bytes}")
+    }
+    std.json.decode_bytes<T>(bytes) catch {
+        bad => {
+            fail AppError.validation("malformed JSON payload: ${bad.format()}", "fix_json_payload")
+        }
+    }
+}

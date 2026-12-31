@@ -1,0 +1,56 @@
+namespace cosmos.agent_loop.prompt
+
+pub const MAX_COMPACTIONS_UNANSWERED: u32 = 4u32
+
+@derive(Eq, Show, std.Json)
+pub struct CompactionState {
+    pub unanswered_count: u32 = 0u32
+    pub last_compacted_tokens: u64 = 0
+    pub active_turn_accepting_steer: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub enum CompactionDecision {
+    Skip,
+    DeferForSteer,
+    Compact { target_tokens: u64, share_pct: u32 },
+    Overflow { reason: str },
+}
+
+pub fn overflow_share_pct(unanswered_count: u32) -> u32 {
+    if (unanswered_count == 0u32) { 70u32 }
+    else if (unanswered_count == 1u32) { 50u32 }
+    else if (unanswered_count == 2u32) { 35u32 }
+    else { 25u32 }
+}
+
+pub fn compaction_input_limit(max_input_tokens: u64, reserve_output: u64, threshold_pct: u64) -> u64 {
+    let pct_limit = (max_input_tokens * threshold_pct) / 100
+    let reserve_limit = if (max_input_tokens > reserve_output) { max_input_tokens - reserve_output } else { 0 }
+    if (pct_limit < reserve_limit) { pct_limit } else { reserve_limit }
+}
+
+pub fn plan_compaction(
+    state: CompactionState,
+    est_tokens: u64,
+    max_input_tokens: u64,
+    reserve_output: u64,
+) -> CompactionDecision {
+    if (state.active_turn_accepting_steer) {
+        return .DeferForSteer
+    }
+    let limit = compaction_input_limit(max_input_tokens, reserve_output, 85)
+    if (est_tokens <= limit) {
+        return .Skip
+    }
+    if (state.unanswered_count >= MAX_COMPACTIONS_UNANSWERED) {
+        return .Overflow { reason: "start_new_thread_or_reduce_input" }
+    }
+    // Regrowth hysteresis: require budget / 4 growth after previous compaction.
+    if (state.last_compacted_tokens > 0 && est_tokens < state.last_compacted_tokens + (limit / 4)) {
+        return .Skip
+    }
+    let share = overflow_share_pct(state.unanswered_count)
+    let target = (limit * share.to_u64()) / 100
+    .Compact { target_tokens: target, share_pct: share }
+}

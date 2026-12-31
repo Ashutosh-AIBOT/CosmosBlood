@@ -1,0 +1,30 @@
+namespace cosmos.cli
+
+test "cli command parser recognizes supported operator commands" {
+    assert parse_command("serve") == .Some(.Serve)
+    assert parse_command(" HEALTH ") == .Some(.Health)
+    assert parse_command("migrate") == .Some(.Migrate)
+    assert parse_command("unknown") is .None
+    assert requires_data_dir(.Serve)
+    assert !requires_data_dir(.Version)
+    assert !command_summary(.Status).is_empty()
+}
+
+test "parse_args extracts host and directory overrides cleanly" {
+    let parsed = parse_args(["serve", "--host", "0.0.0.0", "--data-dir", "/var/lib/cosmos/data"])?
+    assert parsed.command == .Serve
+    assert parsed.host == .Some("0.0.0.0")
+    assert parsed.data_dir == .Some("/var/lib/cosmos/data")
+
+    let empty = match (try { parse_args([])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert empty
+
+    let unknown = match (try { parse_args(["bogus"])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert unknown
+}

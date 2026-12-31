@@ -1,0 +1,30 @@
+namespace cosmos.browser
+
+pub fn is_blocked_metadata_origin(origin: str) -> bool {
+    let lower = std.text.ascii_lower_str(origin)
+    lower.contains("://169.254.169.254")
+        || lower.contains("://metadata.google.internal")
+        || lower.contains("://100.100.100.200")
+}
+
+pub fn check_origin_policy(
+    url: str,
+    allowed_origins: [str],
+) -> str fails { cosmos.contracts.BrowserError } {
+    let origin = extract_origin(url)?
+    if (is_blocked_metadata_origin(origin)) {
+        fail cosmos.contracts.BrowserError.DisallowedOrigin {
+            url: cosmos.contracts.redact_url_for_error(url),
+            policy: "metadata_ip_denied",
+        }
+    }
+    validate_origin_allowed(url, allowed_origins)?
+    origin
+}
+
+pub fn verify_post_redirect_origin(
+    final_url: str,
+    allowed_origins: [str],
+) -> str fails { cosmos.contracts.BrowserError } {
+    check_origin_policy(final_url, allowed_origins)?
+}

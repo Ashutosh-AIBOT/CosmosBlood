@@ -1,0 +1,71 @@
+namespace cosmos.workspace
+
+test "is_safe_relative_path and resolve_safe_path block traversal and secret files" {
+    let root = WorkspaceRoot {
+        id: "w1",
+        tenant_id: "t1",
+        scope_id: "/L8/u1",
+        title: "Demo",
+        root_dir: "/srv/cosmos/workspaces/w1",
+    }
+    assert is_safe_relative_path("src/main.blood")
+    assert !is_safe_relative_path("../etc/passwd")
+    assert !is_safe_relative_path("/etc/passwd")
+    assert !is_safe_relative_path("a\\b.blood")
+    assert is_sensitive_filename(".env")
+    assert is_sensitive_filename("config/auth.json")
+    assert !is_sensitive_filename("src/auth.blood")
+
+    let joined = resolve_safe_path(root.clone(), "src/app.blood")?
+    assert joined == "/srv/cosmos/workspaces/w1/src/app.blood"
+
+    let trav = match (try { resolve_safe_path(root.clone(), "../secret.txt")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert trav
+
+    let sec = match (try { resolve_safe_path(root, ".env.local")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert sec
+}
+
+test "project create list delete enforces tenant and scope isolation" {
+    let p1 = WorkspaceRoot { id: "p1", tenant_id: "t1", scope_id: "s1", root_dir: "/w/p1" }
+    let p2 = WorkspaceRoot { id: "p2", tenant_id: "t1", scope_id: "s2", root_dir: "/w/p2" }
+
+    let list1 = create_project([], p1.clone())?
+    let list2 = create_project(list1, p2)?
+    assert list_projects_in_scope(list2.clone(), "t1", "s1").len() == 1
+
+    let dup = match (try { create_project(list2.clone(), p1)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Conflict
+    }
+    assert dup
+
+    let (_, denied) = delete_project(list2.clone(), "t1", "s2", "p1")
+    assert !denied
+
+    let (after, deleted) = delete_project(list2, "t1", "s1", "p1")
+    assert deleted
+    assert after.len() == 1
+    assert after[0].id == "p2"
+}
+
+test "git branch and commit subject validators enforce repo conventions" {
+    assert is_protected_branch("main")
+    assert !is_valid_agent_branch("main")
+    assert is_valid_agent_branch("feat/092-workspace")
+    assert !is_valid_agent_branch("random-branch")
+    assert is_clean(GitStatusSummary { branch: "feat/092-workspace" })
+
+    validate_commit_subject("feat(workspace): add path guards and git checks")?
+    let bad_fmt = match (try { validate_commit_subject("updated stuff")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad_fmt
+}

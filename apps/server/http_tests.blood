@@ -1,0 +1,27 @@
+namespace cosmos.server
+
+test "server router serves live html health 8-cli registry mcp status and 404" {
+    let root = dispatch_http_request("GET", "/")
+    assert root.status == 200u16
+    assert root.body.contains("What should we work on?")
+
+    let health = dispatch_http_request("GET", "/api/v1/health")
+    assert health.status == 200u16
+    assert health.body.contains("\"status\":\"ok\"")
+
+    let clis = dispatch_http_request("GET", "/api/v1/cli-registry/detect")
+    assert clis.status == 200u16
+    assert clis.body.contains("\"id\":\"kilo\"")
+    assert clis.body.contains("\"id\":\"opencode\"")
+    assert clis.body.contains("\"id\":\"claude\"")
+
+    let mcp = dispatch_http_request("GET", "/api/v1/mcp/status")
+    assert mcp.status == 200u16
+    assert mcp.body.contains("\"visible\":true")
+
+    let miss = dispatch_http_request("GET", "/api/v1/does-not-exist")
+    assert miss.status == 404u16
+
+    let post_bad = dispatch_http_request("POST", "/api/v1/health")
+    assert post_bad.status == 405u16
+}

@@ -1,0 +1,182 @@
+namespace cosmos.modules.knowledge
+
+/// Knowledge Desk dual-axis entry (Event Time + System Time + memory wing).
+@derive(Copy, Eq, Show, std.Json)
+pub enum KnowledgeBucket {
+    TodayNews,
+    ImportantInfo,
+    CriticalLearning,
+    History,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeItem {
+    pub id: str
+    pub wing: str
+    pub bucket: KnowledgeBucket
+    pub scope_id: str
+    pub title: str
+    pub body: str = ""
+    pub published_at_ms: u64
+    pub first_seen_at_ms: u64
+    pub last_seen_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeQuery {
+    pub scope_id: str
+    pub bucket: Option<KnowledgeBucket> = .None
+    pub wing: Option<str> = .None
+    pub keyword: str = ""
+    pub from_published_ms: u64 = 0
+    pub to_published_ms: u64 = 0
+    pub limit: u32 = 100
+}
+
+pub const MAX_QUERY_LIMIT: u32 = 200
+pub const DEFAULT_QUERY_LIMIT: u32 = 100
+
+pub fn clamp_limit(limit: u32) -> u32 {
+    if (limit == 0u32) { 1u32 } else if (limit > MAX_QUERY_LIMIT) { MAX_QUERY_LIMIT } else { limit }
+}
+
+fn contains_ci(haystack: str, needle: str) -> bool {
+    let n = std.text.ascii_lower_str(needle.trim())
+    if (n.is_empty()) { return true }
+    let h = std.text.ascii_lower_str(haystack)
+    h.contains(n)
+}
+
+pub fn assert_scope_item(scope_id: str, item: KnowledgeItem) -> () fails { cosmos.contracts.AppError } {
+    if (scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("scope_id must not be empty", "provide_scope_id")
+    }
+    if (item.scope_id != scope_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "knowledge_scope_forbidden", "switch_to_authorized_scope")
+    }
+    ()
+}
+
+pub fn is_in_time_window(item: KnowledgeItem, from_ms: u64, to_ms: u64) -> bool {
+    let after_from = from_ms == 0 || item.published_at_ms >= from_ms
+    let before_to = to_ms == 0 || item.published_at_ms <= to_ms
+    after_from && before_to
+}
+
+pub fn matches_query(item: KnowledgeItem, q: KnowledgeQuery) -> bool {
+    if (item.scope_id != q.scope_id) { return false }
+    let bucket_ok = match q.bucket {
+        .Some(b) => item.bucket == b,
+        .None => true,
+    }
+    if (!bucket_ok) { return false }
+    let wing_ok = match q.wing {
+        .Some(w) => {
+            let needle = std.text.ascii_lower_str(w.trim())
+            needle.is_empty() || std.text.ascii_lower_str(item.wing.trim()) == needle
+        }
+        .None => true,
+    }
+    if (!wing_ok) { return false }
+    if (!is_in_time_window(item, q.from_published_ms, q.to_published_ms)) { return false }
+    let kw = q.keyword.trim()
+    if (kw.is_empty()) { return true }
+    contains_ci(item.title, kw) || contains_ci(item.body, kw) || contains_ci(item.id, kw)
+}
+
+pub fn filter_items(items: Vec<KnowledgeItem>, q: KnowledgeQuery) -> Vec<KnowledgeItem> {
+    let out: Vec<KnowledgeItem> = []
+    let cap = clamp_limit(if (q.limit == 0u32) { DEFAULT_QUERY_LIMIT } else { q.limit })
+    let count: u32 = 0u32
+    for item in items {
+        if (!matches_query(item.clone(), q.clone())) { continue }
+        if (count >= cap) { break }
+        out.push(item.clone())
+        count = count + 1u32
+    }
+    out
+}
+
+pub fn upsert_by_id(items: Vec<KnowledgeItem>, item: KnowledgeItem) -> Vec<KnowledgeItem> fails { cosmos.contracts.AppError } {
+    if (item.id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("id must not be empty", "provide_item_id")
+    }
+    if (item.scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.validation("scope_id must not be empty", "provide_scope_id")
+    }
+    let out: Vec<KnowledgeItem> = []
+    let replaced = false
+    for existing in items {
+        if (existing.id == item.id) {
+            if (existing.scope_id != item.scope_id) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "knowledge_scope_forbidden", "switch_to_authorized_scope")
+            }
+            out.push(item.clone())
+            replaced = true
+        } else {
+            out.push(existing.clone())
+        }
+    }
+    if (!replaced) { out.push(item.clone()) }
+    out
+}
+
+pub fn bucket_rank(bucket: KnowledgeBucket) -> u8 {
+    match bucket {
+        .CriticalLearning => 4u8,
+        .ImportantInfo => 3u8,
+        .TodayNews => 2u8,
+        .History => 1u8,
+    }
+}
+
+/// RAG gate: only scoped, non-empty, non-news-noise items are eligible.
+/// CriticalLearning always eligible; ImportantInfo/History eligible; TodayNews
+/// eligible only when it has a body (not a bare headline stub).
+pub fn eligible_for_rag(item: KnowledgeItem, scope_id: str) -> bool {
+    if (item.scope_id != scope_id) { return false }
+    if (item.id.trim().is_empty() || item.title.trim().is_empty()) { return false }
+    match item.bucket {
+        .CriticalLearning => true,
+        .ImportantInfo => true,
+        .History => true,
+        .TodayNews => !item.body.trim().is_empty(),
+    }
+}
+
+pub fn rag_candidates(items: Vec<KnowledgeItem>, scope_id: str, limit: u32) -> Vec<KnowledgeItem> {
+    let out: Vec<KnowledgeItem> = []
+    let cap = clamp_limit(if (limit == 0u32) { DEFAULT_QUERY_LIMIT } else { limit })
+    let count: u32 = 0u32
+    // Prefer higher-importance buckets by selecting in rank passes.
+    let pass: u8 = 4u8
+    while (pass >= 1u8 && count < cap) {
+        for item in items {
+            if (count >= cap) { break }
+            if (bucket_rank(item.bucket) != pass) { continue }
+            if (!eligible_for_rag(item.clone(), scope_id.clone())) { continue }
+            out.push(item.clone())
+            count = count + 1u32
+        }
+        if (pass == 0u8) { break }
+        pass = pass - 1u8
+    }
+    out
+}
+
+pub fn timeline_counts(items: Vec<KnowledgeItem>, scope_id: str) -> (u64, u64, u64, u64) {
+    let today: u64 = 0
+    let important: u64 = 0
+    let critical: u64 = 0
+    let history: u64 = 0
+    for item in items {
+        if (item.scope_id != scope_id) { continue }
+        match item.bucket {
+            .TodayNews => { today = today + 1 },
+            .ImportantInfo => { important = important + 1 },
+            .CriticalLearning => { critical = critical + 1 },
+            .History => { history = history + 1 },
+        }
+    }
+    (today, important, critical, history)
+}

@@ -1,0 +1,97 @@
+namespace cosmos.agent_loop
+
+test "turn phase transitions cleanly and terminal states stay immutable" {
+    let t0 = AgentTurnRecord { turn_id: "t1", thread_id: "th1", tenant_id: "ten1" }
+    let t1 = transition_phase(t0, .Executing)
+    assert t1.phase == .Executing
+    let t2 = transition_phase(t1, .Completed)
+    assert is_terminal(t2.phase)
+    let t3 = transition_phase(t2, .Planning)
+    assert t3.phase == .Completed
+}
+
+test "step_turn enforces max_steps and budget limits and blocks terminal stepping" {
+    let limits = TurnLimits { max_steps: 2u32, max_retries: 2u32, max_spend_cents: 100 }
+    let t0 = AgentTurnRecord { turn_id: "t2", thread_id: "th1", tenant_id: "ten1", phase: .Planning }
+    let t1 = step_turn(t0, limits, 40)?
+    assert t1.phase == .Executing
+    assert t1.step_count == 1u32
+
+    let over_budget = step_turn(t1.clone(), limits, 70)?
+    assert over_budget.phase == .Failed
+    assert over_budget.last_error == .Some("budget_limit_exceeded")
+
+    let terminal_err = match (try { step_turn(over_budget, limits, 0)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Conflict
+    }
+    assert terminal_err
+
+    let t2 = step_turn(t1, limits, 10)?
+    let over_steps = step_turn(t2, limits, 10)?
+    assert over_steps.phase == .Failed
+    assert over_steps.last_error == .Some("max_steps_exceeded")
+}
+
+test "record_retry_or_fail retries up to limit then fails" {
+    let limits = TurnLimits { max_steps: 10u32, max_retries: 1u32, max_spend_cents: 500 }
+    let t0 = AgentTurnRecord { turn_id: "t3", thread_id: "th1", tenant_id: "ten1", phase: .Executing }
+    let t1 = record_retry_or_fail(t0, limits, "transient_timeout")
+    assert t1.phase == .Queued
+    assert t1.retry_count == 1u32
+
+    let t2 = record_retry_or_fail(t1, limits, "still_failing")
+    assert t2.phase == .Failed
+    assert t2.retry_count == 2u32
+}
+
+test "interrupt_with_continuation spawns continuation only when unread steer exists" {
+    let t0 = AgentTurnRecord {
+        turn_id: "t4",
+        thread_id: "th1",
+        tenant_id: "ten1",
+        project_kind: .Trading,
+        phase: .Executing,
+        has_unread_steer: true,
+    }
+    let res = interrupt_with_continuation(t0.clone(), true, "t4-cont")
+    assert res.interrupted.phase == .Interrupted
+    let .Some(cont) = res.continuation else { assert false }
+    assert cont.turn_id == "t4-cont"
+    assert cont.continuation_of == .Some("t4")
+    assert cont.project_kind == .Trading
+
+    let no_resume = interrupt_with_continuation(t0, false, "t4-cont")
+    assert no_resume.continuation is .None
+}
+
+test "recover_stranded_turns marks active turns interrupted and preserves completed" {
+    let turns: Vec<AgentTurnRecord> = [
+        AgentTurnRecord { turn_id: "a", thread_id: "th1", tenant_id: "ten1", phase: .Completed },
+        AgentTurnRecord { turn_id: "b", thread_id: "th1", tenant_id: "ten1", phase: .Executing },
+        AgentTurnRecord { turn_id: "c", thread_id: "th1", tenant_id: "ten1", phase: .Queued },
+    ]
+    let (out, count) = recover_stranded_turns(turns)
+    assert count == 2u32
+    assert out[0].phase == .Completed
+    assert out[1].phase == .Interrupted
+    assert out[2].phase == .Interrupted
+    assert project_kind_slug(.Freefall) == "freefall"
+}
+
+test "schedule due checks clamp interval floor and coalesce missed runs" {
+    let s1 = ProjectSchedule { id: "s1", tenant_id: "t1", thread_id: "th1", interval_ms: 1000, last_run_ms: 100_000 }
+    let s2 = ProjectSchedule { id: "s2", tenant_id: "t1", thread_id: "th2", enabled: false, last_run_ms: 0 }
+    let s3 = ProjectSchedule { id: "s3", tenant_id: "t1", thread_id: "th3", interval_ms: 300_000, last_run_ms: 0 }
+
+    assert !is_schedule_due(s1.clone(), 120_000)
+    assert is_schedule_due(s1.clone(), 160_000)
+    assert !is_schedule_due(s2.clone(), 500_000)
+
+    let due = select_due_schedules([s1, s2, s3], 160_000, 1u32)
+    assert due.len() == 1
+    assert due[0].id == "s1"
+
+    let ran = mark_schedule_ran(due[0].clone(), 160_000)
+    assert !is_schedule_due(ran, 170_000)
+}

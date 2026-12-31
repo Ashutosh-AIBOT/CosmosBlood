@@ -1,0 +1,223 @@
+namespace cosmos.modules.skills
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ProposalStatus {
+    Pending,
+    Approved,
+    Rejected,
+    Archived,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SkillRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub layer: cosmos.contracts.LayerId
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub enabled: bool
+    pub revision: u64
+    pub archived_at_ms: Option<u64>
+    pub archive_reason: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SkillProposal {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub candidate: SkillCandidate
+    pub target_layer: cosmos.contracts.LayerId
+    pub status: ProposalStatus
+    pub gate: PromotionGateResult
+    pub proposed_by: str
+    pub created_at_ms: u64
+    pub decided_by: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ArchivedSkill {
+    pub id: str
+    pub skill_id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub snapshot_json: str
+    pub archived_at_ms: u64
+    pub archive_reason: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SkillsVaultState {
+    pub skills: Vec<SkillRecord>
+    pub proposals: Vec<SkillProposal>
+    pub archives: Vec<ArchivedSkill>
+}
+
+pub fn SkillsVaultState.empty() -> SkillsVaultState {
+    SkillsVaultState { skills: [], proposals: [], archives: [] }
+}
+
+fn ensure_scope(auth: cosmos.repo.AuthContext, tenant_id: str, scope_id: str) -> () fails { cosmos.contracts.AppError } {
+    cosmos.repo.assert_scope_match(auth, tenant_id, scope_id) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+}
+
+fn find_skill_index(state: SkillsVaultState, tenant_id: str, scope_id: str, id: str) -> Option<u64> {
+    let i: u64 = 0
+    for s in state.skills {
+        if (s.tenant_id == tenant_id && s.scope_id == scope_id && s.id == id) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+fn find_proposal_index(state: SkillsVaultState, tenant_id: str, scope_id: str, id: str) -> Option<u64> {
+    let i: u64 = 0
+    for p in state.proposals {
+        if (p.tenant_id == tenant_id && p.scope_id == scope_id && p.id == id) { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+pub fn list_visible(auth: cosmos.repo.AuthContext, state: SkillsVaultState, tenant_id: str, scope_id: str) -> (Vec<SkillRecord>, Vec<SkillProposal>, u64) fails { cosmos.contracts.AppError } {
+    ensure_scope(auth, tenant_id, scope_id)?
+    let skills: Vec<SkillRecord> = []
+    let pending: Vec<SkillProposal> = []
+    let archived_count: u64 = 0
+    for s in state.skills { if (s.tenant_id == tenant_id && s.scope_id == scope_id && s.archived_at_ms is .None) { skills.push(s.clone()) } }
+    for p in state.proposals { if (p.tenant_id == tenant_id && p.scope_id == scope_id && p.status == .Pending) { pending.push(p.clone()) } }
+    for a in state.archives { if (a.tenant_id == tenant_id && a.scope_id == scope_id) { archived_count += 1 } }
+    (skills, pending, archived_count)
+}
+
+pub fn propose_skill(
+    auth: cosmos.repo.AuthContext,
+    move state: SkillsVaultState,
+    tenant_id: str,
+    scope_id: str,
+    proposal_id: str,
+    candidate: SkillCandidate,
+    target_layer: cosmos.contracts.LayerId,
+    now_ms: u64,
+) -> (SkillsVaultState, SkillProposal) fails { cosmos.contracts.AppError } {
+    ensure_scope(auth.clone(), tenant_id.clone(), scope_id.clone())?
+    let gate = evaluate_promotion_bar(candidate.clone(), target_layer)
+    if (!gate.passed) {
+        let msg = "promotion_gate_failed"
+        for r in gate.reasons { msg = "${msg}:${r}" }
+        fail cosmos.contracts.AppError {
+            code: .ValidationFailed,
+            message: msg,
+            remediation_action: "fix_candidate_and_retry",
+            retryable: false,
+            http_status: 422u16,
+            retry_after_ms: .None,
+        }
+    }
+    let proposal = SkillProposal { id: proposal_id.clone(), tenant_id: tenant_id.clone(), scope_id: scope_id.clone(), candidate: candidate.clone(), target_layer, status: .Pending, gate, proposed_by: auth.user_id.clone(), created_at_ms: now_ms, decided_by: .None }
+    let proposals = state.proposals.clone()
+    proposals.push(proposal.clone())
+    let next = SkillsVaultState { skills: state.skills.clone(), proposals, archives: state.archives.clone() }
+    (next, proposal)
+}
+
+pub fn promote_proposal(
+    auth: cosmos.repo.AuthContext,
+    move state: SkillsVaultState,
+    tenant_id: str,
+    scope_id: str,
+    proposal_id: str,
+    skill_id: str,
+) -> (SkillsVaultState, SkillRecord) fails { cosmos.contracts.AppError } {
+    ensure_scope(auth.clone(), tenant_id.clone(), scope_id.clone())?
+    cosmos.repo.assert_role_at_least(auth.clone(), .Admin) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    let .Some(ix) = find_proposal_index(state.clone(), tenant_id.clone(), scope_id.clone(), proposal_id.clone()) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "proposal_not_found", "verify_proposal_id")
+    }
+    let p0 = state.proposals[ix].clone()
+    if (p0.status != .Pending) {
+        fail cosmos.contracts.AppError.new(.Conflict, "proposal_not_pending", "refresh_proposals")
+    }
+    let p = SkillProposal { id: p0.id, tenant_id: p0.tenant_id, scope_id: p0.scope_id, candidate: p0.candidate.clone(), target_layer: p0.target_layer, status: .Approved, gate: p0.gate.clone(), proposed_by: p0.proposed_by, created_at_ms: p0.created_at_ms, decided_by: .Some(auth.user_id.clone()) }
+    let proposals = state.proposals.clone()
+    proposals[ix] = p.clone()
+    let rec = SkillRecord { id: skill_id.clone(), tenant_id: tenant_id.clone(), scope_id: scope_id.clone(), layer: p.target_layer, cue: p.candidate.cue.clone(), lesson: p.candidate.lesson.clone(), evidence: p.candidate.evidence.clone(), enabled: true, revision: 1, archived_at_ms: .None, archive_reason: .None }
+    let skills = state.skills.clone()
+    skills.push(rec.clone())
+    let next = SkillsVaultState { skills, proposals, archives: state.archives.clone() }
+    (next, rec)
+}
+
+pub fn toggle_skill(
+    auth: cosmos.repo.AuthContext,
+    move state: SkillsVaultState,
+    tenant_id: str,
+    scope_id: str,
+    skill_id: str,
+    enabled: bool,
+) -> (SkillsVaultState, SkillRecord) fails { cosmos.contracts.AppError } {
+    ensure_scope(auth, tenant_id.clone(), scope_id.clone())?
+    let .Some(ix) = find_skill_index(state.clone(), tenant_id, scope_id, skill_id.clone()) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "skill_not_found", "verify_skill_id")
+    }
+    let s0 = state.skills[ix].clone()
+    if (s0.archived_at_ms is .Some(_)) {
+        fail cosmos.contracts.AppError.new(.Conflict, "skill_archived", "use_archived_snapshot")
+    }
+    let s1 = SkillRecord { id: s0.id, tenant_id: s0.tenant_id, scope_id: s0.scope_id, layer: s0.layer, cue: s0.cue, lesson: s0.lesson, evidence: s0.evidence, enabled, revision: s0.revision + 1, archived_at_ms: s0.archived_at_ms, archive_reason: s0.archive_reason }
+    let skills = state.skills.clone()
+    skills[ix] = s1.clone()
+    let next = SkillsVaultState { skills, proposals: state.proposals.clone(), archives: state.archives.clone() }
+    (next, s1)
+}
+
+pub fn evaluate_skill(auth: cosmos.repo.AuthContext, state: SkillsVaultState, tenant_id: str, scope_id: str, skill_id: str, candidate: SkillCandidate, target_layer: cosmos.contracts.LayerId) -> PromotionGateResult fails { cosmos.contracts.AppError } {
+    ensure_scope(auth, tenant_id.clone(), scope_id.clone())?
+    let .Some(_) = find_skill_index(state, tenant_id, scope_id, skill_id) else { fail cosmos.contracts.AppError.new(.NotFound, "skill_not_found", "verify_skill_id") }
+    evaluate_promotion_bar(candidate, target_layer)
+}
+
+fn snapshot_json(s: SkillRecord) -> str {
+    "{id:${s.id},tenant:${s.tenant_id},scope:${s.scope_id},cue:${s.cue},lesson:${s.lesson}}"
+}
+
+pub fn retire_skill(
+    auth: cosmos.repo.AuthContext,
+    move state: SkillsVaultState,
+    move tenant_id: str,
+    move scope_id: str,
+    skill_id: str,
+    reason: str,
+    archive_id: str,
+    now_ms: u64,
+) -> (SkillsVaultState, ArchivedSkill) fails { cosmos.contracts.AppError } {
+    ensure_scope(auth.clone(), tenant_id.clone(), scope_id.clone())?
+    cosmos.repo.assert_role_at_least(auth, .Admin) catch {
+        e => { fail cosmos.repo.RepoError.to_app_error(e) }
+    }
+    let .Some(ix) = find_skill_index(state.clone(), tenant_id.clone(), scope_id.clone(), skill_id.clone()) else {
+        fail cosmos.contracts.AppError.new(.NotFound, "skill_not_found", "verify_skill_id")
+    }
+    let s0 = state.skills[ix].clone()
+    if (s0.archived_at_ms is .Some(_)) {
+        fail cosmos.contracts.AppError.new(.Conflict, "skill_already_archived", "refresh_skills")
+    }
+    let reason_trim = reason.trim()
+    if (reason_trim.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "archive_reason_required", "provide_reason")
+    }
+    let s1 = SkillRecord { id: s0.id, tenant_id: s0.tenant_id, scope_id: s0.scope_id, layer: s0.layer, cue: s0.cue, lesson: s0.lesson, evidence: s0.evidence, enabled: false, revision: s0.revision + 1, archived_at_ms: .Some(now_ms), archive_reason: .Some(reason_trim.clone()) }
+    let skills = state.skills.clone()
+    skills[ix] = s1.clone()
+    let archived = ArchivedSkill { id: archive_id.clone(), skill_id: skill_id.clone(), tenant_id, scope_id, snapshot_json: snapshot_json(s1.clone()), archived_at_ms: now_ms, archive_reason: reason_trim.clone() }
+    let archives = state.archives.clone()
+    archives.push(archived.clone())
+    let next = SkillsVaultState { skills, proposals: state.proposals, archives }
+    (next, archived)
+}

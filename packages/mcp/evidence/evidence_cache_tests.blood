@@ -1,0 +1,119 @@
+namespace cosmos.mcp.evidence
+
+const HEX_A: str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const HEX_B: str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+const HEX_C: str = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+
+test "parse_evidence_hex accepts ev_<64 lower hex> and rejects invalid" {
+    assert parse_evidence_hex("ev_${HEX_A}")? == HEX_A
+    let bad1 = try { parse_evidence_hex("ev_short")?; false } catch {
+        e => { e.code == .ValidationFailed }
+    }
+    assert bad1
+    let bad2 = try { parse_evidence_hex("ev_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")?; false } catch {
+        e => { e.code == .ValidationFailed }
+    }
+    assert bad2
+    let bad3 = try { parse_evidence_hex(HEX_A)?; false } catch {
+        e => { e.code == .ValidationFailed }
+    }
+    assert bad3
+}
+
+test "validate_cache_dir rejects workspace overlap and relative paths" {
+    provide { std.sys.MemFs } {
+        let inside = try {
+            validate_cache_dir("/repo/project/.cosmos-cache", "/repo/project", false)?
+            false
+        } catch {
+            e => { e.code == .Forbidden }
+        }
+        assert inside
+
+        let rel = try {
+            validate_cache_dir("relative/cache", "/repo/project", false)?
+            false
+        } catch {
+            e => { e.code == .ValidationFailed }
+        }
+        assert rel
+
+        validate_cache_dir("/state/cosmos/evidence-cache", "/repo/project", false)?
+    }
+}
+
+test "put_record_atomic and get_record_verified enforce tenant/scope and digest integrity" {
+    provide { std.sys.MemFs } {
+        let paths = CachePaths { cache_dir: "/state/cosmos/ev-test", workspace_root: "/workspace" }
+        let scope_a = ScopeKey { tenant_id: "ten-a", scope_key: "scope-1" }
+        let scope_b = ScopeKey { tenant_id: "ten-b", scope_key: "scope-1" }
+        let rec = put_record_atomic(
+            paths,
+            scope_a,
+            "{\"ok\":true}",
+            .Observed,
+            .Captured,
+            1700000000000,
+            HEX_A,
+        )?
+        assert rec.evidence_id == "ev_${HEX_A}"
+
+        // Same tenant/scope + matching digest succeeds.
+        let hit = get_record_verified(paths, scope_a, rec.evidence_id, HEX_A)?
+        assert hit == .Some(rec.clone())
+
+        // Cross-tenant probe returns .None without deleting entry.
+        let other_ten = get_record_verified(paths, scope_b, rec.evidence_id, HEX_A)?
+        assert other_ten == .None
+
+        // Digest mismatch unlinks tampered file and returns .None.
+        let tampered = get_record_verified(paths, scope_a, rec.evidence_id, HEX_B)?
+        assert tampered == .None
+        assert !std.sys.Fs.exists(entry_path_for(paths.cache_dir, HEX_A))?
+    }
+}
+
+test "plan_eviction_counts drops >7d TTL first then oldest LRU until <= max_bytes" {
+    let now_ms: u64 = 1000000000
+    let old_ns: i64 = ((now_ms - DEFAULT_CACHE_TTL_MS - 1000).to_i64()) * 1000000
+    let t1_ns: i64 = ((now_ms - 5000).to_i64()) * 1000000
+    let t2_ns: i64 = ((now_ms - 2000).to_i64()) * 1000000
+    let entries: Vec<CacheEntryMeta> = [
+        CacheEntryMeta { path: "/c/old.json", size_bytes: 100, mtime_ns: old_ns },
+        CacheEntryMeta { path: "/c/a.json", size_bytes: 60, mtime_ns: t1_ns },
+        CacheEntryMeta { path: "/c/b.json", size_bytes: 60, mtime_ns: t2_ns },
+    ]
+    let (ttl_drop, lru_drop, remaining) = plan_eviction_counts(entries, now_ms, DEFAULT_CACHE_TTL_MS, 80)
+    assert ttl_drop.len() == 1
+    assert ttl_drop[0].path == "/c/old.json"
+    assert lru_drop.len() == 1
+    assert lru_drop[0].path == "/c/a.json"
+    assert remaining == 60
+}
+
+test "unlink_if_unchanged skips concurrently renewed entry" {
+    provide { std.sys.MemFs } {
+        let paths = CachePaths { cache_dir: "/state/cosmos/ev-race", workspace_root: "/ws" }
+        let scope = ScopeKey { tenant_id: "t1", scope_key: "s1" }
+        let _r = put_record_atomic(paths, scope, "{}", .Observed, .Captured, 1000, HEX_B)?
+        let p = entry_path_for(paths.cache_dir, HEX_B)
+        let entry = CacheEntryMeta { path: p.clone(), size_bytes: 100, mtime_ns: 1000 }
+        let deleted = unlink_if_unchanged(entry, 2000)?
+        assert !deleted
+        assert std.sys.Fs.exists(p)?
+    }
+}
+
+test "purge_scope_dir removes only matching tenant and scope entries" {
+    provide { std.sys.MemFs } {
+        let paths = CachePaths { cache_dir: "/state/cosmos/ev-purge", workspace_root: "/ws" }
+        let _a = put_record_atomic(paths, ScopeKey { tenant_id: "ten-a", scope_key: "scope-1" }, "{\"a\":1}", .Observed, .Captured, 1000, HEX_A)?
+        let _b = put_record_atomic(paths, ScopeKey { tenant_id: "ten-a", scope_key: "scope-2" }, "{\"b\":2}", .Observed, .Captured, 1000, HEX_B)?
+        let _c = put_record_atomic(paths, ScopeKey { tenant_id: "ten-b", scope_key: "scope-1" }, "{\"c\":3}", .Observed, .Captured, 1000, HEX_C)?
+        let removed = purge_scope_dir(paths.cache_dir, "ten-a", "scope-1")?
+        assert removed == 1
+        assert !std.sys.Fs.exists(entry_path_for(paths.cache_dir, HEX_A))?
+        assert std.sys.Fs.exists(entry_path_for(paths.cache_dir, HEX_B))?
+        assert std.sys.Fs.exists(entry_path_for(paths.cache_dir, HEX_C))?
+    }
+}

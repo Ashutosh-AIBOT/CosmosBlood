@@ -1,0 +1,258 @@
+namespace cosmos.api.routes
+
+pub const BRIDGE_PAIR_TTL_MS: u64 = 900_000
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum BridgeSessionStatus {
+    Pending,
+    Active,
+    Revoked,
+    Expired,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BridgeSessionRecord {
+    pub id: str
+    pub tenant_id: str
+    pub owner_user_id: str
+    pub scope_id: str
+    pub pair_code_hash: str
+    pub label: str
+    pub status: BridgeSessionStatus
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub last_seen_at_ms: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BridgeSessionDto {
+    pub id: str
+    pub scope_id: str
+    pub label: str
+    pub status: BridgeSessionStatus
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub last_seen_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CreatePairingResponse {
+    pub id: str
+    pub pair_code: str
+    pub status: BridgeSessionStatus
+    pub expires_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ActivatePairingResponse {
+    pub id: str
+    pub status: BridgeSessionStatus
+    pub paired_at_ms: u64
+    pub bridge_token: str
+}
+
+/// Constant-time string comparison (avoids early-exit timing leaks).
+pub fn constant_time_equal(a: str, b: str) -> bool {
+    if (a.len() != b.len()) { return false }
+    let diff: u64 = 0
+    for i in 0..a.len() {
+        let ca = a.byte(i)
+        let cb = b.byte(i)
+        if (ca != cb) {
+            diff = diff + 1
+        }
+    }
+    diff == 0
+}
+
+pub fn to_bridge_session_dto(row: BridgeSessionRecord) -> BridgeSessionDto {
+    BridgeSessionDto {
+        id: row.id.clone(),
+        scope_id: row.scope_id.clone(),
+        label: row.label.clone(),
+        status: row.status,
+        created_at_ms: row.created_at_ms,
+        expires_at_ms: row.expires_at_ms,
+        last_seen_at_ms: row.last_seen_at_ms,
+    }
+}
+
+pub fn bridge_route_policy(method: str, path: str) -> Option<cosmos.security.GuardPolicy> {
+    let m = std.text.ascii_upper_str(method.trim())
+    let p = path.trim()
+    if (m == "GET" && p == "/api/v1/browser/pairing") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    if (m == "POST" && p == "/api/v1/browser/pairing") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: true })
+    }
+    if (m == "DELETE" && p.starts_with("/api/v1/browser/pairing/")) {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: true })
+    }
+    if (m == "GET" && p == "/api/v1/browser/extension.zip") {
+        return .Some(cosmos.security.GuardPolicy { required_role: .Viewer, require_csrf: false })
+    }
+    .None
+}
+
+/// Validates an 8-character uppercase hex pairing code.
+pub fn is_valid_pair_code(code: str) -> bool {
+    let c = code.trim()
+    if (c.len() != 8) { return false }
+    for i in 0..8 {
+        let ch = c.byte(i)
+        let is_digit = ch >= 48 && ch <= 57
+        let is_upper_hex = ch >= 65 && ch <= 70
+        if (!is_digit && !is_upper_hex) { return false }
+    }
+    true
+}
+
+/// Creates a pending pairing session bound to `(tenant_id, user_id, scope_id)` with 15-min TTL.
+pub fn create_bridge_pairing(
+    auth: cosmos.repo.AuthContext,
+    id: str,
+    label: str,
+    pair_code: str,
+    pair_code_hash: str,
+    now_ms: u64,
+) -> (BridgeSessionRecord, CreatePairingResponse) fails { cosmos.contracts.AppError } {
+    if (auth.user_id.trim().is_empty() || auth.tenant_id.trim().is_empty() || auth.active_scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
+    }
+    let normalized = std.text.ascii_upper_str(pair_code.trim())
+    if (!is_valid_pair_code(normalized)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_pair_code", "generate_new_pairing_code")
+    }
+    let expires_at_ms = now_ms + BRIDGE_PAIR_TTL_MS
+    let row = BridgeSessionRecord {
+        id: id.clone(),
+        tenant_id: auth.tenant_id.clone(),
+        owner_user_id: auth.user_id.clone(),
+        scope_id: auth.active_scope_id.clone(),
+        pair_code_hash: pair_code_hash.clone(),
+        label: label.trim(),
+        status: .Pending,
+        created_at_ms: now_ms,
+        expires_at_ms,
+        last_seen_at_ms: 0,
+    }
+    let resp = CreatePairingResponse {
+        id: id.clone(),
+        pair_code: normalized,
+        status: .Pending,
+        expires_at_ms,
+    }
+    (row, resp)
+}
+
+/// Lists non-revoked pairing sessions visible to `auth` (tenant/scope/owner isolated).
+pub fn list_bridge_pairings(
+    auth: cosmos.repo.AuthContext,
+    rows: Vec<BridgeSessionRecord>,
+    include_all_in_tenant: bool,
+) -> Vec<BridgeSessionDto> {
+    let out: Vec<BridgeSessionDto> = []
+    let is_admin = auth.role == .Admin || auth.role == .Owner
+    for row in rows {
+        if (row.tenant_id != auth.tenant_id) { continue }
+        if (row.status == .Revoked) { continue }
+        if (include_all_in_tenant && is_admin) {
+            out.push(to_bridge_session_dto(row))
+        } else if (row.owner_user_id == auth.user_id && row.scope_id == auth.active_scope_id) {
+            out.push(to_bridge_session_dto(row))
+        }
+    }
+    out
+}
+
+/// Completes a pending pairing session via constant-time hash comparison.
+pub fn activate_bridge_pairing(
+    auth: cosmos.repo.AuthContext,
+    row: BridgeSessionRecord,
+    submitted_code_hash: str,
+    bridge_token: str,
+    now_ms: u64,
+) -> (BridgeSessionRecord, ActivatePairingResponse) fails { cosmos.contracts.AppError } {
+    if (auth.tenant_id != row.tenant_id || auth.user_id != row.owner_user_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "bridge_pairing_forbidden", "use_owning_account")
+    }
+    if (row.status == .Active) {
+        fail cosmos.contracts.AppError.new(.Conflict, "bridge_pairing_already_active", "generate_new_pairing_code")
+    }
+    if (row.status == .Revoked) {
+        fail cosmos.contracts.AppError.new(.NotFound, "bridge_pairing_not_found", "generate_new_pairing_code")
+    }
+    if (now_ms >= row.expires_at_ms || row.status == .Expired) {
+        fail cosmos.contracts.AppError.new(.Conflict, "bridge_pairing_expired", "generate_new_pairing_code")
+    }
+    if (row.pair_code_hash.is_empty() || !constant_time_equal(row.pair_code_hash, submitted_code_hash)) {
+        fail cosmos.contracts.AppError.new(.NotFound, "bridge_pairing_code_invalid", "verify_pairing_code")
+    }
+    let updated = BridgeSessionRecord {
+        id: row.id.clone(),
+        tenant_id: row.tenant_id.clone(),
+        owner_user_id: row.owner_user_id.clone(),
+        scope_id: row.scope_id.clone(),
+        pair_code_hash: "",
+        label: row.label.clone(),
+        status: .Active,
+        created_at_ms: row.created_at_ms,
+        expires_at_ms: row.expires_at_ms,
+        last_seen_at_ms: now_ms,
+    }
+    let resp = ActivatePairingResponse {
+        id: updated.id.clone(),
+        status: .Active,
+        paired_at_ms: now_ms,
+        bridge_token: bridge_token.clone(),
+    }
+    (updated, resp)
+}
+
+/// Revokes a pairing session (owner or tenant admin/owner only).
+pub fn revoke_bridge_pairing(
+    auth: cosmos.repo.AuthContext,
+    row: BridgeSessionRecord,
+) -> BridgeSessionRecord fails { cosmos.contracts.AppError } {
+    if (auth.tenant_id != row.tenant_id) {
+        fail cosmos.contracts.AppError.new(.NotFound, "bridge_pairing_not_found", "verify_session_id")
+    }
+    let is_admin = auth.role == .Admin || auth.role == .Owner
+    if (row.owner_user_id != auth.user_id && !is_admin) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "bridge_pairing_forbidden", "use_owning_account")
+    }
+    BridgeSessionRecord {
+        id: row.id.clone(),
+        tenant_id: row.tenant_id.clone(),
+        owner_user_id: row.owner_user_id.clone(),
+        scope_id: row.scope_id.clone(),
+        pair_code_hash: "",
+        label: row.label.clone(),
+        status: .Revoked,
+        created_at_ms: row.created_at_ms,
+        expires_at_ms: row.expires_at_ms,
+        last_seen_at_ms: row.last_seen_at_ms,
+    }
+}
+
+/// Rejects unsafe relative paths before adding entries to `cosmos-bridge.zip`.
+pub fn is_safe_zip_entry_path(rel_path: str) -> bool {
+    let p = rel_path.trim()
+    if (p.is_empty()) { return false }
+    if (p.starts_with("/") || p.starts_with("\\")) { return false }
+    if (p.contains("\\") || p.contains("..")) { return false }
+    true
+}
+
+/// Validates configured extension bundle directory and returns safe response headers.
+pub fn extension_zip_headers(bundle_dir: str) -> Vec<(str, str)> fails { cosmos.contracts.AppError } {
+    if (bundle_dir.trim().is_empty() || bundle_dir.contains("..")) {
+        fail cosmos.contracts.AppError.new(.NotFound, "extension_bundle_missing", "configure_extension_bundle")
+    }
+    [
+        ("Content-Type", "application/zip"),
+        ("Content-Disposition", "attachment; filename=\"cosmos-bridge.zip\""),
+        ("X-Content-Type-Options", "nosniff"),
+    ]
+}

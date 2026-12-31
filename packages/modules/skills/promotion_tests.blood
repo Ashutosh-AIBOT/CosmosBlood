@@ -1,0 +1,156 @@
+namespace cosmos.modules.skills
+
+fn sample_candidate() -> SkillCandidate {
+    SkillCandidate {
+        id: "cand-1",
+        scope_id: "s1",
+        origin_card_id: "card-1",
+        cue: "when deploy fails with timeout",
+        lesson: "check upstream health before retrying deploy",
+        evidence: "runbook#deploy-timeout",
+        trajectory_closed: true,
+        fell_back: false,
+        verified_runs: 2,
+        closed_trajectories: 3,
+        child_card_ids: ["c-a", "c-b"],
+        domain_general: true,
+        contains_private_person_data: false,
+    }
+}
+
+fn auth_admin() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: "u-admin",
+        tenant_id: "t1",
+        role: .Admin,
+        active_scope_id: "s1",
+        active_level: "L8",
+        session_id: "sess-1",
+    }
+}
+
+fn auth_member() -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: "u-mem",
+        tenant_id: "t1",
+        role: .Member,
+        active_scope_id: "s1",
+        active_level: "L8",
+        session_id: "sess-1",
+    }
+}
+
+test "gate 1 rejects missing cue lesson evidence triad" {
+    let c = sample_candidate()
+    c.cue = "short"
+    let r = evaluate_promotion_bar(c, .L11)
+    assert !r.passed
+    assert !r.checks.has_cue_lesson_evidence
+    let saw = false
+    for reason in r.reasons { if (reason == "gate1_structured_triad_required") { saw = true } }
+    assert saw
+}
+
+test "gate 2 rejects open trajectory" {
+    let c = sample_candidate()
+    c.trajectory_closed = false
+    let r = evaluate_promotion_bar(c, .L11)
+    assert !r.passed
+    assert !r.checks.trajectory_closed
+}
+
+test "gate 3 rejects trivial fluff with punctuation and case" {
+    let c = sample_candidate()
+    c.lesson = "  Check logs!!!  "
+    let r = evaluate_promotion_bar(c, .L11)
+    assert !r.passed
+    assert !r.checks.non_trivial
+    let saw = false
+    for reason in r.reasons { if (reason == "gate3_lesson_trivial_or_too_short") { saw = true } }
+    assert saw
+}
+
+test "gate 4 rejects fallback regression" {
+    let c = sample_candidate()
+    c.fell_back = true
+    let r = evaluate_promotion_bar(c, .L11)
+    assert !r.passed
+    assert !r.checks.no_fallback_regression
+}
+
+test "gate 5 allows L12 to L11 with one verified run but blocks L11 to L10 for single card" {
+    let c = sample_candidate()
+    c.verified_runs = 1
+    c.child_card_ids = ["only-one"]
+    c.closed_trajectories = 1
+    let l11 = evaluate_promotion_bar(c.clone(), .L11)
+    assert l11.passed
+    let l10 = evaluate_promotion_bar(c, .L10)
+    assert !l10.passed
+    assert !l10.checks.verified_evidence_bar
+}
+
+test "gate 5 rejects private person data escalating above L11" {
+    let c = sample_candidate()
+    c.contains_private_person_data = true
+    c.verified_runs = 5
+    c.child_card_ids = ["c1", "c2", "c3"]
+    c.closed_trajectories = 4
+    let r = evaluate_promotion_bar(c, .L10)
+    assert !r.passed
+    assert !r.checks.no_private_leak
+    assert !r.checks.verified_evidence_bar
+}
+
+test "propose rejects failing candidate with 422 and detailed reasons" {
+    let c = sample_candidate()
+    c.cue = "tiny"
+    c.trajectory_closed = false
+    let state = SkillsVaultState.empty()
+    let caught = try {
+        propose_skill(auth_member(), state, "t1", "s1", "p1", c, .L11, 1000)?
+        false
+    } catch {
+        err => {
+            err.code == .ValidationFailed
+                && err.http_status == 422u16
+                && err.message.contains("gate1_structured_triad_required")
+                && err.message.contains("gate2_trajectory_must_be_closed")
+        }
+    }
+    assert caught
+}
+
+test "promote stores skill and retire archives once then conflicts" {
+    let c = sample_candidate()
+    let state0 = SkillsVaultState.empty()
+    let (state1, proposal) = propose_skill(auth_member(), state0, "t1", "s1", "p1", c.clone(), .L11, 1000)?
+    assert proposal.status == .Pending
+    let (state2, skill) = promote_proposal(auth_admin(), state1, "t1", "s1", "p1", "skill-1")?
+    assert skill.enabled
+    assert skill.layer == .L11
+    let (state3, archived) = retire_skill(auth_admin(), state2, "t1", "s1", "skill-1", "superseded", "arch-1", 2000)?
+    assert archived.skill_id == "skill-1"
+    assert archived.archive_reason == "superseded"
+    assert state3.archives.len() == 1
+    let conflict = match (try { retire_skill(auth_admin(), state3, "t1", "s1", "skill-1", "again", "arch-2", 3000)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .Conflict && err.message == "skill_already_archived"
+    }
+    assert conflict
+}
+
+test "retire requires reason and delete path archives skill" {
+    let c = sample_candidate()
+    let (s1, _) = propose_skill(auth_member(), SkillsVaultState.empty(), "t1", "s1", "p1", c, .L11, 1000)?
+    let (s2, _) = promote_proposal(auth_admin(), s1, "t1", "s1", "p1", "skill-1")?
+    let missing_reason = match (try { retire_skill(auth_admin(), s2.clone(), "t1", "s1", "skill-1", "   ", "arch-x", 2000)? }) {
+        .Ok(_) => false
+        .Err(err) => err.code == .ValidationFailed && err.message == "archive_reason_required"
+    }
+    assert missing_reason
+    let (s3, archived) = retire_skill(auth_admin(), s2, "t1", "s1", "skill-1", "deleted", "arch-del", 2000)?
+    assert archived.archive_reason == "deleted"
+    let (_, _, archived_count) = list_visible(auth_member(), s3, "t1", "s1")?
+    assert archived_count == 1
+}

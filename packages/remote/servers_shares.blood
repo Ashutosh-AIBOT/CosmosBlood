@@ -1,0 +1,31 @@
+namespace cosmos.remote
+
+/// Validate SSH host target strictly (alphanumeric, `.`, `-`, `_` only; no shell injection).
+pub fn is_safe_ssh_host(host: str) -> bool {
+    let h = host.trim()
+    let n = h.len()
+    if (n == 0u64 || n > 253u64) { return false }
+    for i in 0..n {
+        let b = h.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8)
+            || (b >= 65u8 && b <= 90u8)
+            || (b >= 48u8 && b <= 57u8)
+            || b == 46u8
+            || b == 45u8
+            || b == 95u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScopedShare {
+    pub id: str
+    pub scope_id: str
+    pub expires_at_ms: u64
+    pub revoked: bool = false
+}
+
+pub fn share_is_valid(share: ScopedShare, now_ms: u64) -> bool {
+    !share.revoked && now_ms < share.expires_at_ms
+}

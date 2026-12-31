@@ -1,0 +1,65 @@
+namespace cosmos.voice
+
+/// On-device STT/TTS voice settings & model lifecycle contract.
+@derive(Copy, Eq, Show, std.Json)
+pub enum VoiceEngineKind {
+    OfflineOnnx,
+    CloudCompat,
+    Disabled,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ModelDownloadState {
+    NotInstalled,
+    Downloading,
+    Ready,
+    Failed,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceConfig {
+    pub engine: VoiceEngineKind = .OfflineOnnx
+    pub language: str = "en"
+    pub mic_button_enabled: bool = true
+    pub dictation_hotkey: str = "Ctrl+Shift+Space"
+    pub stt_model: str = "whisper-small-int8"
+    pub tts_model: str = "kokoro-multi-lang"
+    pub phone_dictation_enabled: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceModelEntry {
+    pub id: str
+    pub kind: str
+    pub size_mb: u32
+    pub state: ModelDownloadState = .NotInstalled
+    pub progress_pct: u8 = 0u8
+}
+
+pub fn clamp_progress(pct: u8) -> u8 {
+    if (pct > 100u8) { 100u8 } else { pct }
+}
+
+pub fn is_voice_active(cfg: VoiceConfig) -> bool {
+    cfg.engine != .Disabled && cfg.mic_button_enabled
+}
+
+pub fn validate_voice_config(cfg: VoiceConfig) -> () fails { cosmos.contracts.AppError } {
+    if (cfg.language.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "voice_language_required", "select_spoken_language")
+    }
+    if (cfg.engine == .OfflineOnnx && cfg.stt_model.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "voice_stt_model_required", "select_stt_model")
+    }
+    ()
+}
+
+pub fn update_model_progress(entry: VoiceModelEntry, pct: u8) -> VoiceModelEntry {
+    let clamped = clamp_progress(pct)
+    let state: ModelDownloadState = if (clamped >= 100u8) { .Ready } else { .Downloading }
+    VoiceModelEntry { state, progress_pct: clamped, ..entry.clone() }
+}
+
+pub fn mark_model_failed(entry: VoiceModelEntry) -> VoiceModelEntry {
+    VoiceModelEntry { state: .Failed, ..entry.clone() }
+}

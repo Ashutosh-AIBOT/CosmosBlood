@@ -1,0 +1,26 @@
+namespace cosmos.providers
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum LocalBackendKind {
+    Ollama,
+    LlamaCpp,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LocalModelInfo {
+    pub backend: LocalBackendKind
+    pub model_id: str
+    pub base_url: str
+    pub healthy: bool
+}
+
+/// Validate that a local model endpoint is strictly loopback (`127.0.0.1` or `localhost`).
+/// Blocks SSRF against remote/metadata endpoints.
+pub fn is_loopback_endpoint(url: str) -> bool {
+    let u = url.trim().lower()
+    u.starts_with("http://127.0.0.1:")
+        || u.starts_with("http://localhost:")
+        || u.starts_with("http://[::1]:")
+        || u == "http://127.0.0.1"
+        || u == "http://localhost"
+}

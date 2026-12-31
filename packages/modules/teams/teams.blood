@@ -1,0 +1,78 @@
+namespace cosmos.modules.teams
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TeamRole {
+    Owner,
+    Admin,
+    Member,
+    Viewer,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum InviteStatus {
+    Pending,
+    Accepted,
+    Declined,
+    Revoked,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TeamMember {
+    pub user_id: str
+    pub role: TeamRole
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CompanyTeam {
+    pub id: str
+    pub tenant_id: str
+    pub name: str
+    pub members: Vec<TeamMember> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ProjectInvite {
+    pub id: str
+    pub project_id: str
+    pub invitee_user_id: str
+    pub status: InviteStatus = .Pending
+}
+
+pub fn role_can_view_overview(role: TeamRole) -> bool {
+    role == .Owner || role == .Admin
+}
+
+pub fn CompanyTeam.owner_count(t: CompanyTeam) -> u32 {
+    let c: u32 = 0
+    for i in 0..t.members.len() {
+        if (t.members[i].role == .Owner) { c = c + 1 }
+    }
+    c
+}
+
+/// Demote or remove a member, enforcing the last-owner invariant (returns false on violation).
+pub fn CompanyTeam.remove_member(mut t: CompanyTeam, user_id: str) -> bool {
+    for i in 0..t.members.len() {
+        if (t.members[i].user_id == user_id) {
+            if (t.members[i].role == .Owner && t.owner_count() <= 1) {
+                return false
+            }
+            let kept: Vec<TeamMember> = []
+            for j in 0..t.members.len() {
+                if (j != i) { kept.push(t.members[j].clone()) }
+            }
+            t.members = kept
+            return true
+        }
+    }
+    false
+}
+
+/// Transition a pending invite; rejects stale transitions from non-pending states.
+pub fn respond_invite(mut inv: ProjectInvite, accept: bool) -> bool {
+    if (inv.status != .Pending) {
+        return false
+    }
+    inv.status = if (accept) { .Accepted } else { .Declined }
+    true
+}

@@ -1,0 +1,48 @@
+namespace cosmos.workspace
+
+pub const MAX_COMMIT_SUBJECT_LEN: u64 = 72
+
+@derive(Eq, Show, std.Json)
+pub struct GitStatusSummary {
+    pub branch: str
+    pub dirty_files: u32 = 0u32
+    pub untracked_files: u32 = 0u32
+    pub ahead: u32 = 0u32
+    pub behind: u32 = 0u32
+}
+
+pub fn is_protected_branch(branch: str) -> bool {
+    let b = branch.trim()
+    b == "main" || b == "master"
+}
+
+pub fn is_valid_agent_branch(branch: str) -> bool {
+    let b = branch.trim()
+    if (b.is_empty() || is_protected_branch(b.clone())) { return false }
+    if (b.contains("..") || b.contains(" ") || b.contains("\\")) { return false }
+    b.starts_with("feat/")
+        || b.starts_with("fix/")
+        || b.starts_with("test/")
+        || b.starts_with("refactor/")
+        || b.starts_with("perf/")
+        || b.starts_with("docs/")
+        || b.starts_with("chore/")
+}
+
+pub fn is_clean(status: GitStatusSummary) -> bool {
+    status.dirty_files == 0u32 && status.untracked_files == 0u32
+}
+
+pub fn validate_commit_subject(subject: str) -> () fails { cosmos.contracts.AppError } {
+    let s = subject.trim()
+    if (s.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "commit_subject_empty", "provide_conventional_commit")
+    }
+    if (s.len() > MAX_COMMIT_SUBJECT_LEN) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "commit_subject_too_long", "shorten_to_72_chars")
+    }
+    if (!s.contains(": ")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "commit_subject_format", "use_type_scope_summary")
+    }
+    ()
+}

@@ -1,0 +1,295 @@
+namespace cosmos.modules.scraper
+
+pub const DEFAULT_ROLLOUT_INTERVAL_MS: u64 = 600000
+pub const MIN_ROLLOUT_INTERVAL_MS: u64 = 60000
+pub const MAX_CONCURRENT_SITES: u32 = 8
+pub const DEFAULT_MAX_CONCURRENT_SITES: u32 = 2
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperProfileControl {
+    pub scope_id: str
+    pub person_id: str
+    pub enabled: bool = true
+    pub rollout_interval_ms: u64 = 600000
+    pub max_concurrent_sites: u32 = 2
+    pub respect_robots: bool = true
+    pub allowed_domains: Vec<str> = []
+    pub updated_at_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperControlPatch {
+    pub enabled: Option<bool> = .None
+    pub rollout_interval_ms: Option<u64> = .None
+    pub max_concurrent_sites: Option<u32> = .None
+    pub respect_robots: Option<bool> = .None
+    pub allowed_domains: Option<Vec<str>> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PortalTwinEntry {
+    pub id: str
+    pub site_key: str
+    pub source_url: str
+    pub twin_url: str
+    pub active: bool = true
+    pub last_rollout_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct OwnedSiteEntry {
+    pub id: str
+    pub site_key: str
+    pub url: str
+    pub active: bool = true
+    pub last_rollout_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperJobReport {
+    pub job_id: str
+    pub site_key: str
+    pub status: str
+    pub items_written: u32 = 0
+    pub duration_ms: u64 = 0
+    pub reported_at_ms: i64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperItem {
+    pub id: str
+    pub site_key: str
+    pub payload_json: str
+    pub updated_at_ms: i64
+}
+
+@derive(Eq, Show)
+pub struct ScraperScopeState {
+    pub tenant_id: str
+    pub scope_id: str
+    pub control: ScraperProfileControl
+    pub owned_sites: Vec<OwnedSiteEntry> = []
+    pub portal_twins: Vec<PortalTwinEntry> = []
+    pub recent_jobs: Vec<ScraperJobReport> = []
+    pub items: Vec<ScraperItem> = []
+}
+
+pub fn default_control(scope_id: str, person_id: str, now_ms: i64) -> ScraperProfileControl {
+    ScraperProfileControl {
+        scope_id: scope_id.clone(),
+        person_id: person_id.clone(),
+        enabled: true,
+        rollout_interval_ms: DEFAULT_ROLLOUT_INTERVAL_MS,
+        max_concurrent_sites: DEFAULT_MAX_CONCURRENT_SITES,
+        respect_robots: true,
+        allowed_domains: [],
+        updated_at_ms: now_ms,
+    }
+}
+
+pub fn default_state(tenant_id: str, scope_id: str, person_id: str, now_ms: i64) -> ScraperScopeState {
+    ScraperScopeState {
+        tenant_id: tenant_id.clone(),
+        scope_id: scope_id.clone(),
+        control: default_control(scope_id, person_id, now_ms),
+        owned_sites: [],
+        portal_twins: [],
+        recent_jobs: [],
+        items: [],
+    }
+}
+
+pub fn clamp_rollout_interval_ms(v: u64) -> u64 {
+    if (v < MIN_ROLLOUT_INTERVAL_MS) { MIN_ROLLOUT_INTERVAL_MS } else { v }
+}
+
+pub fn clamp_max_concurrent(v: u32) -> u32 {
+    if (v == 0u32) { 1u32 } else if (v > MAX_CONCURRENT_SITES) { MAX_CONCURRENT_SITES } else { v }
+}
+
+pub fn apply_patch(current: ScraperProfileControl, patch: ScraperControlPatch, now_ms: i64) -> ScraperProfileControl {
+    let enabled = match patch.enabled { .Some(v) => v, .None => current.enabled }
+    let rollout_interval_ms = match patch.rollout_interval_ms {
+        .Some(v) => clamp_rollout_interval_ms(v)
+        .None => clamp_rollout_interval_ms(current.rollout_interval_ms)
+    }
+    let max_concurrent_sites = match patch.max_concurrent_sites {
+        .Some(v) => clamp_max_concurrent(v)
+        .None => clamp_max_concurrent(current.max_concurrent_sites)
+    }
+    let respect_robots = match patch.respect_robots { .Some(v) => v, .None => current.respect_robots }
+    let allowed_domains = match patch.allowed_domains { .Some(v) => v.clone(), .None => current.allowed_domains.clone() }
+    ScraperProfileControl {
+        scope_id: current.scope_id.clone(),
+        person_id: current.person_id.clone(),
+        enabled: enabled,
+        rollout_interval_ms: rollout_interval_ms,
+        max_concurrent_sites: max_concurrent_sites,
+        respect_robots: respect_robots,
+        allowed_domains: allowed_domains,
+        updated_at_ms: now_ms,
+    }
+}
+
+fn ascii_lower(s: str) -> str { std.text.ascii_lower_str(s.trim()) }
+
+fn host_from_url(url: str) -> Option<str> {
+    let lower = ascii_lower(url)
+    let rest = if (lower.starts_with("https://")) { lower[8..lower.len()].clone() }
+        else if (lower.starts_with("http://")) { lower[7..lower.len()].clone() }
+        else { return .None }
+    if (rest.is_empty()) { return .None }
+    let end: u64 = 0
+    while (end < rest.len()) {
+        let b = rest.byte(end)
+        if (b == 47u8 || b == 63u8 || b == 35u8 || b == 58u8) { break }
+        end = end + 1
+    }
+    let host = rest[0..end].clone()
+    if (host.is_empty()) { .None } else { .Some(host) }
+}
+
+fn is_private_ipv4(host: str) -> bool {
+    if (host == "localhost" || host == "127.0.0.1" || host == "0.0.0.0" || host == "::1") { return true }
+    if (host.starts_with("127.") || host.starts_with("10.") || host.starts_with("192.168.") || host.starts_with("169.254.")) { return true }
+    if (host.starts_with("172.")) {
+        let rest = host[4..host.len()].clone()
+        let dot: u64 = 0
+        while (dot < rest.len() && rest.byte(dot) != 46u8) { dot = dot + 1 }
+        let oct = rest[0..dot].clone()
+        if (oct == "16" || oct == "17" || oct == "18" || oct == "19" || oct == "20" || oct == "21" || oct == "22" || oct == "23" || oct == "24" || oct == "25" || oct == "26" || oct == "27" || oct == "28" || oct == "29" || oct == "30" || oct == "31") { return true }
+    }
+    false
+}
+
+fn is_metadata_host(host: str) -> bool {
+    host == "169.254.169.254" || host == "metadata.google.internal" || host == "100.100.100.200" || host.ends_with(".internal")
+}
+
+pub fn validate_target_url(url: str, allow_private: bool) -> () fails { cosmos.contracts.AppError } {
+    let trimmed = url.trim()
+    if (trimmed.is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "url_required", "provide_https_url") }
+    let lower = ascii_lower(trimmed)
+    if (!lower.starts_with("https://") && !lower.starts_with("http://")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_scheme", "use_http_or_https")
+    }
+    let .Some(host) = host_from_url(trimmed) else {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_host", "provide_valid_host")
+    }
+    if (!allow_private && (is_private_ipv4(host.clone()) || is_metadata_host(host.clone()) || host.starts_with("["))) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "ssrf_target_blocked", "use_public_https_origin")
+    }
+    ()
+}
+
+pub fn is_due_for_rollout(last_rollout_ms: i64, now_ms: i64, interval_ms: u64) -> bool {
+    if (last_rollout_ms <= 0) { return true }
+    if (now_ms < last_rollout_ms) { return true }
+    let elapsed = (now_ms - last_rollout_ms).to_u64()
+    elapsed >= interval_ms
+}
+
+pub fn select_rollout_batch(sites: Vec<OwnedSiteEntry>, now_ms: i64, interval_ms: u64, max_concurrent: u32) -> Vec<OwnedSiteEntry> {
+    let out: Vec<OwnedSiteEntry> = []
+    let cap = clamp_max_concurrent(max_concurrent)
+    let picked: u32 = 0u32
+    for s in sites {
+        if (!s.active) { continue }
+        if (!is_due_for_rollout(s.last_rollout_ms, now_ms, interval_ms)) { continue }
+        if (picked >= cap) { break }
+        out.push(s.clone())
+        picked = picked + 1u32
+    }
+    out
+}
+
+pub fn validate_job_status(status: str) -> () fails { cosmos.contracts.AppError } {
+    match status.trim() {
+        "ok" | "partial" | "blocked" | "failed" => ()
+        _ => fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_job_status", "use_ok_partial_blocked_failed")
+    }
+}
+
+pub fn normalize_report(report: ScraperJobReport, now_ms: i64) -> ScraperJobReport fails { cosmos.contracts.AppError } {
+    if (report.job_id.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "job_id_required", "provide_job_id") }
+    if (report.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
+    validate_job_status(report.status.clone())?
+    let reported_at_ms = if (report.reported_at_ms <= 0) { now_ms } else { report.reported_at_ms }
+    ScraperJobReport { job_id: report.job_id.trim(), site_key: report.site_key.trim(), status: report.status.trim(), items_written: report.items_written, duration_ms: report.duration_ms, reported_at_ms: reported_at_ms }
+}
+
+pub fn assert_scope_state_access(auth: cosmos.repo.AuthContext, state: ScraperScopeState) -> () fails { cosmos.contracts.AppError } {
+    if (auth.tenant_id != state.tenant_id || auth.active_scope_id != state.scope_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scraper_scope_forbidden", "switch_to_authorized_scope")
+    }
+    ()
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperStateView {
+    pub control: ScraperProfileControl
+    pub owned_sites: Vec<OwnedSiteEntry>
+    pub portal_twins: Vec<PortalTwinEntry>
+    pub recent_jobs: Vec<ScraperJobReport>
+}
+
+pub fn state_view(state: ScraperScopeState) -> ScraperStateView {
+    ScraperStateView {
+        control: state.control.clone(),
+        owned_sites: state.owned_sites.clone(),
+        portal_twins: state.portal_twins.clone(),
+        recent_jobs: state.recent_jobs.clone(),
+    }
+}
+
+pub fn upsert_owned_site(state: ScraperScopeState, site: OwnedSiteEntry, now_ms: i64) -> ScraperScopeState fails { cosmos.contracts.AppError } {
+    validate_target_url(site.url.clone(), false)?
+    if (site.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
+    let out: Vec<OwnedSiteEntry> = []
+    let replaced = false
+    for s in state.owned_sites {
+        if (s.id == site.id) { out.push(OwnedSiteEntry { id: site.id.clone(), site_key: site.site_key.clone(), url: site.url.clone(), active: site.active, last_rollout_ms: now_ms }); replaced = true } else { out.push(s.clone()) }
+    }
+    if (!replaced) { out.push(OwnedSiteEntry { id: site.id.clone(), site_key: site.site_key.clone(), url: site.url.clone(), active: site.active, last_rollout_ms: now_ms }) }
+    ScraperScopeState { tenant_id: state.tenant_id.clone(), scope_id: state.scope_id.clone(), control: state.control.clone(), owned_sites: out, portal_twins: state.portal_twins.clone(), recent_jobs: state.recent_jobs.clone(), items: state.items.clone() }
+}
+
+pub fn upsert_twin(state: ScraperScopeState, twin: PortalTwinEntry, now_ms: i64) -> ScraperScopeState fails { cosmos.contracts.AppError } {
+    validate_target_url(twin.source_url.clone(), false)?
+    validate_target_url(twin.twin_url.clone(), false)?
+    if (twin.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
+    let out: Vec<PortalTwinEntry> = []
+    let replaced = false
+    for t in state.portal_twins {
+        if (t.id == twin.id) { out.push(PortalTwinEntry { id: twin.id.clone(), site_key: twin.site_key.clone(), source_url: twin.source_url.clone(), twin_url: twin.twin_url.clone(), active: twin.active, last_rollout_ms: now_ms }); replaced = true } else { out.push(t.clone()) }
+    }
+    if (!replaced) { out.push(PortalTwinEntry { id: twin.id.clone(), site_key: twin.site_key.clone(), source_url: twin.source_url.clone(), twin_url: twin.twin_url.clone(), active: twin.active, last_rollout_ms: now_ms }) }
+    ScraperScopeState { tenant_id: state.tenant_id.clone(), scope_id: state.scope_id.clone(), control: state.control.clone(), owned_sites: state.owned_sites.clone(), portal_twins: out, recent_jobs: state.recent_jobs.clone(), items: state.items.clone() }
+}
+
+pub fn delete_twin(state: ScraperScopeState, twin_id: str) -> (ScraperScopeState, bool) {
+    let out: Vec<PortalTwinEntry> = []
+    let deleted = false
+    for t in state.portal_twins { if (t.id == twin_id) { deleted = true } else { out.push(t.clone()) } }
+    (ScraperScopeState { tenant_id: state.tenant_id.clone(), scope_id: state.scope_id.clone(), control: state.control.clone(), owned_sites: state.owned_sites.clone(), portal_twins: out, recent_jobs: state.recent_jobs.clone(), items: state.items.clone() }, deleted)
+}
+
+pub fn record_job(state: ScraperScopeState, report: ScraperJobReport, now_ms: i64) -> (ScraperScopeState, ScraperJobReport) fails { cosmos.contracts.AppError } {
+    let r = normalize_report(report, now_ms)?
+    let jobs = state.recent_jobs.clone()
+    jobs.push(r.clone())
+    (ScraperScopeState { tenant_id: state.tenant_id.clone(), scope_id: state.scope_id.clone(), control: state.control.clone(), owned_sites: state.owned_sites.clone(), portal_twins: state.portal_twins.clone(), recent_jobs: jobs, items: state.items.clone() }, r)
+}
+
+pub fn items_since(state: ScraperScopeState, since_ms: i64, limit: u32) -> Vec<ScraperItem> {
+    let cap = if (limit == 0u32 || limit > 100u32) { 100u32 } else { limit }
+    let out: Vec<ScraperItem> = []
+    let n: u32 = 0u32
+    for it in state.items {
+        if (it.updated_at_ms < since_ms) { continue }
+        if (n >= cap) { break }
+        out.push(it.clone())
+        n = n + 1u32
+    }
+    out
+}

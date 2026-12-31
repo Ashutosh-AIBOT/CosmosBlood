@@ -1,0 +1,68 @@
+namespace cosmos.modules.automated
+
+pub const MIN_WORKERS: u64 = 1u64
+pub const MAX_WORKERS: u64 = 4u64
+pub const BREAKER_THRESHOLD: u64 = 3u64
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AutomatedAgentMode {
+    Orchestrator,
+    Single,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CircuitState {
+    Closed,
+    Open,
+    HalfOpen,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StepDecision {
+    Allowed,
+    SingleModeRefusal,
+    CircuitOpen,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AutomatedState {
+    pub project_id: str
+    pub agent_mode: AutomatedAgentMode = .Orchestrator
+    pub worker_limit: u64 = 2u64
+    pub circuit_state: CircuitState = .Closed
+    pub consecutive_failures: u64 = 0u64
+    pub revision: u64 = 1u64
+}
+
+pub fn clamp_worker_limit(raw: u64) -> u64 {
+    if (raw < MIN_WORKERS) { return MIN_WORKERS }
+    if (raw > MAX_WORKERS) { return MAX_WORKERS }
+    raw
+}
+
+/// Gate cross-agent handoffs in Single mode and enforce circuit breaker state.
+pub fn check_handoff_allowed(state: AutomatedState, from_agent: str, to_agent: str) -> StepDecision {
+    if (state.circuit_state == .Open) {
+        return .CircuitOpen
+    }
+    if (state.agent_mode == .Single && from_agent != to_agent) {
+        return .SingleModeRefusal
+    }
+    .Allowed
+}
+
+/// Record a phase failure; trips circuit breaker after 3 consecutive failures.
+pub fn record_phase_failure(mut state: AutomatedState) {
+    state.consecutive_failures = state.consecutive_failures + 1u64
+    if (state.consecutive_failures >= BREAKER_THRESHOLD) {
+        state.circuit_state = .Open
+    }
+    state.revision = state.revision + 1u64
+}
+
+/// Reset circuit breaker after explicit human supervision.
+pub fn reset_circuit(mut state: AutomatedState) {
+    state.consecutive_failures = 0u64
+    state.circuit_state = .Closed
+    state.revision = state.revision + 1u64
+}

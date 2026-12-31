@@ -1,0 +1,66 @@
+namespace cosmos.repo.sqlite
+
+pub fn validate_sqlite_config(cfg: SqliteConfig) -> () fails { cosmos.repo.RepoError } {
+    if (cfg.db_path.trim().is_empty()) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "db_path must not be empty" }
+    }
+    if (cfg.readers == 0 || cfg.readers > 32) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "readers must be between 1 and 32" }
+    }
+    if (cfg.busy_ms == 0 || cfg.busy_ms > 60000) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "busy_ms must be between 1 and 60000" }
+    }
+    if (cfg.wal_checkpoint_threshold_frames == 0 || cfg.wal_checkpoint_threshold_frames >= ESCALATE_FULL_FRAMES) {
+        fail cosmos.repo.RepoError.ConstraintViolation {
+            detail: "wal_checkpoint_threshold_frames must be in 1..65536",
+        }
+    }
+}
+
+pub fn bootstrap_pragmas(cfg: SqliteConfig) -> Vec<str> {
+    [
+        "PRAGMA journal_mode = WAL",
+        "PRAGMA synchronous = NORMAL",
+        "PRAGMA foreign_keys = ON",
+        "PRAGMA busy_timeout = ${cfg.busy_ms}",
+    ]
+}
+
+pub fn ensure_db_parent_dir(db_path: str) -> () needs { std.sys.Fs } fails { cosmos.repo.RepoError } {
+    let parent = std.path.parent(db_path) catch {
+        NotFound => { return }
+    }
+    if (parent.is_empty() || parent == ".") {
+        return
+    }
+    let exists = std.sys.Fs.exists(parent) catch {
+        std.sys.IoError { .. } => false
+    }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(parent) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.repo.RepoError.Driver {
+                    detail: "cannot create db dir '$path': ${std.sys.IoKind.message(kind)}",
+                }
+            }
+        }
+    }
+}
+
+pub fn verify_all_migrations() -> u64 fails { cosmos.repo.RepoError } {
+    let list = cosmos.repo.migrations()
+    for m in list {
+        cosmos.repo.validate_migration_sql(m)?
+    }
+    list.len()
+}
+
+pub fn prepare_sqlite_open(cfg: SqliteConfig) -> Vec<str>
+    needs { std.sys.Fs }
+    fails { cosmos.repo.RepoError }
+{
+    validate_sqlite_config(cfg)?
+    ensure_db_parent_dir(cfg.db_path)?
+    let _count = verify_all_migrations()?
+    bootstrap_pragmas(cfg)
+}

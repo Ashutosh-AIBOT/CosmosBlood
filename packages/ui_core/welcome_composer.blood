@@ -1,0 +1,26 @@
+namespace cosmos.ui_core
+
+/// Always-ready launch composer state (never traps user on an empty screen).
+@derive(Eq, Show, std.Json)
+pub struct LaunchComposerState {
+    pub placeholder: str = "What should we work on?"
+    pub draft_text: str = ""
+    pub starter_prompts_visible: bool = true
+    pub can_submit: bool = false
+}
+
+pub fn new_launch_composer() -> LaunchComposerState {
+    LaunchComposerState {
+        placeholder: "What should we work on?",
+        draft_text: "",
+        starter_prompts_visible: true,
+        can_submit: false,
+    }
+}
+
+pub fn update_composer_draft(mut s: LaunchComposerState, text: str) {
+    s.draft_text = text.clone()
+    let non_empty = text.trim().len() > 0u64
+    s.can_submit = non_empty
+    s.starter_prompts_visible = !non_empty
+}

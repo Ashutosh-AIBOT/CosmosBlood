@@ -1,0 +1,68 @@
+namespace cosmos.security
+
+test "rate_limit enforces token bucket consumption and refill" {
+    provide { std.sys.Random.Fixed } {
+        let lim = SecureRateLimiter.new()?
+        let i: u64 = 0
+        while (i < 10) {
+            let d = lim.check_and_consume("127.0.0.1", .Auth, 1000)
+            assert d.allowed
+            i += 1
+        }
+        let blocked = lim.check_and_consume("127.0.0.1", .Auth, 1000)
+        assert !blocked.allowed
+        assert blocked.retry_after_ms > 0
+
+        let refilled = lim.check_and_consume("127.0.0.1", .Auth, 7000)
+        assert refilled.allowed
+    }
+}
+
+test "rate_limit exponential login lockout and success reset" {
+    provide { std.sys.Random.Fixed } {
+        let lim = SecureRateLimiter.new()?
+        let i: u64 = 0
+        while (i < 4) {
+            let d = lim.record_login_failure("ashutosh", "10.0.0.1", 1000)
+            assert d.allowed
+            i += 1
+        }
+        let lock5 = lim.record_login_failure("ashutosh", "10.0.0.1", 1000)
+        assert !lock5.allowed
+        assert lock5.retry_after_ms == 30000
+        assert retry_after_seconds(lock5.retry_after_ms) == 30
+
+        let lock6 = lim.record_login_failure("ashutosh", "10.0.0.1", 1000)
+        assert !lock6.allowed
+        assert lock6.retry_after_ms == 60000
+
+        lim.reset_login_failures("ashutosh", "10.0.0.1")
+        let after = lim.record_login_failure("ashutosh", "10.0.0.1", 2000)
+        assert after.allowed
+        assert after.remaining == 4
+    }
+}
+
+test "rate_limit safe client IP resolution ignores untrusted X-Forwarded-For" {
+    assert resolve_client_ip("203.0.113.9", .Some("127.0.0.1"), ["10.0.0.1"]) == "203.0.113.9"
+    assert resolve_client_ip("10.0.0.1", .Some("198.51.100.4, 10.0.0.1"), ["10.0.0.1"]) == "198.51.100.4"
+}
+
+test "rate_limit safe 401 distinction and 429 Retry-After header math" {
+    assert AuthFailureReason.header_value(.SessionExpired) == "session_expired"
+    assert AuthFailureReason.header_value(.UpstreamProxyUnauthorized) == "upstream_proxy_unauthorized"
+    assert AuthFailureReason.should_clear_local_session(.SessionExpired)
+    assert AuthFailureReason.should_clear_local_session(.SessionInvalid)
+    assert !AuthFailureReason.should_clear_local_session(.UpstreamProxyUnauthorized)
+    assert !AuthFailureReason.should_clear_local_session(.SessionMissing)
+
+    let e401 = build_401_error(.UpstreamProxyUnauthorized)
+    assert e401.http_status == 401u16
+    assert e401.message == "upstream_proxy_unauthorized"
+
+    let e429 = build_429_error(1501, "too_many_requests")
+    assert e429.http_status == 429u16
+    assert e429.retryable
+    assert e429.retry_after_ms == .Some(1501)
+    assert retry_after_seconds(1501) == 2
+}

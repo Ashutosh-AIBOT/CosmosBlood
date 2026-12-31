@@ -1,0 +1,56 @@
+namespace cosmos.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StreamEventKind {
+    TurnStarted
+    TurnTextDelta
+    TurnReasoningDelta
+    TurnCompleted
+    TurnInterrupted
+    TaskUpdated
+    AccountLimitsUpdated
+    McpApprovalRequested
+    McpApprovalResolved
+    ResyncRequired
+}
+
+@derive(Eq, Show, std.Json)
+pub struct StreamEnvelope {
+    pub cursor: u64
+    pub tenant_id: str
+    pub scope_id: str
+    pub root_thread_id: str
+    pub thread_id: str
+    pub kind: StreamEventKind
+    pub payload_json: str
+    pub timestamp_ms: u64
+}
+
+pub fn StreamEventKind.is_coalescable(kind: StreamEventKind) -> bool {
+    match kind {
+        .TurnTextDelta | .TurnReasoningDelta => true
+        .TurnStarted
+        | .TurnCompleted
+        | .TurnInterrupted
+        | .TaskUpdated
+        | .AccountLimitsUpdated
+        | .McpApprovalRequested
+        | .McpApprovalResolved
+        | .ResyncRequired => false
+    }
+}
+
+pub fn StreamEventKind.wire_name(kind: StreamEventKind) -> str {
+    match kind {
+        .TurnStarted => "turn.started"
+        .TurnTextDelta => "turn.text_delta"
+        .TurnReasoningDelta => "turn.reasoning_delta"
+        .TurnCompleted => "turn.completed"
+        .TurnInterrupted => "turn.interrupted"
+        .TaskUpdated => "task.updated"
+        .AccountLimitsUpdated => "account.limits_updated"
+        .McpApprovalRequested => "mcp.approval_requested"
+        .McpApprovalResolved => "mcp.approval_resolved"
+        .ResyncRequired => "resync_required"
+    }
+}

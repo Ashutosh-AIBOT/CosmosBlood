@@ -1,0 +1,47 @@
+namespace cosmos.ui_core.settings
+
+/// Settings 03 (AI Accounts Pool), 04 (Browser), & 05 (MCP Servers).
+@derive(Copy, Eq, Show, std.Json)
+pub enum BrowserEngineChoice {
+    ChromiumCdp,
+    BloodNative,
+    Auto,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AiAccountsSettings {
+    pub routing_mode: str = "auto"
+    pub default_cli: str = "kilo"
+    pub failover_enabled: bool = true
+    pub auto_probe_interval_s: u32 = 300u32
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BrowserSettings {
+    pub engine: BrowserEngineChoice = .Auto
+    pub session_isolation: bool = true
+    pub bridge_pairing_enabled: bool = true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpHubSettings {
+    pub allow_local_stdio: bool = true
+    pub allow_remote_http_sse: bool = true
+    pub external_default_mode: str = "view"
+}
+
+pub fn validate_ai_accounts(cfg: AiAccountsSettings) -> () fails { cosmos.contracts.AppError } {
+    let mode = std.text.ascii_lower_str(cfg.routing_mode.trim())
+    if (mode != "auto" && mode != "pinned") {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_routing_mode", "use_auto_or_pinned")
+    }
+    if (cfg.auto_probe_interval_s < 30u32) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "probe_interval_too_low", "use_at_least_30s")
+    }
+    ()
+}
+
+pub fn is_external_mode_safe(cfg: McpHubSettings) -> bool {
+    let m = std.text.ascii_lower_str(cfg.external_default_mode.trim())
+    m == "view" || m == "use"
+}

@@ -1,0 +1,107 @@
+namespace cosmos.api
+
+layer TestRouteCsrfSigner: cosmos.security.CsrfSigner {
+    fn sign_hmac_sha256_hex(secret: std.Redacted<str>, message: str) -> str fails { cosmos.contracts.AppError } {
+        let out = "test-route-hmac:"
+        out.push(message)
+        out.push(":${secret.expose().to_owned().len()}")
+        out
+    }
+}
+
+test "scope route policies enforce least-privilege roles and CSRF" {
+    let .Some(cur) = scope_route_policy("GET", "/api/v1/scopes/current") else {
+        assert false
+        return
+    }
+    assert cur.required_role == .Viewer && !cur.require_csrf
+
+    let .Some(sw) = scope_route_policy("POST", "/api/v1/scopes/switch") else {
+        assert false
+        return
+    }
+    assert sw.required_role == .Viewer && sw.require_csrf
+
+    let .Some(lo) = scope_route_policy("POST", "/api/v1/auth/logout") else {
+        assert false
+        return
+    }
+    assert lo.required_role == .Viewer && lo.require_csrf
+
+    let .Some(gr) = scope_route_policy("POST", "/api/v1/scopes/grants") else {
+        assert false
+        return
+    }
+    assert gr.required_role == .Admin && gr.require_csrf
+
+    assert scope_route_policy("GET", "/api/v1/scopes/unknown").is_none()
+}
+
+test "scope node GET rejects stale X-Cosmos-Scope-Id and cross-tenant IDOR" {
+    provide { TestRouteCsrfSigner } {
+        let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+        let auth = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Member,
+            active_scope_id: "/L8/u1/L9/c1", active_level: "L9", session_id: "s1",
+        }
+        let scope = cosmos.identity.AccessScope.Level {
+            level: .L9, scope_id: .Some("/L8/u1/L9/c1"), person_id: .None, world: .None, label: .None,
+        }
+        let req = IncomingRequest {
+            method: "GET", path: "/api/v1/scopes/nodes/n1",
+            has_session_cookie: true, has_bearer_token: false,
+        }
+        let node = cosmos.identity.ScopeEntity {
+            id: "n1", tenant_id: "t1", owner_user_id: "u1", level: .L9,
+            parent_id: .None, path_prefix: "/L8/u1/L9/c1", kind: .None,
+            title: "Company 1", card_type: .None, work_domain: .None, created_at_ms: 1,
+        }
+        let ok = handle_scope_node_get(req, .Some(auth.clone()), scope, node, .Some("/L8/u1/L9/c1"), ["https://app.example.com"], secret)?
+        assert ok.node.id == "n1"
+
+        let stale = false
+        let _r = handle_scope_node_get(req, .Some(auth), scope, node, .Some("/L8/u1/L9/old"), ["https://app.example.com"], secret) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Conflict
+                stale = true
+                ok.clone()
+            }
+        }
+        assert stale
+    }
+}
+
+test "scope switch route enforces CSRF on cookie session even with Bearer" {
+    provide { TestRouteCsrfSigner } {
+        let secret = std.Redacted.new("0123456789abcdef0123456789abcdef")
+        let owner = cosmos.repo.AuthContext {
+            user_id: "u1", tenant_id: "t1", role: .Owner,
+            active_scope_id: "/L8/u1", active_level: "L8", session_id: "s1",
+        }
+        let req_no_csrf = IncomingRequest {
+            method: "POST", path: "/api/v1/scopes/switch",
+            has_session_cookie: true, has_bearer_token: true,
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        let body = cosmos.identity.SwitchScopeRequest { target_scope: .Absolute, expected_epoch: 1 }
+        let blocked = false
+        let _r = handle_scope_switch(req_no_csrf, .Some(owner.clone()), 1, body, ["https://app.example.com"], secret) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Forbidden
+                blocked = true
+                cosmos.identity.SwitchScopeResult { active_scope: .Absolute, world_epoch: 0, reset_view: false }
+            }
+        }
+        assert blocked
+
+        let tok = cosmos.security.mint_csrf_token("s1", secret)?
+        let req_ok = IncomingRequest {
+            method: "POST", path: "/api/v1/scopes/switch",
+            has_session_cookie: true, has_bearer_token: true,
+            csrf_cookie: .Some(tok.clone()), csrf_header: .Some(tok),
+            origin_hdr: .Some("https://app.example.com"),
+        }
+        let res = handle_scope_switch(req_ok, .Some(owner), 1, body, ["https://app.example.com"], secret)?
+        assert res.world_epoch == 2
+    }
+}

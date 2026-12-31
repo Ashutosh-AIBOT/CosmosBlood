@@ -1,0 +1,248 @@
+namespace cosmos.providers
+
+fn mk_account(
+    id: str,
+    cli: CliKind,
+    health: AccountHealth,
+    priority: u32,
+    last_worked_at_ms: Option<u64>,
+) -> ProviderAccount {
+    ProviderAccount {
+        id: id.clone(),
+        cli: cli,
+        label: id.clone(),
+        health: health,
+        accent: .Neutral,
+        priority: priority,
+        model_id: .None,
+        last_worked_at_ms: last_worked_at_ms,
+        home_path: .None,
+    }
+}
+
+test "auto routing picks lowest-priority ready account and pinned respects id" {
+    let accounts: Vec<ProviderAccount> = [
+        ProviderAccount { id: "a1", cli: .Kilo, label: "Kilo 1", health: .LimitReached, accent: .Blue, priority: 1, model_id: .None, last_worked_at_ms: .None, home_path: .None },
+        ProviderAccount { id: "a2", cli: .Opencode, label: "OC 1", health: .Ready, accent: .Moss, priority: 20, model_id: .None, last_worked_at_ms: .None, home_path: .None },
+        ProviderAccount { id: "a3", cli: .Claude, label: "Claude 1", health: .Ready, accent: .Clay, priority: 10, model_id: .None, last_worked_at_ms: .None, home_path: .None },
+    ]
+    let .Some(auto_pick) = select_account(accounts.clone(), .Auto, .None) else { assert false }
+    assert auto_pick.id == "a3"
+
+    let .Some(pinned_ok) = select_account(accounts.clone(), .Pinned, .Some("a2")) else { assert false }
+    assert pinned_ok.id == "a2"
+
+    assert select_account(accounts, .Pinned, .Some("a1")) is .None
+}
+
+test "all 8 clis have canonical ids and login-shell binary names" {
+    let kinds = all_cli_kinds()
+    assert kinds.len() == 8
+
+    assert cli_canonical_id(.Claude) == "claude"
+    assert cli_canonical_id(.Codex) == "codex"
+    assert cli_canonical_id(.CursorAgent) == "cursor-agent"
+    assert cli_canonical_id(.Pi) == "pi"
+    assert cli_canonical_id(.Muse) == "muse"
+    assert cli_canonical_id(.Agy) == "agy"
+    assert cli_canonical_id(.Opencode) == "opencode"
+    assert cli_canonical_id(.Kilo) == "kilo"
+
+    assert cli_binary_name(.Claude) == "claude"
+    assert cli_binary_name(.Codex) == "codex"
+    assert cli_binary_name(.CursorAgent) == "cursor-agent"
+    assert cli_binary_name(.Pi) == "pi"
+    assert cli_binary_name(.Muse) == "muse"
+    assert cli_binary_name(.Agy) == "agy"
+    assert cli_binary_name(.Opencode) == "opencode"
+    assert cli_binary_name(.Kilo) == "kilo"
+
+    let .Some(c) = cli_from_canonical_id("cursor-agent") else { assert false }
+    assert c == .CursorAgent
+    let .Some(k) = cli_from_canonical_id("kilo") else { assert false }
+    assert k == .Kilo
+    assert cli_from_canonical_id("unknown") is .None
+}
+
+test "isolated per-account homes are deterministic and sanitized" {
+    let p = account_home_path("/var/lib/cosmos/providers", .Claude, "work-main")
+    assert p == "/var/lib/cosmos/providers/claude/work-main"
+    let p2 = account_home_path("/var/lib/cosmos/providers/", .CursorAgent, "acct/../x y")
+    assert p2 == "/var/lib/cosmos/providers/cursor-agent/acct_.._x_y"
+    let p3 = account_home_path("", .Kilo, "  ")
+    assert p3 == "kilo/account"
+}
+
+test "presence-only discovery derives health and never reads secrets" {
+    let base = mk_account("a1", .Codex, .NeedsSignIn, 1, .None)
+    let ready = apply_presence(base.clone(), PresenceSignal {
+        home_exists: true,
+        has_auth_marker: true,
+        has_limit_marker: false,
+        has_pause_marker: false,
+    })
+    assert ready.health == .Ready
+    assert ready.id == "a1"
+
+    let paused = health_from_presence(PresenceSignal {
+        home_exists: true,
+        has_auth_marker: true,
+        has_limit_marker: true,
+        has_pause_marker: true,
+    })
+    assert paused == .Paused
+
+    let limited = health_from_presence(PresenceSignal {
+        home_exists: true,
+        has_auth_marker: true,
+        has_limit_marker: true,
+        has_pause_marker: false,
+    })
+    assert limited == .LimitReached
+
+    let signin = health_from_presence(PresenceSignal {
+        home_exists: true,
+        has_auth_marker: false,
+        has_limit_marker: false,
+        has_pause_marker: false,
+    })
+    assert signin == .NeedsSignIn
+}
+
+test "health dots and last_worked_at are tracked" {
+    assert health_dot(.Ready) == "ready"
+    assert health_dot(.NeedsSignIn) == "needs-sign-in"
+    assert health_dot(.LimitReached) == "limit-reached"
+    assert health_dot(.Paused) == "paused"
+
+    let a = mk_account("a1", .Pi, .Ready, 1, .None)
+    let worked = mark_worked(a, 1735689600000)
+    let .Some(ts) = worked.last_worked_at_ms else { assert false }
+    assert ts == 1735689600000
+}
+
+test "auto failover orders by priority then last_worked_at then id" {
+    let accounts: Vec<ProviderAccount> = [
+        mk_account("b", .Claude, .Ready, 10, .Some(100)),
+        mk_account("a", .Claude, .Ready, 10, .Some(200)),
+        mk_account("c", .Claude, .Ready, 5, .Some(1)),
+        mk_account("d", .Claude, .Paused, 1, .Some(999)),
+    ]
+    let ordered = failover_order(accounts.clone(), .Auto, .None)
+    assert ordered.len() == 3
+    assert ordered[0].id == "c"
+    assert ordered[1].id == "a"
+    assert ordered[2].id == "b"
+
+    let .Some(next) = next_failover_account(accounts, .Auto, .None, "c") else { assert false }
+    assert next.id == "a"
+}
+
+test "pinned mode has no failover to other accounts" {
+    let accounts: Vec<ProviderAccount> = [
+        mk_account("a", .Kilo, .Ready, 1, .Some(10)),
+        mk_account("b", .Kilo, .Ready, 2, .Some(20)),
+    ]
+    let ordered = failover_order(accounts.clone(), .Pinned, .Some("b"))
+    assert ordered.len() == 1
+    assert ordered[0].id == "b"
+    assert next_failover_account(accounts.clone(), .Pinned, .Some("b"), "b") is .None
+    let empty = failover_order(accounts, .Pinned, .Some("missing"))
+    assert empty.len() == 0
+}
+
+test "scope precedence prefers L12 then L9 then L8 then Global" {
+    let scoped: Vec<ScopedAccounts> = [
+        ScopedAccounts {
+            scope: .Global,
+            accounts: [mk_account("g", .Opencode, .Ready, 1, .None)],
+            policy: ScopeRoutingPolicy { scope: .Global, mode: .Auto, pinned_id: .None },
+        },
+        ScopedAccounts {
+            scope: .L8,
+            accounts: [mk_account("l8", .Opencode, .Ready, 5, .None)],
+            policy: ScopeRoutingPolicy { scope: .L8, mode: .Auto, pinned_id: .None },
+        },
+        ScopedAccounts {
+            scope: .L12,
+            accounts: [mk_account("l12", .Opencode, .NeedsSignIn, 1, .None)],
+            policy: ScopeRoutingPolicy { scope: .L12, mode: .Auto, pinned_id: .None },
+        },
+        ScopedAccounts {
+            scope: .L9,
+            accounts: [mk_account("l9", .Opencode, .Ready, 9, .None)],
+            policy: ScopeRoutingPolicy { scope: .L9, mode: .Auto, pinned_id: .None },
+        },
+    ]
+    let .Some(pick) = select_account_with_scope(scoped) else { assert false }
+    assert pick.id == "l9"
+    assert scope_rank(.L12) > scope_rank(.L9)
+    assert scope_rank(.L9) > scope_rank(.L8)
+    assert scope_rank(.L8) > scope_rank(.Global)
+}
+
+test "accent contract is bidirectional and exact" {
+    assert accent_hex(.Neutral) == "#9aa0a6"
+    assert accent_hex(.Clay) == "#c4a484"
+    assert accent_hex(.Blue) == "#6aa9ff"
+    assert accent_hex(.Moss) == "#7fb685"
+    assert accent_hex(.Amber) == "#f2c078"
+    assert accent_hex(.Coral) == "#ef8a7a"
+
+    let .Some(n) = accent_from_hex("#9AA0A6") else { assert false }
+    assert n == .Neutral
+    let .Some(c) = accent_from_hex("clay") else { assert false }
+    assert c == .Clay
+    let .Some(b) = accent_from_hex("#6aa9ff") else { assert false }
+    assert b == .Blue
+    let .Some(m) = accent_from_hex("moss") else { assert false }
+    assert m == .Moss
+    let .Some(a) = accent_from_hex("AMBER") else { assert false }
+    assert a == .Amber
+    let .Some(co) = accent_from_hex("#EF8A7A") else { assert false }
+    assert co == .Coral
+    assert accent_from_hex("#000000") is .None
+    assert accent_from_token_or_neutral("nope") == .Neutral
+    assert all_accents().len() == 6
+}
+
+test "bridge bin resolver prefers env then packaged then path" {
+    assert bridge_env_key() == "COSMOS_MCP_BRIDGE_BIN"
+
+    let env_win = resolve_mcp_bridge_bin(BridgeBinInputs {
+        env_value: .Some("/opt/cosmos/bin/mcp-bridge"),
+        packaged_candidate: .Some("/app/bin/mcp-bridge"),
+        packaged_exists: true,
+        path_candidate: .Some("mcp-bridge"),
+    })
+    assert env_win.source == .Env
+    let .Some(ev) = env_win.value else { assert false }
+    assert ev == "/opt/cosmos/bin/mcp-bridge"
+
+    let pkg = resolve_mcp_bridge_bin(BridgeBinInputs {
+        env_value: .Some("   "),
+        packaged_candidate: .Some("/app/bin/mcp-bridge"),
+        packaged_exists: true,
+        path_candidate: .Some("mcp-bridge"),
+    })
+    assert pkg.source == .PackagedDir
+    let .Some(pv) = pkg.value else { assert false }
+    assert pv == "/app/bin/mcp-bridge"
+
+    let path = resolve_mcp_bridge_bin(BridgeBinInputs {
+        env_value: .None,
+        packaged_candidate: .Some("/app/bin/mcp-bridge"),
+        packaged_exists: false,
+        path_candidate: .Some("/usr/bin/mcp-bridge"),
+    })
+    assert path.source == .PathLookup
+
+    let missing = resolve_mcp_bridge_bin(BridgeBinInputs {
+        env_value: .None,
+        packaged_candidate: .None,
+        packaged_exists: false,
+        path_candidate: .None,
+    })
+    assert missing.source == .Missing
+    assert missing.value is .None
+}

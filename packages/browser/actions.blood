@@ -1,0 +1,171 @@
+namespace cosmos.browser
+
+pub const MAX_FILL_VALUE_BYTES: u64 = 1048576  // 1 MiB
+pub const DEFAULT_NAV_TIMEOUT_MS: u64 = 15000
+pub const MAX_NAV_TIMEOUT_MS: u64 = 60000
+
+@derive(Eq, Show, std.Json)
+pub struct CdpNavigateResult {
+    pub final_url: str
+    pub title: str
+    pub status_code: Option<u16>
+    pub frame_generation: u64
+    pub origin_policy: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CdpActionResult {
+    pub ok: bool
+    pub selector: str
+    pub node_id: i64
+    pub center_x: f64
+    pub center_y: f64
+}
+
+@derive(Eq, Show)
+pub struct RedactedCookieView {
+    pub name: str
+    pub value: str
+    pub domain: str
+    pub path: str
+    pub secure: bool
+    pub http_only: bool
+    pub same_site: str
+    pub expires_epoch_s: Option<i64>
+}
+
+pub fn redact_cookie_for_log(c: cosmos.contracts.BrowserCookie) -> RedactedCookieView {
+    RedactedCookieView {
+        name: c.name.clone(),
+        value: "<redacted>",
+        domain: c.domain.clone(),
+        path: c.path.clone(),
+        secure: c.secure,
+        http_only: c.http_only,
+        same_site: c.same_site.clone(),
+        expires_epoch_s: c.expires_epoch_s,
+    }
+}
+
+pub fn compute_quad_center(
+    quad: [f64],
+    selector: str,
+) -> (f64, f64) fails { cosmos.contracts.BrowserError } {
+    if (quad.len() < 8) {
+        fail cosmos.contracts.BrowserError.ElementNotFound {
+            selector: "element_not_visible_or_detached:${selector}",
+        }
+    }
+    let min_x = quad[0]
+    let max_x = quad[0]
+    let min_y = quad[1]
+    let max_y = quad[1]
+    let i: u64 = 2
+    while (i < 8) {
+        let x = quad[i]
+        let y = quad[i + 1]
+        if (x < min_x) { min_x = x }
+        if (x > max_x) { max_x = x }
+        if (y < min_y) { min_y = y }
+        if (y > max_y) { max_y = y }
+        i += 2
+    }
+    let width = max_x - min_x
+    let height = max_y - min_y
+    if (width <= 0.0 || height <= 0.0) {
+        fail cosmos.contracts.BrowserError.ElementNotFound {
+            selector: "element_not_visible_or_detached:${selector}",
+        }
+    }
+    ((min_x + max_x) / 2.0, (min_y + max_y) / 2.0)
+}
+
+pub fn assert_frame_unchanged(
+    expected_gen: u64,
+    current_gen: u64,
+) fails { cosmos.contracts.BrowserError } {
+    if (expected_gen != current_gen) {
+        fail cosmos.contracts.BrowserError.TargetChanged {
+            reason: "frame navigated from gen ${expected_gen} to ${current_gen}",
+        }
+    }
+}
+
+pub fn validate_fill_payload(value: str) fails { cosmos.contracts.BrowserError } {
+    if (value.len() > MAX_FILL_VALUE_BYTES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "fill_value_bytes",
+            cap_bytes: MAX_FILL_VALUE_BYTES,
+        }
+    }
+}
+
+pub fn validate_selector(selector: str) fails { cosmos.contracts.BrowserError } {
+    if (selector.trim().is_empty()) {
+        fail cosmos.contracts.BrowserError.ElementNotFound {
+            selector: "empty_selector",
+        }
+    }
+}
+
+pub fn validate_nav_timeout(timeout_ms: u64) -> u64 fails { cosmos.contracts.BrowserError } {
+    let eff = if (timeout_ms == 0) { DEFAULT_NAV_TIMEOUT_MS } else { timeout_ms }
+    if (eff > MAX_NAV_TIMEOUT_MS) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "nav_timeout_ms",
+            cap_bytes: MAX_NAV_TIMEOUT_MS,
+        }
+    }
+    eff
+}
+
+pub fn build_navigate_params(url: str) -> str {
+    "{\"url\":${std.json.encode<str>(url)}}"
+}
+
+pub fn build_query_selector_params(node_id: i64, selector: str) -> str {
+    "{\"nodeId\":${node_id},\"selector\":${std.json.encode<str>(selector)}}"
+}
+
+pub fn build_insert_text_params(text: str) -> str fails { cosmos.contracts.BrowserError } {
+    validate_fill_payload(text)?
+    "{\"text\":${std.json.encode<str>(text)}}"
+}
+
+pub fn build_mouse_event_params(event_type: str, x: f64, y: f64) -> str {
+    if (event_type == "mousePressed" || event_type == "mouseReleased") {
+        "{\"type\":${std.json.encode<str>(event_type)},\"x\":${x},\"y\":${y},\"button\":\"left\",\"clickCount\":1}"
+    } else {
+        "{\"type\":${std.json.encode<str>(event_type)},\"x\":${x},\"y\":${y}}"
+    }
+}
+
+pub fn plan_navigate(
+    mut pool: CdpPool,
+    session_id: str,
+    target_url: str,
+    post_redirect_url: str,
+    timeout_ms: u64,
+) -> CdpNavigateResult fails { cosmos.contracts.BrowserError } {
+    let _t = validate_nav_timeout(timeout_ms)?
+    let .Some(idx) = pool.find_index(session_id) else {
+        fail cosmos.contracts.BrowserError.SessionNotFound { session_id: session_id.clone() }
+    }
+    let allowed = pool.entries[idx].allowed_origins.clone()
+    let _pre = check_origin_policy(target_url, allowed)?
+    pool.mark_frame_navigated(session_id)
+    let _post = verify_post_redirect_origin(post_redirect_url, allowed) catch {
+        err => {
+            pool.entries[idx].info.current_url = "about:blank"
+            fail err
+        }
+    }
+    pool.entries[idx].info.current_url = post_redirect_url.clone()
+    CdpNavigateResult {
+        final_url: post_redirect_url.clone(),
+        title: "",
+        status_code: .Some(200u16),
+        frame_generation: pool.entries[idx].frame_generation,
+        origin_policy: "approved",
+    }
+}

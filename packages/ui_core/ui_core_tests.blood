@@ -1,0 +1,34 @@
+namespace cosmos.ui_core
+
+test "initial state defaults cleanly per surface" {
+    let d = initial_state(.Desktop, "/L8/u1")
+    assert d.active_surface == .Desktop
+    assert d.active_mode == .Normal
+    assert d.active_scope_id == "/L8/u1"
+    assert d.sidebar_open
+    assert !d.right_panel_open
+    assert d.theme_dark
+    assert d.revision == 0
+}
+
+test "reducer switches modes, panels, theme, and clears card on scope change" {
+    let s0 = initial_state(.Web, "/L8/u1")
+    let s1 = reduce(s0, move CosmosUiMsg.SetMode(.Code))
+    assert s1.active_mode == .Code
+    assert s1.revision == 1
+
+    let s2 = reduce(s1, move CosmosUiMsg.SelectCard(.Some("card-42")))
+    assert route_path(s2.clone()) == "cosmos:///L8/u1/code/card-42"
+
+    let s3 = reduce(s2, move CosmosUiMsg.SelectScope("/L8/u1/L9/team"))
+    assert s3.active_card_id is .None
+    assert route_path(s3.clone()) == "cosmos:///L8/u1/L9/team/code"
+
+    let s4 = reduce(s3, move CosmosUiMsg.ToggleSidebar)
+    let s5 = reduce(s4, move CosmosUiMsg.ToggleRightPanel)
+    let s6 = reduce(s5, move CosmosUiMsg.ToggleTheme)
+    assert !s6.sidebar_open
+    assert s6.right_panel_open
+    assert !s6.theme_dark
+    assert s6.revision == 6
+}

@@ -1,0 +1,131 @@
+namespace cosmos.repo.sqlite
+
+test "checkpoint policy triggers passive, full, interval, and truncate modes" {
+    let cfg = SqliteConfig { db_path: "/tmp/cosmos-test/cosmos.db" }
+    assert choose_checkpoint_mode(100, 1000, cfg, false).is_none()
+    assert choose_checkpoint_mode(16384, 1000, cfg, false) == .Some(.Passive)
+    assert choose_checkpoint_mode(65536, 1000, cfg, false) == .Some(.Full)
+    assert choose_checkpoint_mode(10, 60000, cfg, false) == .Some(.Passive)
+    assert choose_checkpoint_mode(0, 0, cfg, true) == .Some(.Truncate)
+    assert checkpoint_pragma(.Passive) == "PRAGMA wal_checkpoint(PASSIVE)"
+    assert checkpoint_pragma(.Full) == "PRAGMA wal_checkpoint(FULL)"
+    assert checkpoint_pragma(.Truncate) == "PRAGMA wal_checkpoint(TRUNCATE)"
+    assert wal_utilization_percent(16384) == 6
+    assert wal_utilization_percent(262144) == 100
+}
+
+test "simulated 20000 inserts trigger checkpoint before 262144 WAL limit" {
+    let cfg = SqliteConfig { db_path: "/tmp/cosmos-test/wal.db" }
+    let state = SqliteState.new(move cfg, 1000)
+    let triggered = false
+    let i: u64 = 0
+    while (i < 20) {
+        let mode = record_wal_frames(mut state, 1000, 1000 + (i * 100), false)
+        if (mode is .Some(m)) {
+            assert m == .Passive
+            triggered = true
+        }
+        assert state.pending_wal_frames < MAX_WAL_FRAMES_LIMIT
+        i += 1
+    }
+    assert triggered
+    assert state.checkpoint_count >= 1
+    let shutdown_mode = record_wal_frames(mut state, 50, 5000, true)
+    assert shutdown_mode == .Some(.Truncate)
+    assert state.pending_wal_frames == 0
+}
+
+test "prepare_sqlite_open creates parent dir, validates config, and checks migrations" {
+    provide { std.sys.MemFs } {
+        let cfg = SqliteConfig { db_path: "/tmp/cosmos-sqlite-dir/sub/cosmos.db" }
+        let pragmas = prepare_sqlite_open(cfg)?
+        assert std.sys.Fs.exists("/tmp/cosmos-sqlite-dir/sub")?
+        assert pragmas.len() == 4
+        assert pragmas[0] == "PRAGMA journal_mode = WAL"
+        assert pragmas[2] == "PRAGMA foreign_keys = ON"
+    }
+    let bad = SqliteConfig { db_path: "", readers: 4, busy_ms: 5000 }
+    let rejected = false
+    validate_sqlite_config(bad) catch {
+        cosmos.repo.RepoError.ConstraintViolation { .. } => { rejected = true }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.Driver { .. } => { assert false }
+    }
+    assert rejected
+}
+
+test "path_prefix escapes LIKE wildcards and blocks /u1 matching /u10" {
+    let escaped = escape_like_prefix("/L1/a%b_c\\d")
+    assert escaped == "/L1/a\\%b\\_c\\\\d"
+    let pat = build_subtree_like_pattern("/L1/a%b_c")?
+    assert pat == "/L1/a\\%b\\_c/%"
+    assert matches_subtree_prefix("/L1/u1", "/L1/u1")
+    assert matches_subtree_prefix("/L1/u1/L2/card", "/L1/u1")
+    assert !matches_subtree_prefix("/L1/u10/L2/card", "/L1/u1")
+}
+
+test "all emitted repository SQL passes bsqlite safety checks" {
+    assert_bsqlite_safe_sql(subtree_scope_sql())?
+    assert_bsqlite_safe_sql(upsert_setting_sql())?
+    assert_bsqlite_safe_sql(get_user_sql())?
+    assert_bsqlite_safe_sql(get_card_sql())?
+    assert_bsqlite_safe_sql(list_projects_sql())?
+    assert_bsqlite_safe_sql(prune_system_logs_sql())?
+
+    let blocked = false
+    assert_bsqlite_safe_sql("WITH RECURSIVE t AS (SELECT 1) SELECT * FROM t") catch {
+        cosmos.repo.RepoError.ConstraintViolation { .. } => { blocked = true }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.Driver { .. } => { assert false }
+    }
+    assert blocked
+}
+
+test "optimistic revision check and tenant boundary enforce 409 and 403" {
+    let auth = cosmos.repo.AuthContext {
+        user_id: "u1",
+        tenant_id: "t1",
+        role: .Member,
+        active_scope_id: "s1",
+        active_level: "L8",
+        session_id: "sess1",
+    }
+    assert (apply_setting_revision(auth, 2, 2)?) == 3
+    let conflict = false
+    let _r = apply_setting_revision(auth, 2, 3) catch {
+        cosmos.repo.RepoError.Conflict { expected_rev, actual_rev } => {
+            assert expected_rev == 2
+            assert actual_rev == 3
+            conflict = true
+            0
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => {
+            assert false
+            0u64
+        }
+    }
+    assert conflict
+    assert (scoped_tenant_key(auth, "t1")?) == "t1"
+    let cross_tenant = false
+    let _t = scoped_tenant_key(auth, "t2") catch {
+        cosmos.repo.RepoError.Forbidden { .. } => {
+            cross_tenant = true
+            ""
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => {
+            assert false
+            ""
+        }
+    }
+    assert cross_tenant
+}

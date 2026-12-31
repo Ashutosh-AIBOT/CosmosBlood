@@ -1,0 +1,35 @@
+namespace cosmos.voice
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SttState {
+    Idle,
+    Downloading,
+    Ready,
+    Listening,
+    Transcribing,
+    Stopped,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SttModelStatus {
+    pub model_id: str
+    pub download_pct: u32 = 0u32
+    pub state: SttState = .Idle
+}
+
+pub fn clamp_download_pct(pct: u32) -> u32 {
+    if (pct > 100u32) { return 100u32 }
+    pct
+}
+
+pub fn stt_transition_valid(from: SttState, to: SttState) -> bool {
+    match (from, to) {
+        (.Idle, .Downloading) => true,
+        (.Downloading, .Ready) => true,
+        (.Ready, .Listening) => true,
+        (.Listening, .Transcribing) => true,
+        (.Transcribing, .Ready) => true,
+        (_, .Stopped) => true,
+        _ => false,
+    }
+}

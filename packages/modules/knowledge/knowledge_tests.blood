@@ -1,0 +1,99 @@
+namespace cosmos.modules.knowledge
+
+fn sample_item(id: str, bucket: KnowledgeBucket, scope: str, title: str, body: str) -> KnowledgeItem {
+    KnowledgeItem {
+        id: id.clone(),
+        wing: "w1",
+        bucket: bucket,
+        scope_id: scope.clone(),
+        title: title.clone(),
+        body: body.clone(),
+        published_at_ms: 1000,
+        first_seen_at_ms: 900,
+        last_seen_at_ms: 1100,
+    }
+}
+
+test "scope isolation blocks cross-scope reads and upserts" {
+    let a = sample_item("k1", .TodayNews, "s1", "Title", "Body")
+    let q = KnowledgeQuery { scope_id: "s2", bucket: .None, wing: .None, keyword: "", from_published_ms: 0, to_published_ms: 0, limit: 10 }
+    let items: Vec<KnowledgeItem> = []
+    items.push(a.clone())
+    let out = filter_items(items, q)
+    assert out.len() == 0
+
+    let denied = match (try { assert_scope_item("s2", a.clone())? }) {
+        .Ok(_) => false,
+        .Err(e) => e.code == .Forbidden && e.message == "knowledge_scope_forbidden",
+    }
+    assert denied
+
+    let existing: Vec<KnowledgeItem> = []
+    existing.push(sample_item("k1", .History, "s1", "Old", "Old"))
+    let cross = match (try { upsert_by_id(existing, sample_item("k1", .History, "s2", "New", "New"))? }) {
+        .Ok(_) => false,
+        .Err(e) => e.code == .Forbidden,
+    }
+    assert cross
+}
+
+test "bucket and keyword filter are case-insensitive and scoped" {
+    let items: Vec<KnowledgeItem> = []
+    items.push(sample_item("k1", .TodayNews, "s1", "Rust Release", "details"))
+    items.push(sample_item("k2", .ImportantInfo, "s1", "Security Note", "patch now"))
+    items.push(sample_item("k3", .CriticalLearning, "s1", "Postmortem", "never repeat"))
+    items.push(sample_item("k4", .ImportantInfo, "s2", "Security Other Scope", "hidden"))
+    let q = KnowledgeQuery { scope_id: "s1", bucket: .Some(.ImportantInfo), wing: .None, keyword: "SECURITY", from_published_ms: 0, to_published_ms: 0, limit: 10 }
+    let out = filter_items(items, q)
+    assert out.len() == 1
+    assert out[0].id == "k2"
+}
+
+test "time window and limit clamp are enforced" {
+    let a = KnowledgeItem { id: "a", wing: "w", bucket: .History, scope_id: "s1", title: "A", body: "", published_at_ms: 100, first_seen_at_ms: 100, last_seen_at_ms: 100 }
+    let b = KnowledgeItem { id: "b", wing: "w", bucket: .History, scope_id: "s1", title: "B", body: "", published_at_ms: 200, first_seen_at_ms: 200, last_seen_at_ms: 200 }
+    let c = KnowledgeItem { id: "c", wing: "w", bucket: .History, scope_id: "s1", title: "C", body: "", published_at_ms: 300, first_seen_at_ms: 300, last_seen_at_ms: 300 }
+    let q = KnowledgeQuery { scope_id: "s1", bucket: .None, wing: .None, keyword: "", from_published_ms: 150, to_published_ms: 250, limit: 0 }
+    let items: Vec<KnowledgeItem> = []
+    items.push(a)
+    items.push(b)
+    items.push(c)
+    let out = filter_items(items, q)
+    assert out.len() == 1
+    assert out[0].id == "b"
+}
+
+test "rag eligibility respects scope and content rules" {
+    let critical = sample_item("k1", .CriticalLearning, "s1", "Lesson", "")
+    let today_empty = sample_item("k2", .TodayNews, "s1", "Headline", "")
+    let today_body = sample_item("k3", .TodayNews, "s1", "Headline", "has body")
+    let other_scope = sample_item("k4", .ImportantInfo, "s2", "Other", "x")
+
+    assert eligible_for_rag(critical, "s1")
+    assert !eligible_for_rag(today_empty.clone(), "s1")
+    assert eligible_for_rag(today_body.clone(), "s1")
+    assert !eligible_for_rag(other_scope.clone(), "s1")
+
+    let rag_items: Vec<KnowledgeItem> = []
+    rag_items.push(today_empty)
+    rag_items.push(today_body)
+    rag_items.push(other_scope)
+    rag_items.push(critical)
+    let picks = rag_candidates(rag_items, "s1", 10)
+    assert picks.len() == 2
+    assert picks[0].bucket == .CriticalLearning
+}
+
+test "timeline counts are scoped" {
+    let items: Vec<KnowledgeItem> = []
+    items.push(sample_item("k1", .TodayNews, "s1", "T", ""))
+    items.push(sample_item("k2", .ImportantInfo, "s1", "I", ""))
+    items.push(sample_item("k3", .CriticalLearning, "s1", "C", ""))
+    items.push(sample_item("k4", .History, "s1", "H", ""))
+    items.push(sample_item("k5", .History, "s2", "H2", ""))
+    let (today, important, critical, history) = timeline_counts(items, "s1")
+    assert today == 1
+    assert important == 1
+    assert critical == 1
+    assert history == 1
+}

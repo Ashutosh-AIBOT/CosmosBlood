@@ -1,0 +1,11 @@
+namespace cosmos.server
+
+/// Return true if the server is accepting new HTTP/WS requests.
+pub fn accepts_new_requests(state: ServerState) -> bool {
+    state == .Ready
+}
+
+/// Evaluate graceful shutdown drain completion against active count and deadline.
+pub fn can_finish_drain(active_requests: u32, now_ms: u64, deadline_ms: u64) -> bool {
+    active_requests == 0u32 || now_ms >= deadline_ms
+}

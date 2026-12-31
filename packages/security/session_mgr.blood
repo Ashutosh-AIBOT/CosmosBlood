@@ -1,0 +1,163 @@
+namespace cosmos.security
+
+@derive(Eq, Show, std.Json)
+pub struct PublicUser {
+    pub id: str
+    pub tenant_id: str
+    pub username: str
+    pub email: str
+    pub role: cosmos.contracts.UserRole
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AuthStatusResponse {
+    pub initialized: bool
+    pub registration_open: bool
+    pub authenticated: bool
+    pub user: Option<PublicUser> = .None
+    pub csrf_token: Option<str> = .None
+}
+
+@derive(Show)
+pub struct RegisterRequest {
+    pub username: str
+    pub email: str
+    pub password: std.Redacted<str>
+    pub invite_token: Option<str> = .None
+}
+
+@derive(Show)
+pub struct LoginRequest {
+    pub identifier: str
+    pub password: std.Redacted<str>
+}
+
+@derive(Show)
+pub struct PasswordChangeRequest {
+    pub current_password: std.Redacted<str>
+    pub new_password: std.Redacted<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SessionSummary {
+    pub id: str
+    pub user_id: str
+    pub expires_at_ms: u64
+    pub revoked: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct AuthDecision {
+    pub assign_role: cosmos.contracts.UserRole
+    pub lookup_by_email: bool
+}
+
+@derive(Copy, Eq, Show)
+pub struct RegistrationContext {
+    pub existing_user_count: u64
+    pub open_registration: bool
+    pub valid_invite: bool
+}
+
+/// Computes explicit first-run registration policy; zero auto-login or default passwords.
+pub fn authorize_registration(ctx: RegistrationContext) -> cosmos.contracts.UserRole fails { cosmos.contracts.AppError } {
+    if (ctx.existing_user_count == 0) {
+        return .Owner
+    }
+    if (ctx.valid_invite || ctx.open_registration) {
+        return .Member
+    }
+    fail cosmos.contracts.AppError.new(
+        .Forbidden,
+        "invite_required",
+        "provide_valid_admin_invite_token",
+    )
+}
+
+pub fn build_auth_status(
+    existing_user_count: u64,
+    open_registration: bool,
+    move active_user: Option<PublicUser>,
+    move csrf_token: Option<str>,
+) -> AuthStatusResponse {
+    let initialized = existing_user_count > 0
+    let registration_open = !initialized || open_registration
+    let authenticated = active_user.is_some()
+    AuthStatusResponse {
+        initialized,
+        registration_open,
+        authenticated,
+        user: active_user,
+        csrf_token,
+    }
+}
+
+pub fn identifier_prefers_email(identifier: str) -> bool {
+    identifier.trim().contains("@")
+}
+
+pub fn compute_session_expiry(now_ms: u64) -> u64 {
+    now_ms + SESSION_LIFETIME_MS
+}
+
+pub fn is_session_valid(sess: cosmos.repo.SessionRecord, now_ms: u64) -> bool {
+    if (sess.revoked_at_ms.is_some()) {
+        return false
+    }
+    sess.expires_at_ms > now_ms
+}
+
+pub fn should_slide_session(created_at_ms: u64, now_ms: u64) -> bool {
+    if (now_ms <= created_at_ms) {
+        return false
+    }
+    let elapsed = now_ms - created_at_ms
+    elapsed >= SESSION_SLIDING_AFTER_MS && elapsed < SESSION_ABSOLUTE_MAX_MS
+}
+
+pub fn verify_session_token(
+    raw_token: str,
+    sess: cosmos.repo.SessionRecord,
+    now_ms: u64,
+) -> () needs { TokenDigest } fails { cosmos.contracts.AppError } {
+    if (raw_token.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(
+            .Unauthorized,
+            "session_invalid_or_expired",
+            "sign_in_again",
+        )
+    }
+    if (!is_session_valid(sess, now_ms)) {
+        fail cosmos.contracts.AppError.new(
+            .Unauthorized,
+            "session_invalid_or_expired",
+            "sign_in_again",
+        )
+    }
+    let candidate = TokenDigest.sha256_hex(raw_token.trim())?
+    let c_bytes = std.bytes.of_str(candidate)
+    let s_bytes = std.bytes.of_str(sess.token_hash)
+    if (!constant_time_eq(c_bytes.view_of(), s_bytes.view_of())) {
+        fail cosmos.contracts.AppError.new(
+            .Unauthorized,
+            "session_invalid_or_expired",
+            "sign_in_again",
+        )
+    }
+}
+
+pub fn verify_password_change(
+    req: PasswordChangeRequest,
+    stored_phc_hash: str,
+) -> str needs { PasswordHasher } fails { cosmos.contracts.AppError } {
+    let ok = PasswordHasher.verify_password(req.current_password, stored_phc_hash)?
+    if (!ok) {
+        fail cosmos.contracts.AppError.new(
+            .Unauthorized,
+            "current_password_invalid",
+            "reenter_current_password",
+        )
+    }
+    validate_password_policy(req.new_password)?
+    PasswordHasher.hash_password(req.new_password)?
+}

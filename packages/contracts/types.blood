@@ -1,0 +1,160 @@
+namespace cosmos.contracts
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum UserRole {
+    Owner,
+    Admin,
+    Member,
+    Viewer,
+    ExternalMcp,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AppMode {
+    Advanced,
+    Profile,
+    Ai,
+    Settings,
+}
+
+// CardMode intentionally excludes Split: split_enabled is an independent bool toggle.
+@derive(Copy, Eq, Show, std.Json)
+pub enum CardMode {
+    Normal,
+    Agent,
+    System,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum SettingsSectionId {
+    Profile,
+    Services,
+    AiAccounts,
+    Browser,
+    McpServers,
+    PluginsSkills,
+    Secrets,
+    UsersAccess,
+    ConnectedServers,
+    RemoteControl,
+    Costs,
+    Notifications,
+    Chat,
+    Voice,
+    Appearance,
+    About,
+    SystemMaintenance,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CliProviderId {
+    Claude,
+    Codex,
+    CursorAgent,
+    Pi,
+    Muse,
+    Agy,
+    Opencode,
+    Kilo,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ApiEnvelope<T> {
+    pub ok: bool
+    pub data: Option<T>
+    pub error: Option<AppError>
+    pub request_id: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PaginatedResult<T> {
+    pub items: Vec<T>
+    pub next_cursor: Option<str>
+    pub total_hint: Option<u64>
+}
+
+pub fn envelope_ok<T>(move data: T, request_id: str) -> ApiEnvelope<T> {
+    ApiEnvelope {
+        ok: true,
+        data: .Some(data),
+        error: .None,
+        request_id: request_id.clone(),
+    }
+}
+
+pub fn envelope_err<T>(move error: AppError, request_id: str) -> ApiEnvelope<T> {
+    ApiEnvelope {
+        ok: false,
+        data: .None,
+        error: .Some(error),
+        request_id: request_id.clone(),
+    }
+}
+
+pub fn all_settings_sections() -> Vec<SettingsSectionId> {
+    [
+        .Profile,
+        .Services,
+        .AiAccounts,
+        .Browser,
+        .McpServers,
+        .PluginsSkills,
+        .Secrets,
+        .UsersAccess,
+        .ConnectedServers,
+        .RemoteControl,
+        .Costs,
+        .Notifications,
+        .Chat,
+        .Voice,
+        .Appearance,
+        .About,
+        .SystemMaintenance,
+    ]
+}
+
+pub fn all_cli_providers() -> Vec<CliProviderId> {
+    [
+        .Claude,
+        .Codex,
+        .CursorAgent,
+        .Pi,
+        .Muse,
+        .Agy,
+        .Opencode,
+        .Kilo,
+    ]
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum LayerId {
+    L1,
+    L2,
+    L3,
+    L4,
+    L5,
+    L6,
+    L7,
+    L8,
+    L9,
+    L10,
+    L11,
+    L12,
+}
+
+pub fn layer_rank(layer: LayerId) -> u8 {
+    match layer {
+        .L1 => 1u8
+        .L2 => 2u8
+        .L3 => 3u8
+        .L4 => 4u8
+        .L5 => 5u8
+        .L6 => 6u8
+        .L7 => 7u8
+        .L8 => 8u8
+        .L9 => 9u8
+        .L10 => 10u8
+        .L11 => 11u8
+        .L12 => 12u8
+    }
+}

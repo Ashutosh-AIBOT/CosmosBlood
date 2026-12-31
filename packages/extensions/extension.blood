@@ -1,0 +1,60 @@
+namespace cosmos.extensions
+
+/// Browser Bridge MV3 extension manifest descriptor (shared with /api/v1/browser/extension.zip).
+@derive(Eq, Show, std.Json)
+pub struct ExtensionManifest {
+    pub name: str = "Cosmos Bridge"
+    pub version: str = "0.1.0"
+    pub manifest_version: u8 = 3u8
+    pub permissions: Vec<str> = ["tabs", "activeTab", "storage"]
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ExtensionBundleEntry {
+    pub rel_path: str
+    pub content_type: str
+    pub size_bytes: u64
+}
+
+pub fn has_valid_version(m: ExtensionManifest) -> bool {
+    m.manifest_version == 3u8 && !m.name.trim().is_empty() && !m.version.trim().is_empty()
+}
+
+pub fn is_allowed_permission(perm: str) -> bool {
+    match perm.trim() {
+        "tabs" | "activeTab" | "storage" | "scripting" | "alarms" => true
+        _ => false
+    }
+}
+
+pub fn validate_manifest(m: ExtensionManifest) -> () fails { cosmos.contracts.AppError } {
+    if (!has_valid_version(m.clone())) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "extension_manifest_invalid", "require_mv3_name_version")
+    }
+    for p in m.permissions {
+        if (!is_allowed_permission(p.clone())) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "extension_permission_denied", "remove_excess_permission")
+        }
+    }
+    ()
+}
+
+pub fn is_safe_bundle_path(rel_path: str) -> bool {
+    let p = rel_path.trim()
+    if (p.is_empty() || p.starts_with("/") || p.starts_with("\\")) { return false }
+    !p.contains("..") && !p.contains("\\")
+}
+
+pub fn validate_bundle_entries(entries: Vec<ExtensionBundleEntry>) -> () fails { cosmos.contracts.AppError } {
+    let has_manifest = false
+    for e in entries {
+        if (!is_safe_bundle_path(e.rel_path.clone())) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "extension_path_traversal", "use_safe_relative_path")
+        }
+        if (e.rel_path == "manifest.json") { has_manifest = true }
+    }
+    if (!has_manifest) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "extension_manifest_missing", "include_manifest_json")
+    }
+    ()
+}

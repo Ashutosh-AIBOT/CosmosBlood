@@ -1,0 +1,68 @@
+namespace cosmos.modules.freefall
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum FreefallMode {
+    OfflineDemo,
+    SandboxedLive,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StartOutcome {
+    Started,
+    ConsentRequired,
+    InvalidSlug,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FreefallProject {
+    pub id: str
+    pub slug: str
+    pub mode: FreefallMode = .OfflineDemo
+    pub consent_granted: bool = false
+    pub running: bool = false
+}
+
+/// Strictly validate `[a-z0-9][a-z0-9_-]{0,63}` slug (blocks `..` and absolute paths).
+pub fn is_valid_slug(slug: str) -> bool {
+    let n = slug.len()
+    if (n == 0u64 || n > 64u64) { return false }
+    let first = slug.byte(0u64)
+    let first_ok = (first >= 97u8 && first <= 122u8) || (first >= 48u8 && first <= 57u8)
+    if (!first_ok) { return false }
+    for i in 1..n {
+        let b = slug.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8)
+            || (b >= 48u8 && b <= 57u8)
+            || b == 95u8
+            || b == 45u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+/// Start a Freefall project; enforces explicit consent for SandboxedLive mode.
+pub fn start_project(mut p: FreefallProject) -> StartOutcome {
+    if (!is_valid_slug(p.slug)) {
+        return .InvalidSlug
+    }
+    if (p.mode == .SandboxedLive && !p.consent_granted) {
+        return .ConsentRequired
+    }
+    p.running = true
+    .Started
+}
+
+/// Revoking consent immediately stops any running SandboxedLive sidecar.
+pub fn set_consent(mut p: FreefallProject, granted: bool) {
+    p.consent_granted = granted
+    if (!granted && p.mode == .SandboxedLive) {
+        p.running = false
+    }
+}
+
+/// Clamp replay pagination limit to `1..200`.
+pub fn clamp_replay_limit(limit: u64) -> u64 {
+    if (limit == 0u64) { return 1u64 }
+    if (limit > 200u64) { return 200u64 }
+    limit
+}

@@ -1,0 +1,55 @@
+namespace cosmos.ui_core.settings
+
+test "profile and connector settings enforce display name and toggle cleanly" {
+    let bad = ProfileSettings { display_name: "  " }
+    let err = match (try { validate_profile(bad)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert err
+
+    let ok = ProfileSettings { display_name: "Ashutosh", life_goal: "Protect family" }
+    validate_profile(ok)?
+
+    let c0 = ServiceConnectorState { kind: .GitHub, connected: false, label: "GH" }
+    let c1 = toggle_connector(c0, true)
+    assert c1.connected
+}
+
+test "ai accounts, mcp, and connected servers validate routing and bounds" {
+    validate_ai_accounts(AiAccountsSettings {})?
+    let bad_mode = AiAccountsSettings { routing_mode: "random" }
+    let rejected = match (try { validate_ai_accounts(bad_mode)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert rejected
+
+    assert is_external_mode_safe(McpHubSettings { external_default_mode: "view" })
+    assert !is_external_mode_safe(McpHubSettings { external_default_mode: "root" })
+
+    let srv_ok = ConnectedServerEntry { id: "s1", label: "Prod", host: "srv.example.com" }
+    validate_server_entry(srv_ok)?
+    let srv_bad = ConnectedServerEntry { id: "s2", label: "Bad", host: "../etc" }
+    let srv_err = match (try { validate_server_entry(srv_bad)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert srv_err
+}
+
+test "costs, notifications, and appearance clamps enforce safe ranges" {
+    assert is_valid_cost_window(7u16)
+    assert is_valid_cost_window(30u16)
+    assert is_valid_cost_window(90u16)
+    assert !is_valid_cost_window(14u16)
+    assert clamp_volume(140u8) == 100u8
+    assert clamp_ui_scale_pct(50u16) == 75u16
+    assert clamp_ui_scale_pct(200u16) == 150u16
+    assert clamp_code_size_px(8u8) == 10u8
+    assert clamp_code_size_px(30u8) == 20u8
+    assert radius_px(.Sharp) == 2u8
+    assert radius_px(.Soft) == 8u8
+    assert radius_px(.Rounded) == 14u8
+    assert AboutInfo {}.app_name == "Cosmos"
+}

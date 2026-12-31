@@ -1,0 +1,110 @@
+namespace cosmos.browser
+
+pub const MAX_CDP_FRAME_BYTES: u64 = 16777216  // 16 MiB admission cap
+pub const MAX_INFLIGHT_CDP: u64 = 256
+
+@derive(Eq, Show, std.Json)
+pub struct CdpRequest {
+    pub id: u64
+    pub session_id: Option<str>
+    pub method: str
+    pub params_json: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CdpResponse {
+    pub id: u64
+    pub result_json: Option<str>
+    pub error_message: Option<str>
+}
+
+@derive(Copy)
+pub struct CdpClientState {
+    pub next_id: u64 = 1
+    pub inflight_count: u64 = 0
+    pub closed: bool = false
+}
+
+pub fn CdpClientState.new() -> CdpClientState {
+    CdpClientState {}
+}
+
+pub fn CdpClientState.next_request(
+    mut state: CdpClientState,
+    session_id: Option<str>,
+    method: str,
+    params_json: str,
+) -> CdpRequest fails { cosmos.contracts.BrowserError } {
+    if (state.closed) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "CDP transport is closed",
+        }
+    }
+    if (state.inflight_count >= MAX_INFLIGHT_CDP) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "max_inflight_cdp",
+            cap_bytes: MAX_INFLIGHT_CDP,
+        }
+    }
+    let id = state.next_id
+    state.next_id = cosmos.contracts.safe_checked_add_u64(id, 1) catch {
+        cosmos.contracts.AppError { .. } => {
+            fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+                limit_name: "cdp_request_id_overflow",
+                cap_bytes: std.u64.MAX,
+            }
+        }
+    }
+    state.inflight_count += 1
+    CdpRequest {
+        id,
+        session_id: session_id.clone(),
+        method: method.clone(),
+        params_json: params_json.clone(),
+    }
+}
+
+pub fn CdpClientState.complete_request(mut state: CdpClientState) {
+    if (state.inflight_count > 0) {
+        state.inflight_count -= 1
+    }
+}
+
+pub fn encode_cdp_request(req: CdpRequest) -> str fails { cosmos.contracts.BrowserError } {
+    let encoded = std.json.encode<CdpRequest>(req)
+    if (encoded.len() > MAX_CDP_FRAME_BYTES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "cdp_outbound_frame",
+            cap_bytes: MAX_CDP_FRAME_BYTES,
+        }
+    }
+    encoded
+}
+
+pub fn decode_cdp_frame(frame_bytes: [u8]) -> CdpResponse fails { cosmos.contracts.BrowserError } {
+    if (frame_bytes.len() > MAX_CDP_FRAME_BYTES) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "cdp_inbound_frame",
+            cap_bytes: MAX_CDP_FRAME_BYTES,
+        }
+    }
+    let _utf8 = cosmos.contracts.safe_utf8(frame_bytes) catch {
+        cosmos.contracts.AppError { .. } => {
+            fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+                limit_name: "cdp_invalid_utf8_frame",
+                cap_bytes: MAX_CDP_FRAME_BYTES,
+            }
+        }
+    }
+    cosmos.contracts.decode_bounded_json<CdpResponse>(frame_bytes, MAX_CDP_FRAME_BYTES) catch {
+        cosmos.contracts.AppError { .. } => {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "malformed CDP response JSON",
+            }
+        }
+    }
+}
+
+pub fn is_frame_navigated_event(method: str) -> bool {
+    method.trim() == "Page.frameNavigated"
+}

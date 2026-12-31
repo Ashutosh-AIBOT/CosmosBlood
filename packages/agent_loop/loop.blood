@@ -1,0 +1,186 @@
+namespace cosmos.agent_loop
+
+pub const DEFAULT_MAX_STEPS: u32 = 40u32
+pub const DEFAULT_MAX_RETRIES: u32 = 3u32
+
+/// Core agent execution turn lifecycle (parity with agent orchestrator).
+@derive(Copy, Eq, Show, std.Json)
+pub enum ProjectKind {
+    Standard,
+    Automated,
+    Trading,
+    Freefall,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TurnPhase {
+    Queued,
+    Planning,
+    Executing,
+    AwaitingApproval,
+    Completed,
+    Interrupted,
+    Failed,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub struct TurnLimits {
+    pub max_steps: u32 = 40u32
+    pub max_retries: u32 = 3u32
+    pub max_spend_cents: u64 = 500
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentTurnRecord {
+    pub turn_id: str
+    pub thread_id: str
+    pub tenant_id: str
+    pub project_kind: ProjectKind = .Standard
+    pub phase: TurnPhase = .Queued
+    pub step_count: u32 = 0
+    pub retry_count: u32 = 0
+    pub spend_cents: u64 = 0
+    pub has_unread_steer: bool = false
+    pub continuation_of: Option<str> = .None
+    pub last_error: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct InterruptOutcome {
+    pub interrupted: AgentTurnRecord
+    pub continuation: Option<AgentTurnRecord> = .None
+}
+
+pub fn is_terminal(phase: TurnPhase) -> bool {
+    phase == .Completed || phase == .Interrupted || phase == .Failed
+}
+
+pub fn transition_phase(turn: AgentTurnRecord, next: TurnPhase) -> AgentTurnRecord {
+    if (is_terminal(turn.phase)) {
+        return turn.clone()
+    }
+    AgentTurnRecord {
+        phase: next,
+        ..turn.clone()
+    }
+}
+
+pub fn step_turn(
+    turn: AgentTurnRecord,
+    limits: TurnLimits,
+    added_spend_cents: u64,
+) -> AgentTurnRecord fails { cosmos.contracts.AppError } {
+    if (is_terminal(turn.phase)) {
+        fail cosmos.contracts.AppError.new(.Conflict, "turn_already_terminal", "start_new_turn")
+    }
+    let next_steps = turn.step_count + 1u32
+    let next_spend = turn.spend_cents + added_spend_cents
+    if (next_steps > limits.max_steps) {
+        return AgentTurnRecord {
+            phase: .Failed,
+            step_count: next_steps,
+            spend_cents: next_spend,
+            last_error: .Some("max_steps_exceeded"),
+            ..turn.clone()
+        }
+    }
+    if (next_spend > limits.max_spend_cents) {
+        return AgentTurnRecord {
+            phase: .Failed,
+            step_count: next_steps,
+            spend_cents: next_spend,
+            last_error: .Some("budget_limit_exceeded"),
+            ..turn.clone()
+        }
+    }
+    AgentTurnRecord {
+        phase: .Executing,
+        step_count: next_steps,
+        spend_cents: next_spend,
+        ..turn.clone()
+    }
+}
+
+/// Records a retryable failure; transitions to `Failed` once `max_retries` is exhausted.
+pub fn record_retry_or_fail(
+    turn: AgentTurnRecord,
+    limits: TurnLimits,
+    err_message: str,
+) -> AgentTurnRecord {
+    if (is_terminal(turn.phase)) {
+        return turn.clone()
+    }
+    let next_retries = turn.retry_count + 1u32
+    if (next_retries > limits.max_retries) {
+        return AgentTurnRecord {
+            phase: .Failed,
+            retry_count: next_retries,
+            last_error: .Some(err_message.clone()),
+            ..turn.clone()
+        }
+    }
+    AgentTurnRecord {
+        phase: .Queued,
+        retry_count: next_retries,
+        last_error: .Some(err_message.clone()),
+        ..turn.clone()
+    }
+}
+
+/// Interrupts a turn; if `resume` is true and unread steered input exists, emits a continuation turn.
+pub fn interrupt_with_continuation(
+    turn: AgentTurnRecord,
+    resume: bool,
+    continuation_id: str,
+) -> InterruptOutcome {
+    let interrupted = AgentTurnRecord {
+        phase: .Interrupted,
+        has_unread_steer: false,
+        ..turn.clone()
+    }
+    if (resume && turn.has_unread_steer && !continuation_id.trim().is_empty()) {
+        let cont = AgentTurnRecord {
+            turn_id: continuation_id.clone(),
+            thread_id: turn.thread_id.clone(),
+            tenant_id: turn.tenant_id.clone(),
+            project_kind: turn.project_kind,
+            phase: .Queued,
+            step_count: 0u32,
+            retry_count: 0u32,
+            spend_cents: 0,
+            has_unread_steer: false,
+            continuation_of: .Some(turn.turn_id.clone()),
+            last_error: .None,
+        }
+        return InterruptOutcome { interrupted, continuation: .Some(cont) }
+    }
+    InterruptOutcome { interrupted, continuation: .None }
+}
+
+/// On boot, marks any stranded non-terminal turns `Interrupted` without replaying side effects.
+pub fn recover_stranded_turns(turns: Vec<AgentTurnRecord>) -> (Vec<AgentTurnRecord>, u32) {
+    let out: Vec<AgentTurnRecord> = []
+    let recovered: u32 = 0u32
+    for t in turns {
+        if (is_terminal(t.phase)) {
+            out.push(t.clone())
+        } else {
+            out.push(AgentTurnRecord {
+                phase: .Interrupted,
+                last_error: .Some("recovered_after_restart"),
+                ..t.clone()
+            })
+            recovered = recovered + 1u32
+        }
+    }
+    (out, recovered)
+}
+
+pub fn project_kind_slug(kind: ProjectKind) -> str {
+    match kind {
+        .Standard => "standard"
+        .Automated => "automated"
+        .Trading => "trading"
+        .Freefall => "freefall"
+    }
+}

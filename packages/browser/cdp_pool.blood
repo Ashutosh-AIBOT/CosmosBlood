@@ -1,0 +1,221 @@
+namespace cosmos.browser
+
+pub const DEFAULT_SESSION_IDLE_TTL_MS: i64 = 120000
+pub const DEFAULT_BROWSER_IDLE_TTL_MS: i64 = 30000
+
+@derive(Copy, Eq, Show)
+pub enum ConnectionActivity {
+    Idle,
+    Active,
+    Draining,
+}
+
+@derive(Copy, Eq, Show)
+pub enum SocketMembership {
+    Dedicated,
+    Candidate,
+    Admitted,
+    Evicted,
+}
+
+@derive(Eq, Show)
+pub struct CdpLease {
+    pub session_id: str
+    pub target_id: str
+    pub cdp_session_id: str
+    pub lease_token: u64
+}
+
+@derive(Eq, Show)
+pub struct CdpSessionEntry {
+    pub info: cosmos.contracts.BrowserSessionInfo
+    pub owner_user_id: str
+    pub session_owner_session_id: str
+    pub browser_context_id: str
+    pub target_id: str
+    pub cdp_session_id: str
+    pub activity: ConnectionActivity
+    pub membership: SocketMembership
+    pub active_leases: u32
+    pub allowed_origins: Vec<str>
+    pub frame_generation: u64
+}
+
+pub struct CdpPool {
+    pub entries: Vec<CdpSessionEntry> = []
+    pub pending_dispose_contexts: Vec<str> = []
+    pub next_lease_token: u64 = 1
+    pub last_empty_at_ms: Option<i64> = .None
+}
+
+pub fn CdpPool.new() -> CdpPool {
+    CdpPool {}
+}
+
+pub fn CdpPool.register(mut pool: CdpPool, move entry: CdpSessionEntry) {
+    pool.entries.push(entry)
+    pool.last_empty_at_ms = .None
+}
+
+pub fn CdpPool.find_index(pool: CdpPool, session_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < pool.entries.len()) {
+        if (pool.entries[i].info.session_id == session_id) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+pub fn CdpPool.acquire_lease(
+    mut pool: CdpPool,
+    session_id: str,
+    now_ms: i64,
+) -> CdpLease fails { cosmos.contracts.BrowserError } {
+    let .Some(idx) = pool.find_index(session_id) else {
+        fail cosmos.contracts.BrowserError.SessionNotFound { session_id: session_id.clone() }
+    }
+    if (pool.entries[idx].activity == .Draining || pool.entries[idx].membership == .Evicted) {
+        fail cosmos.contracts.BrowserError.SessionNotFound { session_id: session_id.clone() }
+    }
+    let token = pool.next_lease_token
+    pool.next_lease_token += 1
+    pool.entries[idx].active_leases += 1
+    pool.entries[idx].activity = .Active
+    pool.entries[idx].info.last_active_ms = now_ms
+    CdpLease {
+        session_id: pool.entries[idx].info.session_id.clone(),
+        target_id: pool.entries[idx].target_id.clone(),
+        cdp_session_id: pool.entries[idx].cdp_session_id.clone(),
+        lease_token: token,
+    }
+}
+
+pub fn CdpPool.release_lease(mut pool: CdpPool, lease: CdpLease, now_ms: i64) {
+    let .Some(idx) = pool.find_index(lease.session_id) else { return }
+    if (pool.entries[idx].active_leases > 0u32) {
+        pool.entries[idx].active_leases -= 1u32
+    }
+    pool.entries[idx].info.last_active_ms = now_ms
+    if (pool.entries[idx].active_leases == 0u32) {
+        if (pool.entries[idx].activity == .Draining || pool.entries[idx].membership == .Evicted) {
+            let ctx = pool.entries[idx].browser_context_id.clone()
+            pool.pending_dispose_contexts.push(ctx)
+            let _rm = try { pool.entries.remove(idx)?; true } catch { std.NotFound { .. } => false }
+            if (pool.entries.is_empty()) {
+                pool.last_empty_at_ms = .Some(now_ms)
+            }
+        } else {
+            pool.entries[idx].activity = .Idle
+        }
+    }
+}
+
+pub fn CdpPool.mark_frame_navigated(mut pool: CdpPool, session_id: str) {
+    let .Some(idx) = pool.find_index(session_id) else { return }
+    pool.entries[idx].frame_generation += 1
+}
+
+pub fn CdpPool.dispose_session(mut pool: CdpPool, session_id: str, now_ms: i64) -> bool {
+    let .Some(idx) = pool.find_index(session_id) else { return false }
+    pool.entries[idx].activity = .Draining
+    pool.entries[idx].membership = .Evicted
+    if (pool.entries[idx].active_leases == 0u32) {
+        let ctx = pool.entries[idx].browser_context_id.clone()
+        pool.pending_dispose_contexts.push(ctx)
+        let _rm = try { pool.entries.remove(idx)?; true } catch { std.NotFound { .. } => false }
+        if (pool.entries.is_empty()) {
+            pool.last_empty_at_ms = .Some(now_ms)
+        }
+    }
+    true
+}
+
+pub fn CdpPool.dispose_scope(mut pool: CdpPool, scope_id: str, now_ms: i64) -> u32 {
+    let target_ids: Vec<str> = []
+    for e in pool.entries {
+        if (e.info.scope_id == scope_id) {
+            target_ids.push(e.info.session_id.clone())
+        }
+    }
+    let count: u32 = 0u32
+    for sid in target_ids {
+        if (pool.dispose_session(sid, now_ms)) {
+            count += 1u32
+        }
+    }
+    count
+}
+
+pub fn CdpPool.dispose_scope_for_session(
+    mut pool: CdpPool,
+    owner_session_id: str,
+    scope_id: str,
+    now_ms: i64,
+) -> u32 {
+    let target_ids: Vec<str> = []
+    for e in pool.entries {
+        if (e.info.scope_id == scope_id && e.session_owner_session_id == owner_session_id) {
+            target_ids.push(e.info.session_id.clone())
+        }
+    }
+    let count: u32 = 0u32
+    for sid in target_ids {
+        if (pool.dispose_session(sid, now_ms)) {
+            count += 1u32
+        }
+    }
+    count
+}
+
+pub fn CdpPool.dispose_all_for_session(
+    mut pool: CdpPool,
+    owner_session_id: str,
+    now_ms: i64,
+) -> u32 {
+    let target_ids: Vec<str> = []
+    for e in pool.entries {
+        if (e.session_owner_session_id == owner_session_id) {
+            target_ids.push(e.info.session_id.clone())
+        }
+    }
+    let count: u32 = 0u32
+    for sid in target_ids {
+        if (pool.dispose_session(sid, now_ms)) {
+            count += 1u32
+        }
+    }
+    count
+}
+
+pub fn CdpPool.reap_idle(mut pool: CdpPool, now_ms: i64, idle_ttl_ms: i64) -> u32 {
+    let victims: Vec<str> = []
+    for e in pool.entries {
+        let idle = e.active_leases == 0u32 && e.activity == .Idle
+        if (idle && now_ms > e.info.last_active_ms && (now_ms - e.info.last_active_ms) > idle_ttl_ms) {
+            victims.push(e.info.session_id.clone())
+        }
+    }
+    let reaped: u32 = 0u32
+    for sid in victims {
+        if (pool.dispose_session(sid, now_ms)) {
+            reaped += 1u32
+        }
+    }
+    reaped
+}
+
+pub fn CdpPool.should_shutdown_browser(
+    pool: CdpPool,
+    now_ms: i64,
+    browser_idle_ttl_ms: i64,
+) -> bool {
+    if (!pool.entries.is_empty()) {
+        return false
+    }
+    match pool.last_empty_at_ms {
+        .Some(empty_at) => now_ms >= empty_at && (now_ms - empty_at) >= browser_idle_ttl_ms
+        .None => false
+    }
+}

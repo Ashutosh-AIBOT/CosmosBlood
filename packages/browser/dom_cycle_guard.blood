@@ -1,0 +1,93 @@
+namespace cosmos.browser
+
+pub const MAX_SNAPSHOT_NODES: u32 = 50000u32
+pub const MAX_SNAPSHOT_RETAINED_BYTES: u64 = 8388608  // 8 MiB
+pub const DEFAULT_DELIVERY_BUDGET_BYTES: u64 = 32768  // 32 KiB
+
+// Iterative O(N) 3-state DFS (0=unvisited, 1=visiting, 2=done).
+// Resets self-loops, cycles, and out-of-bounds parent indices to -1 without recursion.
+pub fn invalidate_parent_cycles(mut parents: Vec<i32>) -> u32 {
+    let n = parents.len()
+    let state: Vec<u8> = Vec.filled<u8>(n, 0u8)
+    let broken: u32 = 0u32
+    let i: u64 = 0
+    while (i < n) {
+        if (state[i] != 0u8) {
+            i += 1
+            continue
+        }
+        let path: Vec<u64> = []
+        let cur: u64 = i
+        let walking = true
+        while (walking) {
+            state[cur] = 1u8
+            path.push(cur)
+            let p = parents[cur]
+            if (p < -1 || (p >= 0 && p.to_u64() >= n)) {
+                parents[cur] = -1
+                broken += 1u32
+                walking = false
+            } else if (p == -1) {
+                walking = false
+            } else {
+                let next = p.to_u64()
+                if (next == cur || state[next] == 1u8) {
+                    parents[cur] = -1
+                    broken += 1u32
+                    walking = false
+                } else if (state[next] == 2u8) {
+                    walking = false
+                } else {
+                    cur = next
+                }
+            }
+        }
+        for node_idx in path {
+            state[node_idx] = 2u8
+        }
+        i += 1
+    }
+    broken
+}
+
+pub fn validate_parallel_array_lengths(
+    node_types_len: u64,
+    node_names_len: u64,
+    parent_indices_len: u64,
+    attr_names_len: u64,
+) fails { cosmos.contracts.BrowserError } {
+    if (node_types_len != node_names_len
+        || node_types_len != parent_indices_len
+        || node_types_len != attr_names_len) {
+        fail cosmos.contracts.BrowserError.NavigationFailed {
+            url: "dom_snapshot",
+            reason: "parallel DOMSnapshot array length mismatch",
+        }
+    }
+}
+
+pub fn is_allowed_ax_state(state_name: str) -> bool {
+    match state_name.trim() {
+        "disabled"
+        | "editable"
+        | "expanded"
+        | "focusable"
+        | "focused"
+        | "checked"
+        | "selected"
+        | "required"
+        | "invalid"
+        | "busy" => true
+        _ => false
+    }
+}
+
+pub fn filter_ax_states(raw_states: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in raw_states {
+        if (is_allowed_ax_state(s)) {
+            out.push(s.trim().clone())
+        }
+    }
+    out
+}

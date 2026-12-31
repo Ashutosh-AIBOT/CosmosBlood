@@ -1,0 +1,35 @@
+namespace cosmos.api
+
+/// Determine if a forwarded header should be stripped from an untrusted peer.
+pub fn should_strip_forwarded_header(header_name: str, peer_is_trusted_proxy: bool) -> bool {
+    if (peer_is_trusted_proxy) { return false }
+    let h = header_name.trim().lower()
+    h == "x-forwarded-for"
+        || h == "x-forwarded-host"
+        || h == "x-forwarded-proto"
+        || h == "x-real-ip"
+        || h == "forwarded"
+}
+
+/// Collapse accidental double-prefix paths such as `/api/wp/api/...` -> `/api/...`.
+pub fn collapse_double_api_prefix(path: str) -> str {
+    let p = path.trim()
+    if (p.starts_with("/api/wp/api/")) {
+        let rest = p[12..p.len()].clone()
+        return "/api/${rest}"
+    }
+    if (p.starts_with("/api/api/")) {
+        let rest = p[9..p.len()].clone()
+        return "/api/${rest}"
+    }
+    p.clone()
+}
+
+/// Validate a relative tunnel base path (must start with `/`, no `..`, no scheme).
+pub fn is_safe_tunnel_base_path(base: str) -> bool {
+    let b = base.trim()
+    if (b.len() == 0u64) { return true }
+    if (!b.starts_with("/")) { return false }
+    if (b.contains("..") || b.contains("://") || b.contains("\\")) { return false }
+    true
+}

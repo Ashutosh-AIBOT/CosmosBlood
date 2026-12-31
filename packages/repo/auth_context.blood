@@ -1,0 +1,124 @@
+namespace cosmos.repo
+
+@derive(Eq, Show, std.Json)
+pub struct AuthContext {
+    pub user_id: str
+    pub tenant_id: str
+    pub role: cosmos.contracts.UserRole
+    pub active_scope_id: str
+    pub active_level: str
+    pub session_id: str
+}
+
+@derive(Eq, Show, std.Json)
+pub enum RepoError {
+    NotFound { entity: str, id: str }
+    Forbidden { reason: str }
+    Conflict { expected_rev: u64, actual_rev: u64 }
+    ConstraintViolation { detail: str }
+    Driver { detail: str }
+}
+
+pub fn RepoError.to_app_error(e: RepoError) -> cosmos.contracts.AppError {
+    match e {
+        .NotFound { entity, id } => {
+            cosmos.contracts.AppError.new(
+                .NotFound,
+                "${entity} '${id}' not found",
+                "verify_resource_id",
+            )
+        }
+        .Forbidden { reason } => {
+            cosmos.contracts.AppError.new(
+                .Forbidden,
+                reason,
+                "request_required_access",
+            )
+        }
+        .Conflict { expected_rev, actual_rev } => {
+            cosmos.contracts.AppError.new(
+                .Conflict,
+                "revision conflict: expected ${expected_rev}, actual ${actual_rev}",
+                "reload_and_retry",
+            )
+        }
+        .ConstraintViolation { detail } => {
+            cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                detail,
+                "fix_constraint_input",
+            )
+        }
+        .Driver { detail } => {
+            cosmos.contracts.AppError.new(
+                .InternalError,
+                detail,
+                "retry_or_inspect_logs",
+            )
+        }
+    }
+}
+
+pub fn role_rank(role: cosmos.contracts.UserRole) -> u8 {
+    match role {
+        .Owner => 5u8
+        .Admin => 4u8
+        .Member => 3u8
+        .Viewer => 2u8
+        .ExternalMcp => 1u8
+    }
+}
+
+pub fn is_valid_scope_level(level: str) -> bool {
+    match level {
+        "L1" | "L2" | "L3" | "L4" | "L5" | "L6"
+        | "L7" | "L8" | "L9" | "L10" | "L11" | "L12" => true
+        _ => false
+    }
+}
+
+pub fn assert_authenticated(auth: AuthContext) fails { RepoError } {
+    if (auth.user_id.trim().is_empty()) {
+        fail RepoError.Forbidden { reason: "missing authenticated user_id" }
+    }
+    if (auth.tenant_id.trim().is_empty()) {
+        fail RepoError.Forbidden { reason: "missing authenticated tenant_id" }
+    }
+    if (auth.session_id.trim().is_empty()) {
+        fail RepoError.Forbidden { reason: "missing authenticated session_id" }
+    }
+}
+
+pub fn assert_tenant_access(auth: AuthContext, target_tenant_id: str) fails { RepoError } {
+    assert_authenticated(auth)?
+    if (target_tenant_id.trim().is_empty() || target_tenant_id != auth.tenant_id) {
+        fail RepoError.Forbidden { reason: "cross-tenant access denied" }
+    }
+}
+
+pub fn assert_scope_match(
+    auth: AuthContext,
+    target_tenant_id: str,
+    target_scope_id: str,
+) fails { RepoError } {
+    assert_tenant_access(auth, target_tenant_id)?
+    if (target_scope_id.trim().is_empty() || target_scope_id != auth.active_scope_id) {
+        fail RepoError.Forbidden { reason: "scope access denied" }
+    }
+}
+
+pub fn assert_role_at_least(
+    auth: AuthContext,
+    min_role: cosmos.contracts.UserRole,
+) fails { RepoError } {
+    assert_authenticated(auth)?
+    if (role_rank(auth.role) < role_rank(min_role)) {
+        fail RepoError.Forbidden { reason: "insufficient role privilege" }
+    }
+}
+
+pub fn check_expected_rev(expected_rev: u64, actual_rev: u64) fails { RepoError } {
+    if (expected_rev != actual_rev) {
+        fail RepoError.Conflict { expected_rev, actual_rev }
+    }
+}

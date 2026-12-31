@@ -1,0 +1,52 @@
+namespace cosmos.providers
+
+/// Env vars stripped before spawning any child CLI or PTY so parent agent state never leaks.
+pub fn is_stripped_parent_env(key: str) -> bool {
+    match key.trim() {
+        "CLAUDECODE"
+        | "CLAUDE_CODE_ENTRYPOINT"
+        | "ANTHROPIC_API_KEY"
+        | "OPENAI_API_KEY"
+        | "GH_TOKEN"
+        | "GITHUB_TOKEN"
+        | "COSMOS_AUTH_SECRET" => true
+        _ => false
+    }
+}
+
+pub fn filter_child_env(entries: Vec<(str, str)>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (k, v) in entries {
+        if (!is_stripped_parent_env(k.clone())) {
+            out.push((k.clone(), v.clone()))
+        }
+    }
+    out
+}
+
+/// Prepends login-shell bin dirs onto PATH without duplicating existing entries.
+pub fn merge_login_path(current_path: str, login_dirs: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for d in login_dirs {
+        let t = d.trim()
+        if (t.is_empty() || t.contains(":")) { continue }
+        let exists = false
+        for existing in parts {
+            if (existing == t) { exists = true }
+        }
+        if (!exists) { parts.push(t.clone()) }
+    }
+    let cur = current_path.trim()
+    let out = ""
+    let first = true
+    for p in parts {
+        if (!first) { out.push(":") }
+        out.push(p)
+        first = false
+    }
+    if (!cur.is_empty()) {
+        if (!first) { out.push(":") }
+        out.push(cur)
+    }
+    out
+}
