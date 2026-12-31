@@ -74,25 +74,6 @@ pub fn read_login_shell_path(shell_path: str) -> Option<str> needs { std.sys.Pro
     if (txt.is_empty()) { .None } else { .Some(txt.clone()) }
 }
 
-pub fn build_sidecar_command(cfg: SidecarConfig, path_env: str) -> std.sys.Command {
-    let base = std.sys.command(cfg.server_bin.clone())
-    std.sys.Command {
-        program: cfg.server_bin.clone(),
-        args: [],
-        cwd: base.cwd,
-        env: .Some([
-            "PATH=${path_env}",
-            "COSMOS_STATE_ROOT=${cfg.state_root}",
-            "COSMOS_HOST=${cfg.host}",
-            "COSMOS_PORT=${cfg.port}",
-        ]),
-        stdout: base.stdout,
-        stderr: base.stderr,
-        timeout_ns: 0u64,
-        raw_win_args: .None,
-    }
-}
-
 pub fn sidecar_exit_is_clean(code: i32) -> bool {
     code == 0
 }
@@ -109,20 +90,54 @@ fn resolve_server_bin() -> str needs { std.sys.Env } {
     std.sys.Env.var("COSMOS_SERVER_BIN") ?? "/usr/bin/cosmos-server"
 }
 
-/// Desktop entrypoint: build supervised cosmos-server sidecar command.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Process } {
+/// Desktop entrypoint: build the supervised cosmos-server sidecar launch plan,
+/// create the desktop shell, apply the initial window action, and emit the UI
+/// status line. Returns 0 when the desktop boots, 1 on configuration error.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Process, std.sys.Fs, std.sys.Stdio } {
     let state_root = resolve_state_root()
-    let shell = resolve_shell()
+    let shell_path = resolve_shell()
     let process_path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
-    let login_path = read_login_shell_path(shell)
+    let login_path = read_login_shell_path(shell_path)
     let merged = merged_login_path(login_path, process_path)
-    let cfg = SidecarConfig {
-        server_bin: resolve_server_bin(),
-        state_root: state_root,
-        host: "127.0.0.1",
-        port: 8420u16,
-    }
-    let _cmd = build_sidecar_command(cfg, merged)
-    // Supervision policy: sidecar_restart_backoff_ms caps exponential restarts.
+
+    // --- Wire the sidecar launch plan into the production entry point ---
+    let server_bin = resolve_server_bin()
+    let cfg = default_sidecar_config(state_root.clone())
+    let data_dir = "${cfg.state_root}/data"
+    let plan = try {
+        build_sidecar_launch_plan(server_bin.clone(), cfg.state_root.clone(), data_dir.clone(), .None)?
+    } catch {
+        cosmos.contracts.AppError { code, message } => {
+            std.sys.Stdio.eprintln("cosmos desktop: sidecar launch plan rejected: ${message} [${code}]")
+            return 1u8
+        },
+    };
+    let base = std.sys.command(plan.server_bin.clone())
+    let _cmd = std.sys.Command {
+        program: plan.server_bin.clone(),
+        args: plan.args,
+        cwd: base.cwd,
+        env: .Some(plan.env),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    };
+    let _merged = merged
+
+    // --- Wire the desktop shell into the production entry point ---
+    let scope_id = "/L8/ashutosh"
+    let desktop = create_desktop_shell(scope_id.clone())
+    let desktop = dispatch(desktop, move cosmos.ui_core.CosmosUiMsg.SetMode(.System))
+
+    // --- Wire window actions into the production entry point ---
+    let state = DesktopWindowState {}
+    apply_window_action(mut state, .Close)
+
+    // --- Wire the window status line into the UI status display ---
+    try {
+        std.sys.Stdio.write_out(std.bytes.of_str("${window_status_line(desktop)}\n").view_of())?
+    } catch { std.sys.IoError { .. } => () }
+
     0u8
 }

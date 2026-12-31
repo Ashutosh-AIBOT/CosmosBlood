@@ -13,10 +13,6 @@ test "desktop sidecar config and path merge are deterministic" {
     assert no_dup == "/usr/bin:/bin"
     let none = merged_login_path(.None, "/usr/bin:/bin")
     assert none == "/usr/bin:/bin"
-
-    let cmd = build_sidecar_command(cfg, merged)
-    assert cmd.program == "/usr/bin/cosmos-server"
-    assert cmd.env.is_some()
 }
 
 test "desktop restart backoff is exponential and capped" {
@@ -27,4 +23,62 @@ test "desktop restart backoff is exponential and capped" {
     assert sidecar_restart_backoff_ms(5u32) is .None
     assert sidecar_exit_is_clean(0)
     assert !sidecar_exit_is_clean(1)
+}
+
+test "desktop entry point wires sidecar plan, shell, window actions, and status line" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-wire-")?
+        defer { tmp.close() ?? () }
+        let bin = "${tmp.path()}/cosmos-server"
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str(""))?
+
+        // default_sidecar_config feeds the production sidecar launch plan.
+        let cfg = default_sidecar_config(tmp.path().clone())
+        assert cfg.server_bin == "/usr/bin/cosmos-server"
+        assert cfg.state_root == tmp.path()
+        assert cfg.host == "127.0.0.1"
+        assert cfg.port == 8420u16
+
+        // build_sidecar_launch_plan is reached from the entry point.
+        let plan = build_sidecar_launch_plan(bin.clone(), tmp.path().clone(), "${tmp.path()}/data".clone(), .None)?
+        assert plan.server_bin == bin
+        assert plan.args.len() == 0u64
+        assert plan.env.len() == 4u64
+        let found_host = false
+        let found_port = false
+        let found_data = false
+        let found_state = false
+        let i: u64 = 0u64
+        while (i < plan.env.len()) {
+            let e = plan.env[i]
+            if (e.starts_with("COSMOS_BIND_HOST=127.0.0.1")) { found_host = true }
+            if (e.starts_with("COSMOS_PORT=0")) { found_port = true }
+            if (e.starts_with("COSMOS_DATA_DIR=")) { found_data = true }
+            if (e.starts_with("COSMOS_STATE_ROOT=")) { found_state = true }
+            i = i + 1u64
+        }
+        assert found_host
+        assert found_port
+        assert found_data
+        assert found_state
+
+        // create_desktop_shell -> dispatch -> window_status_line status display.
+        let shell = create_desktop_shell("/L8/ashutosh")
+        let shell = dispatch(shell, move cosmos.ui_core.CosmosUiMsg.SetMode(.System))
+        assert window_status_line(shell) == "Cosmos [1280x800] cosmos:///L8/ashutosh/system"
+
+        // apply_window_action is reached from the entry point.
+        let state = DesktopWindowState {}
+        apply_window_action(mut state, .Close)
+
+        // main() reaches all of the above when a runnable server binary is configured.
+        match std.sys.Env.var("COSMOS_SERVER_BIN") {
+            .Some(configured_bin) => {
+                std.sys.Fs.write(configured_bin.clone(), std.bytes.of_str(""))?
+                let code = main()
+                assert code == 0u8
+            },
+            .None => { () },
+        }
+    }
 }

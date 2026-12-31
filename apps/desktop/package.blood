@@ -2,8 +2,8 @@ Package {
     name: "cosmos.desktop"
     version: "0.1.0"
     src: "."
-    caps: [.Env, .Process, .Fs]
-    test_caps: [.Env, .Process, .Fs]
+    caps: [.Env, .Process, .Fs, .Stdio]
+    test_caps: [.Env, .Process, .Fs, .Stdio]
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.ui_core" }
