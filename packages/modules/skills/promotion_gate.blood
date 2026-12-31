@@ -73,7 +73,7 @@ fn strip_trailing_punct(s: str) -> str {
 
 pub fn normalize_lesson(lesson: str) -> str {
     let lowered = std.text.ascii_lower_str(lesson.trim())
-    strip_trailing_punct(lowered).trim().clone()
+    strip_trailing_punct(lowered).trim()
 }
 
 pub fn is_trivial_lesson(lesson: str) -> bool {

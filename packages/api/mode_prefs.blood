@@ -20,7 +20,7 @@ pub fn update_mode_prefs(
     sidebar_collapsed: bool,
 ) -> AppModePrefs fails { cosmos.contracts.AppError } {
     let normalized = std.text.ascii_lower_str(next_base_mode.trim())
-    if (!is_valid_base_mode(normalized.clone())) {
+    if (!is_valid_base_mode(normalized)) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_base_mode", "use_advanced_profile_or_ai")
     }
     AppModePrefs {

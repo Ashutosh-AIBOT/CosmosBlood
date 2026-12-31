@@ -1,0 +1,52 @@
+namespace cosmos.agent_loop
+
+test "live checkpoint saves and restores loop state cleanly" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-loop-ckpt-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let turn = AgentTurnRecord {
+            turn_id: "turn-1",
+            thread_id: "th-1",
+            tenant_id: "tenant-1",
+            project_kind: .Standard,
+            phase: .Executing,
+            step_count: 3u32,
+            retry_count: 1u32,
+            spend_cents: 12u64,
+            has_unread_steer: false,
+            continuation_of: .None,
+            last_error: .None,
+        }
+        let compaction = cosmos.agent_loop.prompt.CompactionState {
+            unanswered_count: 1u32,
+            last_compacted_tokens: 2048u64,
+            active_turn_accepting_steer: false,
+        }
+        let ledger = new_subagent_ledger()
+        let _ = ledger.enqueue_task("sub-1", .Some("turn-1"), 1u64, "research")
+        let _ = ledger.transition("sub-1", .Running, "started")
+        let ckpt = LoopCheckpoint { turn: turn.clone(), compaction: compaction.clone(), ledger: ledger.clone(), saved_at_ms: 999u64 }
+
+        let path = save_checkpoint(root, "scope-a", ckpt)?
+        let loaded = load_checkpoint(root, "scope-a", "turn-1")?
+        match loaded {
+            .Some(v) => {
+                assert v.turn.turn_id == "turn-1"
+                assert v.turn.phase == .Executing
+                assert v.turn.step_count == 3u32
+                assert v.compaction.last_compacted_tokens == 2048u64
+                assert v.ledger.tasks.len() == 1
+                assert v.ledger.tasks[0].status == .Running
+                assert v.saved_at_ms == 999u64
+            }
+            .None => assert false,
+        }
+
+        remove_checkpoint(root, "scope-a", "turn-1")?
+        let missing = load_checkpoint(root, "scope-a", "turn-1")?
+        assert missing is .None
+        assert path.contains("scope-a")
+    }
+}
