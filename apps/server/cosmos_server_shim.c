@@ -2,6 +2,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <string.h>
+#include <time.h>
 
 int64_t cosmos_server_bound_port(int32_t fd) {
     struct sockaddr_storage ss;
@@ -17,4 +18,12 @@ int64_t cosmos_server_bound_port(int32_t fd) {
         return (int64_t)ntohs(in6->sin6_port);
     }
     return -1;
+}
+
+int64_t cosmos_server_now_ms(void) {
+    struct timespec ts;
+    if (clock_gettime(CLOCK_REALTIME, &ts) != 0) {
+        return 0;
+    }
+    return ((int64_t)ts.tv_sec * 1000) + ((int64_t)ts.tv_nsec / 1000000);
 }

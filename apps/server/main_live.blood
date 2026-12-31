@@ -7,7 +7,7 @@ fn serve_once_live(
     db_ok: bool,
     secure_cookie: bool,
 ) -> bool
-    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let accepted: Option<std.os.Fd> = try { .Some(std.os.accept(listener)?) } catch { std.os.Errno { .. } => .None }
     match (accepted) {
