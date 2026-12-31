@@ -1,0 +1,57 @@
+namespace cosmos.ui_core.workspace
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum RightPanelTab {
+    Mcp,
+    Actions,
+    Brain,
+    Skills,
+    Git,
+    Artifacts,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RightPanelState {
+    pub open: bool = false
+    pub active_tab: RightPanelTab = .Mcp
+    pub pending_tab_id: Option<str> = .None
+    pub width_px: u16 = 320u16
+}
+
+pub fn clamp_right_panel_width(w: u16) -> u16 {
+    if (w < 260u16) { 260u16 }
+    else if (w > 520u16) { 520u16 }
+    else { w }
+}
+
+/// Role-based right context panel gating: External Agent MCP & Actions remain visible to members+.
+pub fn can_view_tab(tab: RightPanelTab, role: cosmos.contracts.UserRole) -> bool {
+    match tab {
+        .Mcp | .Artifacts => true
+        .Git | .Actions | .Brain | .Skills => role != .ExternalMcp
+    }
+}
+
+pub fn open_tab_safely(
+    state: RightPanelState,
+    tab: RightPanelTab,
+    role: cosmos.contracts.UserRole,
+) -> RightPanelState {
+    if (!can_view_tab(tab, role)) {
+        return state.clone()
+    }
+    RightPanelState {
+        open: true,
+        active_tab: tab,
+        pending_tab_id: .None,
+        ..state.clone()
+    }
+}
+
+/// Defers tab selection until the panel mounts/expands so stale tabIds never leak.
+pub fn defer_tab_activation(state: RightPanelState, tab_id: str) -> RightPanelState {
+    RightPanelState {
+        pending_tab_id: .Some(tab_id.trim()),
+        ..state.clone()
+    }
+}
