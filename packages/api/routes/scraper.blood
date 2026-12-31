@@ -61,7 +61,15 @@ pub fn handle_scraper_control_patch(req: cosmos.api.IncomingRequest, auth: Optio
     let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
     cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
     let next_control = cosmos.modules.scraper.apply_patch(state.control, body.patch, now_ms)
-    let next = cosmos.modules.scraper.ScraperScopeState { tenant_id: state.tenant_id, scope_id: state.scope_id, control: next_control.clone(), owned_sites: state.owned_sites, portal_twins: state.portal_twins, recent_jobs: state.recent_jobs, items: state.items }
+    let next = cosmos.modules.scraper.ScraperScopeState {
+        tenant_id: state.tenant_id.clone(),
+        scope_id: state.scope_id.clone(),
+        control: next_control.clone(),
+        owned_sites: state.owned_sites.clone(),
+        portal_twins: state.portal_twins.clone(),
+        recent_jobs: state.recent_jobs.clone(),
+        items: state.items.clone(),
+    }
     (next, next_control)
 }
 
@@ -72,7 +80,7 @@ pub fn handle_scraper_twin_post(req: cosmos.api.IncomingRequest, auth: Option<co
     let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
     cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
     let next = cosmos.modules.scraper.upsert_twin(state, body.twin.clone(), now_ms)?
-    (next, body.twin)
+    (next, body.twin.clone())
 }
 
 pub fn handle_scraper_twin_delete(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, ScraperDeleteResponse)
@@ -93,7 +101,7 @@ pub fn handle_scraper_site_post(req: cosmos.api.IncomingRequest, auth: Option<co
     let ctx = enforce_scraper(req, policy, auth, trusted_origins, csrf_secret)?
     cosmos.modules.scraper.assert_scope_state_access(ctx, state)?
     let next = cosmos.modules.scraper.upsert_owned_site(state, body.site.clone(), now_ms)?
-    (next, body.site)
+    (next, body.site.clone())
 }
 
 pub fn handle_scraper_job_report_post(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.scraper.ScraperScopeState, body: ScraperJobRequest, now_ms: i64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.scraper.ScraperScopeState, cosmos.modules.scraper.ScraperJobReport)

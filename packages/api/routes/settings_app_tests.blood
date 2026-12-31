@@ -1,0 +1,64 @@
+namespace cosmos.api.routes
+
+fn mk_settings_auth(tenant_id: str, user_id: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        tenant_id: tenant_id.clone(),
+        user_id: user_id.clone(),
+        session_id: "sess-s1",
+        active_scope_id: "/L8/u1",
+        active_level: "L8",
+        role: .Member,
+    }
+}
+
+test "update_app_settings validates bounds, revision, and owner isolation" {
+    let auth = mk_settings_auth("t1", "u1")
+    let other = mk_settings_auth("t1", "u2")
+    let base = default_app_settings("t1", "u1")
+
+    let updated = update_app_settings(
+        auth.clone(),
+        base.clone(),
+        AppShellSettingsPatch {
+            default_mode: .Some("ai"),
+            settings_nav_width_px: .Some(240u16),
+            sidebar_width_px: .Some(280u16),
+            sidebar_mode: .Some("auto-hide"),
+            expected_revision: 1,
+        },
+    )?
+    assert updated.default_mode == "ai"
+    assert updated.revision == 2
+
+    let stale = match (try {
+        update_app_settings(auth.clone(), updated.clone(), AppShellSettingsPatch { expected_revision: 1 })?
+    }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Conflict
+    }
+    assert stale
+
+    let forbidden = match (try {
+        update_app_settings(other, base.clone(), AppShellSettingsPatch { expected_revision: 1 })?
+    }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert forbidden
+
+    let bad_mode = match (try {
+        update_app_settings(auth.clone(), base.clone(), AppShellSettingsPatch { default_mode: .Some("settings"), expected_revision: 1 })?
+    }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad_mode
+
+    let bad_width = match (try {
+        update_app_settings(auth, base, AppShellSettingsPatch { settings_nav_width_px: .Some(99u16), expected_revision: 1 })?
+    }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad_width
+}
