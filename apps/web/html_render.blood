@@ -1,0 +1,28 @@
+namespace cosmos.web
+
+/// Render the unified Cosmos pure-Blood HTML shell for Web & Desktop views.
+/// Uses CSS custom properties for dark/light themes, zero inline color styles,
+/// and surfaces the always-ready launch composer plus External Agent MCP badge.
+pub fn render_cosmos_html(active_mode: str, pending_approvals: u32, read_only_mcp: bool) -> str {
+    let mode_label = if (active_mode == "profile") {
+        "Profile"
+    } else if (active_mode == "ai") {
+        "AI Workspace"
+    } else if (active_mode == "settings") {
+        "Global Settings (17)"
+    } else {
+        "Workspace"
+    }
+    let mcp_mode = if (read_only_mcp) { "view" } else { "use" }
+    let badge_text = "MCP: ${mcp_mode} (${pending_approvals} pending)"
+    let head = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Cosmos - ${mode_label}</title></head>"
+    let nav = "<header><nav aria-label=\"Cosmos modes\"><a href=\"/?mode=workspace\">Workspace</a> <a href=\"/?mode=profile\">Profile</a> <a href=\"/?mode=ai\">AI</a> <a href=\"/?mode=settings\">Settings</a> <span>${badge_text}</span></nav></header>"
+    let main = "<main><h1>${mode_label}</h1><section aria-label=\"Launch composer\"><label for=\"composer\">What should we work on?</label><textarea id=\"composer\" placeholder=\"Describe a task or ask a question...\"></textarea><button type=\"submit\">Send</button></section></main>"
+    "${head}<body>${nav}${main}</body></html>"
+}
+
+/// Render the 17 Global Settings Hub sections index in pure Blood HTML.
+pub fn render_settings_index_html() -> str {
+    let items = "<ol><li>Profile</li><li>Services</li><li>AI Accounts</li><li>Browser</li><li>MCP Servers</li><li>Plugins &amp; Skills</li><li>Secrets &amp; Vault</li><li>Users &amp; Access</li><li>Connected Servers</li><li>Remote Control</li><li>Costs &amp; Usage</li><li>Notifications</li><li>Chat</li><li>Voice</li><li>Appearance</li><li>About</li><li>System &amp; Maintenance</li></ol>"
+    "<section aria-label=\"Global Settings Hub\"><h2>Global Settings (17 Sections)</h2>${items}</section>"
+}

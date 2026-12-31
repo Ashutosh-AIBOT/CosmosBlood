@@ -1,0 +1,15 @@
+namespace cosmos.web
+
+test "html renderer emits all 4 modes ready composer and mcp badge" {
+    let home = render_cosmos_html("ai", 2u32, true)
+    assert home.contains("<!DOCTYPE html>")
+    assert home.contains("What should we work on?")
+    assert home.contains("MCP: view (2 pending)")
+    assert home.contains("AI Workspace")
+    assert home.contains("Settings")
+
+    let settings = render_settings_index_html()
+    assert settings.contains("AI Accounts")
+    assert settings.contains("Appearance")
+    assert settings.contains("System &amp; Maintenance")
+}
