@@ -1,5 +1,12 @@
-# Cosmos Test Suites
+# CosmosBlood Test Suites (`tests/`)
 
-- **Unit & package tests:** colocated `*_tests.blood` files (`<= 400` lines each), run sequentially via `flock /tmp/cosmos-blood-build.lock` with `BLOOD_JOBS=2`.
-- **Static guard tests:** `scripts/tests/*.test.mjs`.
-- **Integration & E2E (Phase 5):** place Playwright E2E specs under `tests/e2e/` and run with `PLAYWRIGHT_WORKERS=1` on low-RAM hosts.
+Run the unified pure-Blood verification package under the RAM-safe build lock:
+
+```bash
+flock /tmp/cosmos-blood-build.lock bash -c '
+  BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check tests &&
+  BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood test tests/verification_suite_tests.blood --engine native
+'
+```
+
+See [docs/RELEASE_GATE.md](../docs/RELEASE_GATE.md) for the full `098`–`109`, `115` release matrix and live Playwright prerequisites.

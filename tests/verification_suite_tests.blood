@@ -1,0 +1,71 @@
+namespace cosmos.verification
+
+test "098-099 security isolation and vault invariants pass end to end" {
+    assert cosmos.security.is_valid_secret_name("COSMOS_API_KEY")
+    assert !cosmos.security.is_valid_secret_name("bad-secret")
+    assert cosmos.security.mask_secret_hint("abcdefghij") == "••••ghij"
+    assert cosmos.security.can_rotate_key_version(1u32, 2u32)
+    assert !cosmos.security.can_rotate_key_version(3u32, 2u32)
+
+    let v = cosmos.security.new_vault_meta_index()
+    assert v.put("l8-tenant-a", "GITHUB_TOKEN", "••••9999", 1000u64)
+    assert v.list_for_scope("l8-tenant-a").len() == 1u64
+    assert v.list_for_scope("l8-tenant-b").len() == 0u64
+}
+
+test "100-101 rea delivery budget 8-cli adapters bridge locator and mcp safety pass" {
+    let small = cosmos.mcp.evidence.admit_delivery_payload("ok", "h1")
+    assert !small.spilled
+    assert small.evidence_ref is .None
+
+    let loc = cosmos.providers.resolve_bridge_locator(.Some("./cosmos-mcp-bridge"), .None, .None)
+    assert loc.source == .RejectedCwd
+    let env_loc = cosmos.providers.resolve_bridge_locator(.Some("/opt/cosmos/cosmos-mcp-bridge"), .None, .None)
+    assert env_loc.source == .EnvOverride
+
+    let contracts = cosmos.providers.all_cli_contracts()
+    assert contracts.len() == 8u64
+    for cli in cosmos.providers.all_cli_kinds() {
+        let c = cosmos.providers.contract_for_cli(cli)
+        let plan = cosmos.providers.build_cli_launch_plan(cosmos.providers.CliLaunchRequest {
+            cli: cli,
+            transport: c.default_transport,
+            model_id: .Some("m"),
+            resume_session_id: .Some("s"),
+            acp_port: .Some(19001u16),
+            prompt: "ping",
+            mcp_config_path: .None,
+            bridge_only_tools: true,
+        })
+        assert cosmos.providers.launch_plan_is_safe(plan)
+    }
+
+    assert cosmos.mcp.evaluate_auto_review("rm -rf /", true, "/tmp/x") == .BlockDestructive
+    assert cosmos.mcp.evaluate_auto_review("ls", true, "/home/u/.config/auth.json") == .RequireHuman
+    assert cosmos.mcp.evaluate_auto_review("blood check", true, "/tmp/ok") == .Allow
+}
+
+test "102-104 ui core accents launch composer and mcp badge invariants pass" {
+    assert cosmos.ui_core.accent_from_hex(cosmos.ui_core.accent_to_hex(.Blue)) == .Blue
+    assert cosmos.ui_core.accent_from_hex(cosmos.ui_core.accent_to_hex(.Coral)) == .Coral
+
+    let c = cosmos.ui_core.new_launch_composer()
+    assert c.starter_prompts_visible
+    cosmos.ui_core.update_composer_draft(mut c, "ship cosmos")
+    assert c.can_submit
+    assert !c.starter_prompts_visible
+
+    let badge = cosmos.ui_core.build_mcp_navbar_badge(1u32, 2u32, true)
+    assert badge.visible
+    assert badge.pending_approvals == 2u32
+}
+
+test "107-108 rotating log ceiling and swarm deferred boundary pass" {
+    let st = cosmos.config.LogRotationState { current_bytes: 0u64, rotations: 0u32 }
+    assert !cosmos.config.record_log_write(mut st, 1024u64)
+    assert cosmos.config.record_log_write(mut st, cosmos.config.MAX_LOG_FILE_BYTES)
+    assert st.rotations == 1u32
+
+    let b = cosmos.contracts.default_swarm_ui_boundary()
+    assert b.state == .DeferredPhase5Plus
+}
