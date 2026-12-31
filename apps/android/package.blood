@@ -2,7 +2,11 @@ Package {
     name: "cosmos.android"
     version: "0.1.0"
     src: "."
-    caps: []
+    caps: [.Fs, .Env, .Process]
+    test_caps: [.Fs, .Env, .Process]
+    ffi: Ffi {
+        symbols: ["cosmos_adb_start_server", "cosmos_adb_kill_server", "cosmos_adb_devices", "cosmos_adb_shell", "cosmos_adb_install"]
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.ui_core" }
