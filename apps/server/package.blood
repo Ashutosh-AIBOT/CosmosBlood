@@ -18,5 +18,6 @@ Package {
         Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
         Dep { name: "cosmos.ui_core" }
         Dep { name: "cosmos.web" }
+        Dep { name: "cosmos.workspace", caps: [.Fs, .Env, .Process] }
     ]
 }

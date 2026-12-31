@@ -1,5 +1,4 @@
 namespace cosmos.server
-
 fn parse_setting_section(path: str) -> Option<str> {
     let p = path.trim()
     let prefix = "/api/v1/settings/"
@@ -8,11 +7,9 @@ fn parse_setting_section(path: str) -> Option<str> {
     if (sec.is_empty() || sec.contains("/")) { return .None }
     .Some(sec.clone())
 }
-
 fn setting_json(row: cosmos.repo.sqlite.LiveSettingRow, section: str) -> str {
     "{\"section\":\"${json_escape(section)}\",\"revision\":${row.revision},\"payload\":${row.payload_json}}"
 }
-
 fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest, secure_cookie: bool) -> (str, bool)
     needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
@@ -27,20 +24,17 @@ fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest, sec
         .None => (auth_status_json_live(n, false, false, .None), false),
     }
 }
-
 fn clear_session_reply(status: u16, code: str, message: str, secure_cookie: bool) -> HttpReply {
     HttpReply { status, content_type: "application/json", body: json_error(code, message), set_cookie: .Some(cosmos.security.build_clear_session_cookie(secure_cookie)) }
 }
-
 pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> HttpReply
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let m = req.method.trim().upper()
     let p = req.path.trim()
     let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
     let trusted = resolve_trusted_origins(public_origin)
     let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
-
     if (m == "OPTIONS") { return HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None } }
     if (m == "GET") {
         let (auth_status, _authed) = auth_status_for_db(db, req, secure_cookie)
@@ -80,6 +74,20 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
             match (session) {
                 .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
                 .Some(s) => return handle_settings_get(db, req, s.user),
+            }
+        }
+        if (p == "/api/v1/workspace/git") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(_s) => {
+                    let root = try {
+                        resolve_workspace_root()?
+                    } catch {
+                        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None },
+                    }
+                    return handle_workspace_git(root, db, req, secure_cookie)
+                },
             }
         }
         return HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None }
@@ -194,6 +202,51 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
                 },
             }
         }
+        if (p == "/api/v1/workspace/search") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let root = try {
+                        resolve_workspace_root()?
+                    } catch {
+                        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None },
+                    }
+                    return handle_workspace_search(root, db, req, secure_cookie)
+                },
+            }
+        }
+        if (p == "/api/v1/workspace/file/read") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let root = try {
+                        resolve_workspace_root()?
+                    } catch {
+                        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None },
+                    }
+                    return handle_workspace_file_read(root, db, req, secure_cookie)
+                },
+            }
+        }
+        if (p == "/api/v1/workspace/file/write") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let root = try {
+                        resolve_workspace_root()?
+                    } catch {
+                        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None },
+                    }
+                    return handle_workspace_file_write(root, db, req, secure_cookie)
+                },
+            }
+        }
     }
     if (m == "PUT" && parse_setting_section(p) is .Some(_)) {
         if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return reply }
@@ -208,7 +261,6 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
     }
     HttpReply { status: 405u16, content_type: "application/json", body: "{\"error\":\"method_not_allowed\"}", set_cookie: .None }
 }
-
 fn auth_ctx_from_row(u: cosmos.repo.sqlite.LiveUserRow, move sid: str) -> cosmos.repo.AuthContext {
     cosmos.repo.AuthContext {
         user_id: u.id.clone(),
@@ -219,13 +271,11 @@ fn auth_ctx_from_row(u: cosmos.repo.sqlite.LiveUserRow, move sid: str) -> cosmos
         session_id: sid,
     }
 }
-
 pub struct SessionLookup {
     pub raw_token: str
     pub session: cosmos.repo.sqlite.LiveSessionRow
     pub user: cosmos.repo.sqlite.LiveUserRow
 }
-
 pub fn lookup_session(
     db: cosmos.repo.sqlite.LiveSqliteDb,
     req: HttpRequest,
