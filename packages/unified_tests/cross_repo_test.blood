@@ -1,0 +1,31 @@
+namespace cosmos.unified_tests
+
+/// Cross-repo test — Test spanning multiple repositories.
+@derive(Eq, Show, std.Json)
+pub struct CrossRepoTest {
+    pub id: str
+    pub name: str
+    pub source_repo: str
+    pub target_repo: str
+    pub test_steps: Vec<str>
+    pub expected_outcome: str
+    pub actual_outcome: Option<str>
+    pub passed: bool
+}
+
+pub fn cross_repo_test() -> CrossRepoTest {
+    CrossRepoTest {
+        id: "".clone(),
+        name: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        test_steps: [],
+        expected_outcome: "".clone(),
+        actual_outcome: .None,
+        passed: false,
+    }
+}
+
+pub fn cross_repo_test_description() -> str {
+    "Cross-repo test: Test spanning multiple repositories."
+}

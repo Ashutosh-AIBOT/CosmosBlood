@@ -1,0 +1,27 @@
+namespace cosmos.unified_tests
+
+/// Test result — Test execution result.
+@derive(Eq, Show, std.Json)
+pub struct TestResult {
+    pub id: str
+    pub test_case_id: str
+    pub status: str
+    pub duration_ms: u64
+    pub error_message: Option<str>
+    pub output: Option<str>
+}
+
+pub fn test_result() -> TestResult {
+    TestResult {
+        id: "".clone(),
+        test_case_id: "".clone(),
+        status: "pending".clone(),
+        duration_ms: 0u64,
+        error_message: .None,
+        output: .None,
+    }
+}
+
+pub fn test_result_description() -> str {
+    "Test result: Test execution result with status and output."
+}
