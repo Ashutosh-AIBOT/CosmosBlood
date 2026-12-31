@@ -1,0 +1,55 @@
+namespace cosmos.example.subprocess_runner
+
+pub struct RunResult {
+    pub exit_code: i32
+    pub ok: bool
+    pub timed_out: bool
+    pub stdout: str
+    pub stderr: str
+}
+
+/// Run `cmd` and capture its output. A non-zero exit is surfaced in `RunResult`
+/// (ok == false) instead of failing, so callers can inspect `exit_code`, `stdout`
+/// and `stderr`. A timeout or an unreachable binary fails with `std.sys.IoError`.
+pub fn run(cmd: std.sys.Command) -> RunResult needs { std.sys.Process } fails { std.sys.IoError } {
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if (kind == .TimedOut) {
+                return RunResult {
+                    exit_code: -1,
+                    ok: false,
+                    timed_out: true,
+                    stdout: "",
+                    stderr: "timed_out",
+                }
+            }
+            fail std.sys.IoError { kind, path }
+        },
+        std.sys.Nonzero { output } => {
+            return RunResult {
+                exit_code: exit_code_of(output.status),
+                ok: false,
+                timed_out: false,
+                stdout: output.stdout,
+                stderr: output.stderr,
+            }
+        },
+    }
+    RunResult {
+        exit_code: exit_code_of(out.status),
+        ok: true,
+        timed_out: false,
+        stdout: out.stdout,
+        stderr: out.stderr,
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
