@@ -1,0 +1,27 @@
+namespace cosmos.apps_blood
+
+/// App definition — Haarness app definition.
+@derive(Eq, Show, std.Json)
+pub struct AppDefinition {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub app_type: str
+    pub is_installed: bool
+    pub launch_command: str
+}
+
+pub fn app_definition() -> AppDefinition {
+    AppDefinition {
+        id: "".clone(),
+        name: "".clone(),
+        version: "0.1.0".clone(),
+        app_type: "desktop".clone(),
+        is_installed: false,
+        launch_command: "".clone(),
+    }
+}
+
+pub fn app_definition_description() -> str {
+    "App definition: Haarness app definition."
+}

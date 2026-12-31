@@ -1,0 +1,25 @@
+namespace cosmos.apps_blood
+
+/// App instance — Running app instance.
+@derive(Eq, Show, std.Json)
+pub struct AppInstance {
+    pub id: str
+    pub app_id: str
+    pub status: str
+    pub pid: u64
+    pub started_at_ms: u64
+}
+
+pub fn app_instance() -> AppInstance {
+    AppInstance {
+        id: "".clone(),
+        app_id: "".clone(),
+        status: "stopped".clone(),
+        pid: 0u64,
+        started_at_ms: 0u64,
+    }
+}
+
+pub fn app_instance_description() -> str {
+    "App instance: Running app instance."
+}
