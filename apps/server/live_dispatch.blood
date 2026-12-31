@@ -238,11 +238,11 @@ pub fn lookup_session(
         .None => return .None,
     }
     let hash = try { cosmos.security.sha256_hex_live(raw.clone())? } catch { cosmos.contracts.AppError { .. } => return .None }
-    let sess = try { cosmos.repo.sqlite.session_get_by_hash(db, hash)? } catch { _ => return .None }
+    let sess = try { cosmos.repo.sqlite.session_get_by_hash(db, hash)? } catch { cosmos.repo.RepoError => return .None }
     let s = match sess { .Some(v) => v, .None => return .None }
     if (s.revoked_at_ms is .Some(_)) { return .None }
     if (s.expires_at_ms <= now_ms()) { return .None }
-    let u = try { cosmos.repo.sqlite.user_get_by_id(db, s.tenant_id.clone(), s.user_id.clone())? } catch { _ => return .None }
+    let u = try { cosmos.repo.sqlite.user_get_by_id(db, s.tenant_id.clone(), s.user_id.clone())? } catch { cosmos.repo.RepoError => return .None }
     match (u) {
         .Some(user) => .Some(SessionLookup { raw_token: raw, session: s, user }),
         .None => .None,
