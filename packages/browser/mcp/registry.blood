@@ -1,0 +1,19 @@
+namespace cosmos.browser.mcp
+
+/// MCP registry combining control and servers.
+@derive(Eq, Show, std.Json)
+pub struct McpRegistry {
+    pub control: McpControl
+    pub servers: McpServers
+}
+
+pub fn mcp_registry() -> McpRegistry {
+    McpRegistry {
+        control: mcp_control(),
+        servers: mcp_servers(),
+    }
+}
+
+pub fn mcp_registry_description() -> str {
+    "MCP Registry: Combined MCP control and server configuration."
+}
