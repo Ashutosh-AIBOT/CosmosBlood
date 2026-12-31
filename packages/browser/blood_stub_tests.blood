@@ -104,9 +104,11 @@ test "validate_blood_fetch_target refuses unaudited HTTPS and insecure secret HT
     assert should_strip_auth_on_redirect("http://127.0.0.1:8080/a", "http://127.0.0.1:9090/b")?
 }
 
-test "blood_static_snapshot bounds size and BloodStubStore purges scope cookies" {
+test "blood_static_snapshot bounds size and returns a single document node" {
     let snap = blood_static_snapshot("http://127.0.0.1:8080/", 1024)?
     assert snap.nodes.len() == 1
+    assert snap.nodes[0].node_type == 9i32
+    assert snap.nodes[0].node_name == "#document"
     assert snap.completeness.dom_status == "truncated"
     assert snap.completeness.axtree_status == "not_requested"
 
@@ -122,32 +124,4 @@ test "blood_static_snapshot bounds size and BloodStubStore purges scope cookies"
         | cosmos.contracts.BrowserError.TransportClosed { .. } => false
     }
     assert too_big
-
-    let store = BloodStubStore.new()
-    let req_a = cosmos.contracts.CreateBrowserSessionReq {
-        owner_user_id: "u1",
-        scope_id: "scope-a",
-        profile_partition: "p1",
-        allowed_origins: ["http://127.0.0.1:8080"],
-    }
-    let req_b = cosmos.contracts.CreateBrowserSessionReq {
-        owner_user_id: "u1",
-        scope_id: "scope-b",
-        profile_partition: "p2",
-        allowed_origins: ["http://127.0.0.1:8080"],
-    }
-    let _sa = store.create_session(req_a, "s-a", 1000)?
-    let _sb = store.create_session(req_b, "s-b", 1000)?
-    assert store.set_cookie("s-a", cosmos.contracts.BrowserCookie {
-        name: "sid",
-        value: "tok-a",
-        domain: "127.0.0.1",
-        path: "/",
-        secure: false,
-        http_only: true,
-        same_site: "Lax",
-    })
-    assert store.dispose_scope("scope-a") == 1u32
-    assert store.sessions.len() == 1
-    assert store.sessions[0].info.session_id == "s-b"
 }

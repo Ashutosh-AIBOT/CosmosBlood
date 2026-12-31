@@ -17,7 +17,7 @@ layer TestTpmStore: TpmStore {
             fail cosmos.contracts.AppError.new(.InternalError, "tpm_unseal_mismatch", "rotate_again")
         }
         let buf = [0u8; 64]
-        let n = std.enc.hex_decode(parts[3], mut buf) catch {
+        let n = std.enc.hex_decode(parts[2], mut buf) catch {
             std.Malformed { .. } => fail cosmos.contracts.AppError.new(.InternalError, "tpm_unseal_bad_blob", "rotate_again")
         }
         let out = std.bytes.Bytes.with_capacity(n)

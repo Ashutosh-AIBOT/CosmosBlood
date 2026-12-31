@@ -1,0 +1,172 @@
+namespace cosmos.browser
+
+/// Best-effort child shutdown: closes the process and reaps it, never fails.
+pub fn cdp_dispose_child(move child: std.sys.IoChild) -> () needs { std.sys.Process } {
+    std.sys.IoChild.abort(move child)
+}
+
+/// Launch chromium attached to a CDP transport. The caller owns the returned
+/// child process and must dispose it with `cdp_dispose_child` when the session
+/// ends.
+pub fn spawn_chromium(move plan: ChromiumLaunchPlan) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let base = std.sys.command(plan.binary_path)
+    let env_vars: Vec<str> = []
+    for (k, v) in plan.clean_env.clone() {
+        env_vars.push("${k}=${v}")
+    }
+    let cmd = std.sys.Command {
+        program: plan.binary_path,
+        args: plan.args.clone(),
+        cwd: plan.partition_dir.clone(),
+        env: .Some(env_vars),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 0,
+        raw_win_args: .None,
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Pipe,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    std.sys.spawn_io(cmd, opts)?
+}
+
+/// Send one newline-delimited CDP frame to the child's stdin pipe.
+pub fn cdp_send_frame(mut child: std.sys.IoChild, frame: str) -> () fails { std.sys.IoError } {
+    let bytes = std.bytes.of_str("${frame}\n")
+    std.sys.IoChild.write_all(mut child, bytes.view_of())?
+}
+
+/// Read one newline-delimited frame line from the child's stdout pipe.
+/// Returns `.None` at EOF with no leftover bytes. Blocks up to `timeout_ns`
+/// per read attempt. A frame larger than `MAX_CDP_FRAME_BYTES` fails.
+pub fn cdp_read_line(
+    mut child: std.sys.IoChild,
+    mut client: CdpClient,
+    timeout_ns: u64,
+) -> Option<str>
+    needs { std.sys.Process }
+    fails { std.sys.IoError, cosmos.contracts.BrowserError }
+{
+    loop {
+        match cdp_find_newline(client.buf) {
+            .Some(_) => break
+            .None => {
+                if (client.eof) {
+                    break
+                }
+                let chunk = std.bytes.Bytes.with_capacity(CDP_READ_CHUNK_BYTES)
+                let n = std.sys.IoChild.read_stdout_within(mut child, mut chunk, timeout_ns)?
+                if (n == 0u64) {
+                    client.eof = true
+                } else {
+                    let vec = chunk.into_vec()
+                    let i: u64 = 0
+                    while (i < n) {
+                        client.buf.push(vec[i])
+                        i += 1
+                    }
+                }
+                if (client.buf.len() > MAX_CDP_FRAME_BYTES) {
+                    fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+                        limit_name: "cdp_inbound_frame",
+                        cap_bytes: MAX_CDP_FRAME_BYTES,
+                    }
+                }
+            }
+        }
+    }
+    match cdp_find_newline(client.buf) {
+        .Some(nl) => {
+            let line_bytes = client.buf.slice(0, nl)
+            client.buf = client.buf.slice(nl + 1, client.buf.len())
+            .Some(std.text.from_utf8_lossy(line_bytes.view_of()))
+        }
+        .None => {
+            if (client.buf.is_empty()) {
+                .None
+            } else {
+                let line = std.text.from_utf8_lossy(client.buf.view_of())
+                client.buf = []
+                .Some(line)
+            }
+        }
+    }
+}
+
+/// Wait for the response to request `id`, stashing any events that arrive first.
+pub fn cdp_wait_response(
+    mut child: std.sys.IoChild,
+    mut client: CdpClient,
+    id: u64,
+    timeout_ns: u64,
+) -> CdpResponse
+    needs { std.sys.Process }
+    fails { std.sys.IoError, cosmos.contracts.BrowserError }
+{
+    loop {
+        let line = cdp_read_line(mut child, mut client, timeout_ns)?
+        match line {
+            .Some(line) => {
+                let msg = cdp_decode_message(line)?
+                match CdpClient.feed(mut client, move msg) {
+                    .Some(resp) => {
+                        if (resp.id == id) {
+                            return resp
+                        }
+                        fail cosmos.contracts.BrowserError.TransportClosed {
+                            detail: "unexpected cdp response id",
+                        }
+                    }
+                    .None => continue
+                }
+            }
+            .None => {
+                fail cosmos.contracts.BrowserError.TransportClosed {
+                    detail: "cdp transport closed before response",
+                }
+            }
+        }
+    }
+}
+
+/// Wait for an event of `method`, stashing any responses that arrive first.
+pub fn cdp_wait_event(
+    mut child: std.sys.IoChild,
+    mut client: CdpClient,
+    method: str,
+    timeout_ns: u64,
+) -> CdpEvent
+    needs { std.sys.Process }
+    fails { std.sys.IoError, cosmos.contracts.BrowserError }
+{
+    match CdpClient.take_event(mut client, method) {
+        .Some(ev) => return ev
+        .None => {}
+    }
+    loop {
+        let line = cdp_read_line(mut child, mut client, timeout_ns)?
+        match line {
+            .Some(line) => {
+                let msg = cdp_decode_message(line)?
+                match CdpClient.feed(mut client, move msg) {
+                    .Some(_) => {
+                        fail cosmos.contracts.BrowserError.TransportClosed {
+                            detail: "unexpected cdp response while waiting for event",
+                        }
+                    }
+                    .None => continue
+                }
+            }
+            .None => {
+                fail cosmos.contracts.BrowserError.TransportClosed {
+                    detail: "cdp transport closed while waiting for event",
+                }
+            }
+        }
+    }
+}
