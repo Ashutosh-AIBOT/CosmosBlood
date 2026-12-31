@@ -1,0 +1,63 @@
+namespace cosmos.browser.modes
+
+test "read_mode has read-only permissions" {
+    let m = read_mode()
+    assert m.mode == "read"
+    assert m.can_read == true
+    assert m.can_write == false
+    assert m.can_delete == false
+    assert m.can_execute == false
+    assert read_mode_description() == "Read mode: read-only browser access, no write/delete/execute permissions."
+}
+
+test "write_mode has read+write permissions" {
+    let m = write_mode()
+    assert m.mode == "write"
+    assert m.can_read == true
+    assert m.can_write == true
+    assert m.can_delete == false
+    assert m.can_execute == false
+    assert write_mode_description() == "Write mode: read + write browser access, no delete or execute permissions."
+}
+
+test "system_mode has read+write+execute permissions" {
+    let m = system_mode()
+    assert m.mode == "system"
+    assert m.can_read == true
+    assert m.can_write == true
+    assert m.can_delete == false
+    assert m.can_execute == true
+    assert system_mode_description() == "System mode: read + write + execute, no delete. System-level operations only."
+}
+
+test "admin_mode has full permissions" {
+    let m = admin_mode()
+    assert m.mode == "admin"
+    assert m.can_read == true
+    assert m.can_write == true
+    assert m.can_delete == true
+    assert m.can_execute == true
+    assert admin_mode_description() == "Admin mode: full access - read + write + delete + execute permissions."
+}
+
+test "mode_registry returns 4 modes" {
+    let reg = mode_registry()
+    assert reg.modes.len() == 4u64
+    assert mode_count() == 4u64
+}
+
+test "is_valid_mode accepts all 4 modes" {
+    assert is_valid_mode("read") == true
+    assert is_valid_mode("write") == true
+    assert is_valid_mode("system") == true
+    assert is_valid_mode("admin") == true
+    assert is_valid_mode("invalid") == false
+}
+
+test "mode_permissions returns correct tuples" {
+    assert mode_permissions("read") == .Some((true, false, false, false))
+    assert mode_permissions("write") == .Some((true, true, false, false))
+    assert mode_permissions("system") == .Some((true, true, false, true))
+    assert mode_permissions("admin") == .Some((true, true, true, true))
+    assert mode_permissions("invalid") == .None
+}
