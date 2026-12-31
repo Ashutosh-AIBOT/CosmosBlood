@@ -1,0 +1,83 @@
+namespace cosmos.android
+
+test "adb command builder includes serial when provided" {
+    let cmd = adb_command(.Some("emulator-5554"), ["devices"])
+    assert cmd.program == "adb"
+    assert cmd.args.len() == 3u64
+    assert cmd.args[0] == "-s"
+    assert cmd.args[1] == "emulator-5554"
+    assert cmd.args[2] == "devices"
+}
+
+test "adb command builder omits serial when none" {
+    let cmd = adb_command(.None, ["shell", "ls"])
+    assert cmd.program == "adb"
+    assert cmd.args.len() == 2u64
+    assert cmd.args[0] == "shell"
+    assert cmd.args[1] == "ls"
+}
+
+test "sdkmanager command builder uses sdkmanager program" {
+    let cmd = sdkmanager_command(["--list_installed"])
+    assert cmd.program == "sdkmanager"
+    assert cmd.args.len() == 1u64
+    assert cmd.args[0] == "--list_installed"
+}
+
+test "sdk_root reads env without failing" {
+    provide { std.sys.Host } {
+        let root = sdk_root()
+        assert root.is_none() || root.is_some()
+    }
+}
+
+test "adb missing binary yields not-found result without failing" {
+    provide { std.sys.Host } {
+        let res = adb_run(.None, ["devices"])
+        assert res.tool == "adb"
+        if (res.exit_code == -1i32) {
+            assert res.stderr.contains("not found")
+        }
+    }
+}
+
+test "sdkmanager missing binary yields not-found result without failing" {
+    provide { std.sys.Host } {
+        let res = sdkmanager_run(["--list_installed"])
+        assert res.tool == "sdkmanager"
+        if (res.exit_code == -1i32) {
+            assert res.stderr.contains("not found")
+        }
+    }
+}
+
+test "android project file read/write round trip via TempDir" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-android-proj-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let proj = android_project(root.clone())
+        assert proj.root == root
+        assert proj.manifest_path.ends_with("AndroidManifest.xml")
+
+        assert !android_project_has_manifest(root.clone())
+
+        let manifest = "<manifest package=\"com.example.cosmos\" />\n"
+        write_android_manifest(proj.manifest_path.clone(), manifest.clone())?
+        let back = read_android_manifest(proj.manifest_path.clone())?
+        assert back == manifest
+
+        let gradle = "plugins { id(\"com.android.application\") }\n"
+        write_build_gradle(proj.build_gradle_path.clone(), gradle.clone())?
+        let back_gradle = read_build_gradle(proj.build_gradle_path.clone())?
+        assert back_gradle == gradle
+
+        assert android_project_has_manifest(root.clone())
+
+        write_local_properties(proj.local_properties_path.clone(), "/opt/android-sdk".clone())?
+        let props = read_local_properties(proj.local_properties_path.clone())
+        assert props.is_some()
+        assert local_properties_sdk_dir(props.unwrap_or("")) == .Some("/opt/android-sdk")
+    }
+}

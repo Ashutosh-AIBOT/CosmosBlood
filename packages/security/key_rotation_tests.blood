@@ -1,0 +1,238 @@
+namespace cosmos.security
+
+/// Deterministic TPM store for unit tests: seal = opaque text reference,
+/// unseal decodes it back, always available.
+layer TestTpmStore: TpmStore {
+    fn seal_key(key_id: std.Redacted<str>, key_material: [u8], pcr_mask: u32) -> str fails { cosmos.contracts.AppError } {
+        let hex = std.enc.hex_str(key_material)
+        let out = "tpm_sealed:"
+        out.push(key_id.expose().to_owned())
+        out.push(":")
+        out.push(hex)
+        out
+    }
+    fn unseal_key(key_id: std.Redacted<str>, sealed_hex: str) -> std.bytes.Bytes fails { cosmos.contracts.AppError } {
+        let parts = std.text.split(sealed_hex, ":")
+        if (parts.len() != 3u64 || parts[0] != "tpm_sealed" || parts[1] != key_id.expose().to_owned()) {
+            fail cosmos.contracts.AppError.new(.InternalError, "tpm_unseal_mismatch", "rotate_again")
+        }
+        let buf = [0u8; 64]
+        let n = std.enc.hex_decode(parts[2], mut buf) catch {
+            std.Malformed { .. } => fail cosmos.contracts.AppError.new(.InternalError, "tpm_unseal_bad_blob", "rotate_again")
+        }
+        let out = std.bytes.Bytes.with_capacity(n)
+        let k: u64 = 0
+        while (k < n) {
+            out.push_byte(buf[k])
+            k += 1
+        }
+        out
+    }
+    fn pcr_quote(pcr_mask: u32) -> str fails { cosmos.contracts.AppError } {
+        let out = "tpm-pcr-quote"
+        out
+    }
+    fn is_available() -> bool { true }
+}
+
+/// TPM store that refuses every operation and reports itself unavailable.
+layer TestTpmUnavailable: TpmStore {
+    fn seal_key(key_id: std.Redacted<str>, key_material: [u8], pcr_mask: u32) -> str fails { cosmos.contracts.AppError } {
+        fail cosmos.contracts.AppError.new(.InternalError, "tpm_seal_unavailable", "retry_with_tpm")
+    }
+    fn unseal_key(key_id: std.Redacted<str>, sealed_hex: str) -> std.bytes.Bytes fails { cosmos.contracts.AppError } {
+        fail cosmos.contracts.AppError.new(.InternalError, "tpm_unseal_unavailable", "retry_with_tpm")
+    }
+    fn pcr_quote(pcr_mask: u32) -> str fails { cosmos.contracts.AppError } {
+        fail cosmos.contracts.AppError.new(.InternalError, "tpm_quote_unavailable", "retry_with_tpm")
+    }
+    fn is_available() -> bool { false }
+}
+
+test "rotation schedule computes due time and grace window" {
+    let now: u64 = 1700000000000
+    let sched = new_rotation_schedule("COSMOS_API_KEY", "l8", now, 3600000)
+    assert sched.key_id == "COSMOS_API_KEY"
+    assert sched.scope_id == "l8"
+    assert sched.next_due_ms == 1700003600000
+    assert !is_rotation_due(sched, now)
+    assert is_rotation_due(sched, 1700003600000)
+    assert is_rotation_in_grace(sched, 1700003600000)
+    assert !is_rotation_in_grace(sched, 1700003600000 + ROTATION_GRACE_PERIOD_MS)
+
+    let next = schedule_next(sched, 1700003600000)
+    assert next.next_due_ms == 1700007200000
+    assert next.interval_ms == 3600000
+    assert next.max_age_ms == MAX_KEY_AGE_MS
+}
+
+test "key staleness uses max age and ignores future timestamps" {
+    let now: u64 = 1800000000000
+    assert !is_key_stale(now - 1, now)
+    assert !is_key_stale(now - MAX_KEY_AGE_MS, now)
+    assert is_key_stale(now - MAX_KEY_AGE_MS - 1, now)
+    assert !is_key_stale(now + 1000, now)
+    assert !is_key_stale(now, now)
+}
+
+test "rotate_key increments version, seals via TPM, and records history" {
+    provide { std.sys.Random.Fixed, TestTpmStore } {
+        let mgr = KeyRotationManager.new()?
+        let now: u64 = 1700000000000
+        let v1 = rotate_key(mut mgr, "COSMOS_API_KEY", now, .OnDemand, TPM_DEFAULT_PCR_MASK)?
+        assert v1 == 2u32
+        let v2 = rotate_key(mut mgr, "COSMOS_API_KEY", now + 1000, .OnDemand, TPM_DEFAULT_PCR_MASK)?
+        assert v2 == 3u32
+        assert mgr.history.len() == 2u64
+        assert mgr.history[0].version == 2u32
+        assert mgr.history[0].trigger == .OnDemand
+        assert mgr.history[0].tpm_pcr_mask == TPM_DEFAULT_PCR_MASK
+        assert mgr.history[0].rotated_at_ms == now
+        assert mgr.history[1].version == 3u32
+        assert mgr.history[1].trigger == .OnDemand
+        assert mgr.history[1].rotated_at_ms == now + 1000
+        assert KeyRotationManager.current_version(mgr, "COSMOS_API_KEY") == 3u32
+        // untouched key stays at default version
+        assert KeyRotationManager.current_version(mgr, "COSMOS_DB_PASS") == 1u32
+    }
+}
+
+test "rotate_key rejects invalid key ids without touching state" {
+    provide { std.sys.Random.Fixed, TestTpmStore } {
+        let mgr = KeyRotationManager.new()?
+        let now: u64 = 1700000000000
+        let failed = false
+        let _r = rotate_key(mut mgr, "bad key!", now, .OnDemand, TPM_DEFAULT_PCR_MASK) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .ValidationFailed
+                failed = true
+                1u32
+            }
+        }
+        assert failed
+        assert KeyRotationManager.current_version(mgr, "bad key!") == 1u32
+        assert mgr.history.len() == 0u64
+    }
+}
+
+test "tpm store seals, unseals, quotes and reports availability" {
+    provide { std.sys.Random.Fixed, TestTpmStore } {
+        let material = std.sys.Random.bytes(32) catch {
+            std.os.Errno { .. } => fail cosmos.contracts.AppError.new(.InternalError, "csprng_failed", "retry")
+        }
+        let sealed = TpmStore.seal_key(std.Redacted.new("COSMOS_TEST_KEY"), material.view_of(), TPM_DEFAULT_PCR_MASK)?
+        assert sealed.starts_with("tpm_sealed:COSMOS_TEST_KEY:")
+        let unsealed = TpmStore.unseal_key(std.Redacted.new("COSMOS_TEST_KEY"), sealed)?
+        assert std.enc.hex_str(unsealed.view_of()) == std.enc.hex_str(material.view_of())
+        let wrong = false
+        let _u = TpmStore.unseal_key(std.Redacted.new("WRONG_KEY"), sealed) catch {
+            cosmos.contracts.AppError { .. } => {
+                wrong = true
+                std.bytes.Bytes.new()
+            }
+        }
+        assert wrong
+        assert TpmStore.is_available()
+        let quote = TpmStore.pcr_quote(TPM_DEFAULT_PCR_MASK)?
+        assert quote == "tpm-pcr-quote"
+    }
+}
+
+test "rotation fails when TPM seal is unavailable" {
+    provide { std.sys.Random.Fixed, TestTpmUnavailable } {
+        let mgr = KeyRotationManager.new()?
+        let now: u64 = 1700000000000
+        let failed = false
+        let _r = rotate_key(mut mgr, "COSMOS_API_KEY", now, .OnDemand, TPM_DEFAULT_PCR_MASK) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .InternalError
+                failed = true
+                1u32
+            }
+        }
+        assert failed
+        assert !TpmStore.is_available()
+        assert KeyRotationManager.current_version(mgr, "COSMOS_API_KEY") == 1u32
+        assert mgr.history.len() == 0u64
+    }
+}
+
+test "rotate_all_cosmos_secrets rotates only COSMOS_ keys and bumps vault index" {
+    provide { std.sys.Random.Fixed, TestTpmStore } {
+        let now: u64 = 1700000000000
+        let idx = new_vault_meta_index()
+        idx.put("l8", "COSMOS_API_KEY", mask_secret_hint("key-one"), now)
+        idx.put("l8", "COSMOS_DB_PASS", mask_secret_hint("key-two"), now)
+        idx.put("l8", "GITHUB_TOKEN", mask_secret_hint("key-three"), now)
+        idx.put("l9", "COSMOS_STRIPE_KEY", mask_secret_hint("key-four"), now)
+        idx.put("l9", "lowercase-key", mask_secret_hint("key-five"), now) // invalid name, not rotated either
+
+        let mgr = KeyRotationManager.new()?
+        let results = rotate_all_cosmos_secrets(mut idx, mut mgr, now, .OnDemand, TPM_DEFAULT_PCR_MASK)?
+        assert results.len() == 3u64
+        let i: u64 = 0
+        while (i < results.len()) {
+            assert results[i].name.starts_with("COSMOS_")
+            assert results[i].old_version + 1u32 == results[i].new_version
+            assert results[i].rotated_at_ms == now
+            i += 1
+        }
+        // non-COSMOS and invalid names untouched
+        let gh_ok = false
+        let api_ok = false
+        let stripe_ok = false
+        let j: u64 = 0
+        while (j < idx.entries.len()) {
+            if (idx.entries[j].name == "GITHUB_TOKEN") {
+                assert idx.entries[j].key_version == 1u32
+                gh_ok = true
+            }
+            if (idx.entries[j].name == "COSMOS_API_KEY") {
+                assert idx.entries[j].key_version == 2u32
+                assert idx.entries[j].updated_at_ms == now
+                api_ok = true
+            }
+            if (idx.entries[j].name == "COSMOS_STRIPE_KEY") {
+                assert idx.entries[j].key_version == 2u32
+                stripe_ok = true
+            }
+            j += 1
+        }
+        assert gh_ok
+        assert api_ok
+        assert stripe_ok
+        // manager history reflects all three rotations
+        assert mgr.history.len() == 3u64
+    }
+}
+
+test "execute_due_rotations rotates only due schedules and advances them" {
+    provide { std.sys.Random.Fixed, TestTpmStore } {
+        let mgr = KeyRotationManager.new()?
+        let now: u64 = 1900000000000
+        let due = new_rotation_schedule("COSMOS_API_KEY", "l8", now, 3600000)
+        due.next_due_ms = now
+        let later = new_rotation_schedule("COSMOS_DB_PASS", "l9", now, 7200000)
+        later.next_due_ms = now + 86400000
+        mgr.add_schedule(due)
+        mgr.add_schedule(later)
+
+        let results = mgr.execute_due_rotations(now)?
+        assert results.len() == 1u64
+        assert results[0].key_id == "COSMOS_API_KEY"
+        assert results[0].scope_id == "l8"
+        assert results[0].old_version == 1u32
+        assert results[0].new_version == 2u32
+        assert KeyRotationManager.current_version(mgr, "COSMOS_API_KEY") == 2u32
+        assert KeyRotationManager.current_version(mgr, "COSMOS_DB_PASS") == 1u32
+
+        let .Some(due_after) = mgr.schedules.get_cloned_str("COSMOS_API_KEY") else {
+            fail cosmos.contracts.AppError.new(.InternalError, "schedule_missing", "test_fixture")
+        }
+        assert due_after.next_due_ms == now + 3600000
+        let .Some(later_after) = mgr.schedules.get_cloned_str("COSMOS_DB_PASS") else {
+            fail cosmos.contracts.AppError.new(.InternalError, "schedule_missing", "test_fixture")
+        }
+        assert later_after.next_due_ms == now + 86400000
+    }
+}

@@ -1,0 +1,109 @@
+namespace cosmos.mcp.stdio
+
+/// End-to-end verification that the production MCP wiring path is fully connected:
+/// new_stdio_session → handle_tools_list → handle_tools_call → handle_mcp_status,
+/// with ApprovalQueue.decide/enqueue/pending_count wired at every stage.
+test "wiring: new_stdio_session creates live session with all three components" {
+    let (cat, approvals, queue) = new_stdio_session()
+    assert cat.tools.len() == 0u64
+    assert approvals.records.len() == 0u64
+    assert queue.items.len() == 0u64
+}
+
+test "wiring: full tool call flow list→call→status with approval queue" {
+    let (cat, approvals, queue) = new_stdio_session()
+
+    // Register a hot tool so it's invocable
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "echo_tool",
+        category: "test",
+        description: "Echo test tool",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+
+    // handle_tools_list: lists tools and reports pending_approvals from queue
+    let (listed, cat2, q2) = handle_tools_list(
+        1u64,
+        move cat,
+        move queue,
+        "sess-wiring",
+        cosmos.mcp.catalog.DiscoverToolsInput {
+            query: .None,
+            category: .None,
+            offset: 0u64,
+            limit: 20u64,
+            load: false,
+        },
+    )
+    assert listed.ok
+    assert listed.result_json.clone().unwrap_or("").contains("\"pending_approvals\":0")
+
+    // handle_tools_call: enqueues a pending approval when human not verified
+    let (called, cat3, appr2, q3) = handle_tools_call(
+        2u64,
+        move cat2,
+        move approvals,
+        move q2,
+        "thread-wiring",
+        McpToolCallParams {
+            name: "echo_tool",
+            session_id: "sess-wiring",
+            target: "/tmp/wiring-test.txt",
+            human_verified: false,
+            destructive: false,
+        },
+    )
+    assert called.ok
+
+    // handle_mcp_status: reports pending count via ApprovalQueue.pending_count
+    let (status, q4) = handle_mcp_status(3u64, move q3, "sess-wiring")
+    assert status.ok
+    assert status.result_json.clone().unwrap_or("").contains("\"pending_approvals\":1")
+
+    // ApprovalQueue.decide resolves the pending approval
+    let aid = "sess-wiring::echo_tool::/tmp/wiring-test.txt"
+    let (decided, _cat4, _appr3, q5) = handle_tools_call(
+        4u64,
+        move cat3,
+        move appr2,
+        move q4,
+        "thread-wiring",
+        McpToolCallParams {
+            name: "echo_tool",
+            session_id: "sess-wiring",
+            target: "/tmp/wiring-test.txt",
+            human_verified: true,
+            destructive: false,
+            approval_id: .Some(aid.clone()),
+            approval_action: .Some(.AllowOnce),
+        },
+    )
+    assert decided.ok
+
+    // Pending count returns to 0 after decide
+    let (status2, _q6) = handle_mcp_status(5u64, move q5, "sess-wiring")
+    assert status2.ok
+    assert status2.result_json.clone().unwrap_or("").contains("\"pending_approvals\":0")
+    let _ = aid
+}
+
+test "wiring: handle_initialize returns valid server info" {
+    let init = handle_initialize(1u64)
+    assert init.ok
+    assert init.result_json.clone().unwrap_or("").contains("cosmos-mcp")
+    assert init.result_json.clone().unwrap_or("").contains("tools")
+}
+
+test "wiring: ApprovalQueue.enqueue/pending_count/decide sequence in production path" {
+    let q = cosmos.mcp.approval.new_approval_queue()
+    let item = q.enqueue("wiring-apr-1", "tenant-wiring", "scope-wiring", "thread-wiring", "test_tool", "/tmp/safe.txt", 0u64)
+    assert item.id == "wiring-apr-1"
+    assert item.status == "pending"
+    assert q.pending_count("scope-wiring") == 1u64
+
+    let decided = q.decide(.HumanUi, "wiring-apr-1", .AllowOnce, 1u64)
+    assert decided == .Applied
+    assert q.pending_count("scope-wiring") == 0u64
+}

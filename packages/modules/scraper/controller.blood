@@ -176,7 +176,7 @@ pub fn validate_target_url(url: str, allow_private: bool) -> () fails { cosmos.c
     let .Some(host) = host_from_url(trimmed) else {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_host", "provide_valid_host")
     }
-    if (!allow_private && (is_private_ipv4(host.clone()) || is_metadata_host(host.clone()) || host.starts_with("["))) {
+    if (!allow_private && (is_private_ipv4(host) || is_metadata_host(host) || host.starts_with("["))) {
         fail cosmos.contracts.AppError.new(.Forbidden, "ssrf_target_blocked", "use_public_https_origin")
     }
     ()
@@ -213,7 +213,7 @@ pub fn validate_job_status(status: str) -> () fails { cosmos.contracts.AppError 
 pub fn normalize_report(report: ScraperJobReport, now_ms: i64) -> ScraperJobReport fails { cosmos.contracts.AppError } {
     if (report.job_id.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "job_id_required", "provide_job_id") }
     if (report.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
-    validate_job_status(report.status.clone())?
+    validate_job_status(report.status)?
     let reported_at_ms = if (report.reported_at_ms <= 0) { now_ms } else { report.reported_at_ms }
     ScraperJobReport { job_id: report.job_id.trim(), site_key: report.site_key.trim(), status: report.status.trim(), items_written: report.items_written, duration_ms: report.duration_ms, reported_at_ms: reported_at_ms }
 }
@@ -243,7 +243,7 @@ pub fn state_view(state: ScraperScopeState) -> ScraperStateView {
 }
 
 pub fn upsert_owned_site(state: ScraperScopeState, site: OwnedSiteEntry, now_ms: i64) -> ScraperScopeState fails { cosmos.contracts.AppError } {
-    validate_target_url(site.url.clone(), false)?
+    validate_target_url(site.url, false)?
     if (site.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
     let out: Vec<OwnedSiteEntry> = []
     let replaced = false
@@ -255,8 +255,8 @@ pub fn upsert_owned_site(state: ScraperScopeState, site: OwnedSiteEntry, now_ms:
 }
 
 pub fn upsert_twin(state: ScraperScopeState, twin: PortalTwinEntry, now_ms: i64) -> ScraperScopeState fails { cosmos.contracts.AppError } {
-    validate_target_url(twin.source_url.clone(), false)?
-    validate_target_url(twin.twin_url.clone(), false)?
+    validate_target_url(twin.source_url, false)?
+    validate_target_url(twin.twin_url, false)?
     if (twin.site_key.trim().is_empty()) { fail cosmos.contracts.AppError.new(.ValidationFailed, "site_key_required", "provide_site_key") }
     let out: Vec<PortalTwinEntry> = []
     let replaced = false

@@ -1,0 +1,96 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cosmos-server
+  namespace: cosmos
+  labels:
+    app.kubernetes.io/name: cosmos
+    app.kubernetes.io/part-of: cosmosblood
+    app.kubernetes.io/component: server
+    app.kubernetes.io/managed-by: kustomize
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cosmos
+      app.kubernetes.io/component: server
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cosmos
+        app.kubernetes.io/part-of: cosmosblood
+        app.kubernetes.io/component: server
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+      containers:
+        - name: cosmos-server
+          image: ghcr.io/cosmosblood/cosmos-server:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+              name: http
+          envFrom:
+            - configMapRef:
+                name: cosmos-config
+            - secretRef:
+                name: cosmos-secrets
+          env:
+            - name: COSMOS_AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: cosmos-secrets
+                  key: COSMOS_AUTH_SECRET
+            - name: COSMOS_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cosmos-secrets
+                  key: COSMOS_REDIS_PASSWORD
+            - name: COSMOS_POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: cosmos-secrets
+                  key: COSMOS_POSTGRES_PASSWORD
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 1000m
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 10
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            initialDelaySeconds: 5
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            seccompProfile:
+              type: RuntimeDefault
+      volumes:
+        - name: cosmos-data
+          emptyDir: {}
+        - name: cosmos-state
+          emptyDir: {}

@@ -1,0 +1,204 @@
+namespace cosmos.modules.skills
+
+pub const SKILLS_FILE_MODE: u32 = 384u32
+pub const MAX_SKILLS_BYTES: u64 = 2097152u64
+
+@derive(Eq, Show, std.Json)
+pub struct PromotedSkillRecord {
+    pub candidate: SkillCandidate
+    pub target_layer: cosmos.contracts.LayerId
+    pub promoted_at_ms: u64
+    pub gate: PromotionGateResult
+}
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn skills_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/skills/${scope_id.trim()}"
+}
+
+pub fn candidates_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${skills_dir(state_root, scope_id)?}/candidates.jsonl"
+}
+
+pub fn promoted_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${skills_dir(state_root, scope_id)?}/promoted.jsonl"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_SKILLS_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn trim_torn_tail(raw: str) -> str {
+    if (raw.is_empty()) { return "" }
+    let n = raw.len()
+    if (raw.byte(n - 1u64) == 10u8) { return raw.clone() }
+    let last_nl: i64 = -1i64
+    for i in 0..n { if (raw.byte(i) == 10u8) { last_nl = i.to_i64() } }
+    if (last_nl < 0i64) { return "" }
+    raw[0..((last_nl + 1i64).to_u64())].clone()
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, SKILLS_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "skills_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "skills_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+}
+
+fn append_jsonl(path: str, line: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let existing = trim_torn_tail(read_bounded(path)?)
+    let next = "${existing}${line}\n"
+    if (next.len() > MAX_SKILLS_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "skills_cap_exceeded", "archive_old_records")
+    }
+    write_atomic(path, next)?
+}
+
+pub fn append_skill_candidate(
+    state_root: str,
+    scope_id: str,
+    candidate: SkillCandidate,
+) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (candidate.scope_id != scope_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_scope_forbidden", "switch_to_authorized_scope")
+    }
+    let dir = skills_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = candidates_path(state_root, scope_id)?
+    append_jsonl(path, std.json.encode<SkillCandidate>(candidate))?
+}
+
+pub fn load_skill_candidates(
+    state_root: str,
+    requester_scope_id: str,
+    scope_id: str,
+) -> Vec<SkillCandidate> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (requester_scope_id.trim() != scope_id.trim()) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_scope_forbidden", "switch_to_authorized_scope")
+    }
+    let path = candidates_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    let out: Vec<SkillCandidate> = []
+    let start: u64 = 0u64
+    let n = raw.len()
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) {
+            let line = raw[start..i].trim()
+            if (line.len() >= 2u64 && line.starts_with("{") && line.ends_with("}")) {
+                let parsed = std.json.decode<SkillCandidate>(line) catch { _ => { start = i + 1u64; continue } }
+                if (parsed.scope_id == scope_id) { out.push(parsed) }
+            }
+            start = i + 1u64
+        }
+    }
+    out
+}
+
+/// Enforces 5-gate promotion bar before writing promoted skill record.
+pub fn persist_promoted_skill(
+    state_root: str,
+    scope_id: str,
+    candidate: SkillCandidate,
+    target_layer: cosmos.contracts.LayerId,
+    promoted_at_ms: u64,
+) -> PromotionGateResult needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (candidate.scope_id != scope_id) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_scope_forbidden", "switch_to_authorized_scope")
+    }
+    let gate = evaluate_promotion_bar(candidate, target_layer)
+    if (!gate.passed) {
+        let msg = "promotion_gate_failed"
+        for r in gate.reasons { msg = "${msg}:${r}" }
+        fail cosmos.contracts.AppError {
+            code: .ValidationFailed,
+            message: msg,
+            remediation_action: "fix_candidate_and_retry",
+            retryable: false,
+            http_status: 422u16,
+            retry_after_ms: .None,
+        }
+    }
+    let dir = skills_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let rec = PromotedSkillRecord { candidate: candidate.clone(), target_layer, promoted_at_ms, gate: gate.clone() }
+    let path = promoted_path(state_root, scope_id)?
+    append_jsonl(path, std.json.encode<PromotedSkillRecord>(rec))?
+    gate
+}
+
+pub fn load_promoted_skills(
+    state_root: str,
+    requester_scope_id: str,
+    scope_id: str,
+) -> Vec<PromotedSkillRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (requester_scope_id.trim() != scope_id.trim()) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "skills_scope_forbidden", "switch_to_authorized_scope")
+    }
+    let path = promoted_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    let out: Vec<PromotedSkillRecord> = []
+    let start: u64 = 0u64
+    let n = raw.len()
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) {
+            let line = raw[start..i].trim()
+            if (line.len() >= 2u64 && line.starts_with("{") && line.ends_with("}")) {
+                let parsed = std.json.decode<PromotedSkillRecord>(line) catch { _ => { start = i + 1u64; continue } }
+                if (parsed.candidate.scope_id == scope_id) { out.push(parsed) }
+            }
+            start = i + 1u64
+        }
+    }
+    out
+}

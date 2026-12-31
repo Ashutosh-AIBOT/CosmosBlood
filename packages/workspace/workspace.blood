@@ -29,10 +29,10 @@ pub fn is_sensitive_filename(rel_path: str) -> bool {
 
 /// Joins a workspace root with a validated relative path; rejects traversal and secret files.
 pub fn resolve_safe_path(root: WorkspaceRoot, rel_path: str) -> str fails { cosmos.contracts.AppError } {
-    if (!is_safe_relative_path(rel_path.clone())) {
+    if (!is_safe_relative_path(rel_path)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_path_traversal_blocked", "use_relative_path")
     }
-    if (is_sensitive_filename(rel_path.clone())) {
+    if (is_sensitive_filename(rel_path)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_secret_file_blocked", "use_vault_api")
     }
     let base = root.root_dir.trim()
@@ -68,7 +68,7 @@ pub fn list_projects_in_scope(
 ) -> Vec<WorkspaceRoot> {
     let out: Vec<WorkspaceRoot> = []
     for p in projects {
-        if (can_access_root(p.clone(), tenant_id.clone(), scope_id.clone())) {
+        if (can_access_root(p, tenant_id, scope_id)) {
             out.push(p.clone())
         }
     }
@@ -101,7 +101,7 @@ pub fn delete_project(
     let out: Vec<WorkspaceRoot> = []
     let removed = false
     for p in projects {
-        if (p.id == project_id && can_access_root(p.clone(), tenant_id.clone(), scope_id.clone())) {
+        if (p.id == project_id && can_access_root(p, tenant_id, scope_id)) {
             removed = true
         } else {
             out.push(p.clone())

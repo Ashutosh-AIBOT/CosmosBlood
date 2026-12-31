@@ -2,15 +2,9 @@ namespace cosmos.browser
 
 pub const MAX_BLOOD_FETCH_BYTES: u64 = 8388608  // 8 MiB response cap
 
-@derive(Eq, Show)
-pub struct BloodStubSession {
-    pub info: cosmos.contracts.BrowserSessionInfo
-    pub owner_user_id: str
-    pub allowed_origins: Vec<str>
-    pub cookies: Vec<cosmos.contracts.BrowserCookie>
-    pub last_body_len: u64
-}
-
+/// The "Blood" engine is a static, no-JavaScript fetcher: it is kept around for
+/// loopback HTTP fetches where no real browser is needed. Anything that needs a
+/// DOM (screenshot, click, fill, axtree) must `switch_to_chromium`.
 pub fn blood_adapter_capabilities() -> cosmos.contracts.BrowserCapabilities {
     cosmos.contracts.BrowserCapabilities {
         engine_kind: .Blood,
@@ -44,9 +38,15 @@ pub fn blood_screenshot_unsupported() -> cosmos.contracts.ScreenshotResult fails
 
 pub fn is_loopback_http_origin(origin: str) -> bool {
     let lower = std.text.ascii_lower_str(origin.trim())
-    lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("http://[::1]")
+    let hosts = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+    for prefix in hosts {
+        if (lower == prefix) { return true }
+        if (lower.starts_with(prefix)) {
+            let next_byte = lower.byte(prefix.len())
+            if (next_byte == 58u8 || next_byte == 47u8) { return true }
+        }
+    }
+    false
 }
 
 @derive(Copy)
@@ -122,102 +122,4 @@ pub fn should_strip_auth_on_redirect(from_url: str, to_url: str) -> bool fails {
     let from_origin = extract_origin(from_url)?
     let to_origin = extract_origin(to_url)?
     from_origin != to_origin
-}
-
-pub struct BloodStubStore {
-    pub sessions: Vec<BloodStubSession> = []
-}
-
-pub fn BloodStubStore.new() -> BloodStubStore {
-    BloodStubStore {}
-}
-
-pub fn BloodStubStore.create_session(
-    mut store: BloodStubStore,
-    req: cosmos.contracts.CreateBrowserSessionReq,
-    session_id: str,
-    now_ms: i64,
-) -> cosmos.contracts.BrowserSessionInfo fails { cosmos.contracts.BrowserError } {
-    validate_session_request(req)?
-    let info = cosmos.contracts.BrowserSessionInfo {
-        session_id: session_id.clone(),
-        engine_kind: .Blood,
-        scope_id: req.scope_id.clone(),
-        current_url: "about:blank",
-        created_at_ms: now_ms,
-        last_active_ms: now_ms,
-    }
-    store.sessions.push(BloodStubSession {
-        info: info.clone(),
-        owner_user_id: req.owner_user_id.clone(),
-        allowed_origins: req.allowed_origins.clone(),
-        cookies: [],
-        last_body_len: 0,
-    })
-    info
-}
-
-pub fn BloodStubStore.set_cookie(
-    mut store: BloodStubStore,
-    session_id: str,
-    move cookie: cosmos.contracts.BrowserCookie,
-) -> bool {
-    let i: u64 = 0
-    while (i < store.sessions.len()) {
-        if (store.sessions[i].info.session_id == session_id) {
-            store.sessions[i].cookies.push(cookie)
-            return true
-        }
-        i += 1
-    }
-    false
-}
-
-pub fn BloodStubStore.dispose_scope(mut store: BloodStubStore, scope_id: str) -> u32 {
-    let kept: Vec<BloodStubSession> = []
-    let removed: u32 = 0u32
-    for s in store.sessions {
-        if (s.info.scope_id == scope_id) {
-            removed += 1u32
-        } else {
-            kept.push(s.clone())
-        }
-    }
-    store.sessions = kept
-    removed
-}
-
-pub fn BloodStubStore.dispose_scope_for_session(
-    mut store: BloodStubStore,
-    owner_user_id: str,
-    scope_id: str,
-) -> u32 {
-    let kept: Vec<BloodStubSession> = []
-    let removed: u32 = 0u32
-    for s in store.sessions {
-        if (s.info.scope_id == scope_id && s.owner_user_id == owner_user_id) {
-            removed += 1u32
-        } else {
-            kept.push(s.clone())
-        }
-    }
-    store.sessions = kept
-    removed
-}
-
-pub fn BloodStubStore.dispose_all_for_session(
-    mut store: BloodStubStore,
-    owner_user_id: str,
-) -> u32 {
-    let kept: Vec<BloodStubSession> = []
-    let removed: u32 = 0u32
-    for s in store.sessions {
-        if (s.owner_user_id == owner_user_id) {
-            removed += 1u32
-        } else {
-            kept.push(s.clone())
-        }
-    }
-    store.sessions = kept
-    removed
 }

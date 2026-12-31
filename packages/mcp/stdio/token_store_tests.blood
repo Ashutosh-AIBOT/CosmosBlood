@@ -1,0 +1,50 @@
+namespace cosmos.mcp.stdio
+
+test "token digest store persists 0600 file and reloads redacted record" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-mcp-token-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let rec = PersistedTokenDigest {
+            token_id: "tok-1",
+            tenant_id: "tenant-a",
+            card_id: "card-1",
+            scope_id: "scope-1",
+            prefix: "csm_abcd",
+            digest_hex: "0123456789abcdef",
+            mode: .View,
+            revoked: false,
+        }
+        let path = persist_token_digest(root, rec.clone())?
+        let st = std.sys.Fs.stat(path)?
+        assert (st.mode & 511u16) == 384u16
+
+        let loaded = load_token_digest(root, "tenant-a", "card-1")?
+        match loaded {
+            .Some(v) => {
+                assert v.token_id == "tok-1"
+                assert v.digest_hex == "0123456789abcdef"
+                assert v.mode == .View
+                assert !v.revoked
+            }
+            .None => assert false,
+        }
+
+        let raw = std.sys.Fs.read_text(path)?
+        assert raw.contains("digest_hex")
+        assert raw.contains("0123456789abcdef")
+        assert !raw.contains("raw_token")
+        assert !raw.contains("secret_value")
+
+        let missing = load_token_digest(root, "tenant-a", "card-missing")?
+        assert missing is .None
+    }
+}
+
+test "token store rejects unsafe path segments" {
+    let bad = match (try { token_record_path("/tmp/state", "../bad", "card")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert bad
+}

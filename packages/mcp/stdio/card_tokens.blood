@@ -94,6 +94,17 @@ pub fn CardTokenStore.revoke_card(mut s: CardTokenStore, tenant_id: str, card_id
     false
 }
 
+fn constant_time_str_eq(a: str, b: str) -> bool {
+    let diff: u8 = if (a.len() == b.len()) { 0u8 } else { 1u8 }
+    let limit = if (a.len() < b.len()) { a.len() } else { b.len() }
+    let i: u64 = 0u64
+    while (i < limit) {
+        diff = diff | (a.byte(i) ^ b.byte(i))
+        i = i + 1u64
+    }
+    diff == 0u8
+}
+
 /// Constant-time digest comparison binding caller strictly to `(tenant, card, scope)`.
 pub fn CardTokenStore.verify_digest(
     s: CardTokenStore,
@@ -108,7 +119,7 @@ pub fn CardTokenStore.verify_digest(
         if (r.tenant_id != target_tenant_id || r.card_id != target_card_id || r.scope_id != target_scope_id) {
             continue
         }
-        if (r.digest_hex.len() == presented_digest_hex.len() && r.digest_hex == presented_digest_hex) {
+        if (constant_time_str_eq(r.digest_hex, presented_digest_hex)) {
             return .Some(r.mode)
         }
     }

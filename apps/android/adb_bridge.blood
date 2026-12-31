@@ -1,0 +1,28 @@
+namespace cosmos.android
+
+/// Native Android debug bridge (adb) bindings. Linked against the host adb shared library
+/// when an Android target is available; until Blood ships an Android NDK target these
+/// declarations are type-checked only and gate the real `adb` process invocations in sdk.blood.
+extern service AdbNative {
+    fn adb_start_server() -> i32 = "cosmos_adb_start_server"
+    fn adb_kill_server() -> i32 = "cosmos_adb_kill_server"
+    fn adb_devices(serial_out: [u8]) -> i32 = "cosmos_adb_devices"
+    fn adb_shell(serial: [u8], command: [u8], out: [u8]) -> i32 = "cosmos_adb_shell"
+    fn adb_install(serial: [u8], apk_path: [u8]) -> i32 = "cosmos_adb_install"
+}
+
+/// Handle to an opened adb bridge session.
+@derive(Copy)
+pub struct AdbBridge {
+    pub server_started: bool
+}
+
+pub fn adb_bridge_open() -> AdbBridge needs { AdbNative } {
+    let rc = AdbNative.adb_start_server()
+    AdbBridge { server_started: rc == 0i32 }
+}
+
+pub fn adb_bridge_close(bridge: AdbBridge) -> bool needs { AdbNative } {
+    let _ = bridge
+    AdbNative.adb_kill_server() == 0i32
+}

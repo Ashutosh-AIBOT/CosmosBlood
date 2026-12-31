@@ -1,0 +1,60 @@
+namespace cosmos.cli
+
+pub const BACKUP_FILE_MODE: u32 = 384u32
+pub const MAX_BACKUP_BYTES: u64 = 1073741824u64
+
+fn is_absolute_dir(p: str) -> bool {
+    let s = p.trim()
+    s.len() > 0u64 && s.byte(0) == 47u8
+}
+
+fn has_traversal(p: str) -> bool {
+    let s = p.trim()
+    s.contains("..")
+}
+
+/// Safe atomic file copy backup of `data_dir/cosmos.db` to `backup_dir/cosmos.db.bak`.
+/// Rejects traversal and symlink targets, verifies non-empty source, never writes outside backup_dir.
+pub fn backup_sqlite_file(data_dir: str, backup_dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (!is_absolute_dir(data_dir.clone()) || !is_absolute_dir(backup_dir.clone())) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "dirs_must_be_absolute", "use_absolute_dirs")
+    }
+    if (has_traversal(data_dir.clone()) || has_traversal(backup_dir.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "backup_path_traversal", "remove_dotdot_segments")
+    }
+    let src = std.path.join(data_dir.clone(), "cosmos.db")
+    let dest = std.path.join(backup_dir.clone(), "cosmos.db.bak")
+    let st = std.sys.Fs.lstat(src.clone()) catch {
+        std.sys.IoError { .. } => { fail cosmos.contracts.AppError.new(.NotFound, "source_db_missing", "provide_data_dir") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "source_db_not_regular", "use_regular_db_file")
+    }
+    let dest_exists = std.sys.Fs.exists(dest.clone()) catch { std.sys.IoError { .. } => false }
+    if (dest_exists) {
+        let dst = std.sys.Fs.lstat(dest.clone()) catch {
+            std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "backup_dest_stat_failed:${p}", "check_permissions") }
+        }
+        if (dst.kind == .Symlink) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "backup_dest_is_symlink", "remove_symlink_dest")
+        }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(src.clone(), MAX_BACKUP_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "backup_read_failed:${p}", "check_permissions") }
+    }
+    if (bytes.len() == 0u64) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "source_db_empty", "provide_non_empty_db")
+    }
+    std.sys.Fs.make_dir_all(backup_dir.clone()) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "backup_dir_create_failed:${path}", "check_permissions") }
+    }
+    let af = std.sys.AtomicFile.create(dest.clone(), BACKUP_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "backup_open_failed:${p}", "check_permissions") }
+    }
+    af.write_all(bytes.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "backup_write_failed:${p}", "check_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "backup_commit_failed:${p}", "check_permissions") }
+    }
+}

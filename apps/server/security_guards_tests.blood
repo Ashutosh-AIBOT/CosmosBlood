@@ -1,0 +1,108 @@
+namespace cosmos.server
+
+test "csrf token generation is deterministic and non-empty" {
+    provide { cosmos.security.CryptoNative } {
+        let raw = "session-token-abc"
+        let a = try { csrf_token_for_raw(raw.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+        let b = try { csrf_token_for_raw(raw.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+        assert !a.is_empty()
+        assert a == b
+        assert a.len() == 64u64
+    }
+}
+
+test "csrf guard rejects missing header" {
+    provide { cosmos.security.CryptoNative } {
+        let trusted: Vec<str> = ["https://cosmos.example.com"]
+        let raw = "session-token-1"
+        let missing = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+        ], "{}")
+        let denied = guard_csrf_for_raw(missing, raw.clone())
+        assert denied is .Some(_)
+        let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert r.status == 403u16
+        assert r.body.contains("csrf_token_required")
+    }
+}
+
+test "csrf guard rejects empty and wrong tokens, accepts correct token" {
+    provide { cosmos.security.CryptoNative } {
+        let trusted: Vec<str> = ["https://cosmos.example.com"]
+        let raw = "session-token-2"
+        let csrf = try { csrf_token_for_raw(raw.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+
+        let empty_tok = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-2" },
+            HttpHeader { name: "x-cosmos-csrf", value: "" },
+        ], "{}")
+        let denied_empty = guard_csrf_for_raw(empty_tok, raw.clone())
+        assert denied_empty is .Some(_)
+        let re = denied_empty ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert re.status == 403u16
+
+        let wrong = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-2" },
+            HttpHeader { name: "x-cosmos-csrf", value: "wrong-token" },
+        ], "{}")
+        assert guard_csrf_for_raw(wrong, raw.clone()) is .Some(_)
+
+        let ok = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-2" },
+            HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() },
+        ], "{}")
+        assert guard_csrf_for_raw(ok, raw.clone()) is .None
+    }
+}
+
+test "origin guard rejects untrusted and allows trusted" {
+    let trusted: Vec<str> = ["https://cosmos.example.com"]
+
+    let bad = req("POST", "/api/v1/costs", [
+        HttpHeader { name: "origin", value: "https://evil.example" },
+    ], "{}")
+    let denied = guard_live_origin(bad, trusted.clone())
+    assert denied is .Some(_)
+    let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+    assert r.status == 403u16
+    assert r.body.contains("untrusted_origin")
+
+    let ok = req("POST", "/api/v1/costs", [
+        HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+    ], "{}")
+    assert guard_live_origin(ok, trusted.clone()) is .None
+
+    let get = req("GET", "/api/v1/costs", [
+        HttpHeader { name: "origin", value: "https://evil.example" },
+    ], "")
+    assert guard_live_origin(get, trusted.clone()) is .None
+}
+
+test "ssrf scraper blocks private loopback metadata and rfc1918 allows public https" {
+    let blocked = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://169.254.169.254/metadata" })
+    let r1 = handle_post_scraper_validate(blocked)
+    assert r1.status == 403u16
+    assert r1.body.contains("ssrf_target_blocked")
+
+    let local = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://127.0.0.1/" })
+    let r2 = handle_post_scraper_validate(local)
+    assert r2.status == 403u16
+
+    let rfc1918 = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://10.0.0.1/" })
+    let r3 = handle_post_scraper_validate(rfc1918)
+    assert r3.status == 403u16
+
+    let spoofed = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://127.0.0.1.evil.com/" })
+    let r4 = handle_post_scraper_validate(spoofed)
+    assert r4.status == 403u16
+    assert r4.body.contains("ssrf_target_blocked")
+
+    let ok = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "https://example.com/" })
+    let r5 = handle_post_scraper_validate(ok)
+    assert r5.status == 200u16
+    assert r5.body.contains("\"blocked\":false")
+}

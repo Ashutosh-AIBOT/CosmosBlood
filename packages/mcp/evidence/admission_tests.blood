@@ -7,7 +7,7 @@ test "rea delivery budget keeps small inline and spills large payloads" {
     assert small.inline_payload == "hello cosmos"
 
     let chunk = "0123456789abcdef"
-    let big = "".clone()
+    let big = ""
     for _ in 0..2100 {
         big.push(chunk)
     }

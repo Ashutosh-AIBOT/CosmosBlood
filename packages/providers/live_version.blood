@@ -1,0 +1,134 @@
+namespace cosmos.providers
+
+/// Outcome of a live `<binary> --version` probe.
+@derive(Copy, Eq, Show, std.Json)
+pub enum VersionProbeStatus {
+    Ok,
+    Outdated,
+    TimedOut,
+    SpawnFailed,
+    ParseFailed,
+    NonZeroExit,
+}
+
+/// Structured result from probing an installed CLI binary.
+@derive(Eq, Show, std.Json)
+pub struct VersionProbeResult {
+    pub cli: CliKind
+    pub binary: str
+    pub installed_version: Option<str> = .None
+    pub min_version: str
+    pub meets_minimum: bool = false
+    pub status: VersionProbeStatus
+    pub remediation: Option<str> = .None
+    pub exit_code: i32 = -1
+    pub timed_out: bool = false
+}
+
+/// Extract the first semver-like triple from arbitrary version output.
+pub fn extract_semver_from_text(raw: str) -> Option<str> {
+    let bytes = raw.trim()
+    let i: u64 = 0u64
+    while (i < bytes.len()) {
+        let b = bytes.byte(i)
+        let is_digit = b >= 48u8 && b <= 57u8
+        if (is_digit) {
+            let j = i
+            let dots: u32 = 0u32
+            while (j < bytes.len()) {
+                let c = bytes.byte(j)
+                let digit = c >= 48u8 && c <= 57u8
+                let dot = c == 46u8
+                if (digit) {
+                    j = j + 1u64
+                    continue
+                }
+                if (dot) {
+                    dots = dots + 1u32
+                    j = j + 1u64
+                    continue
+                }
+                break
+            }
+            if (dots >= 1u32 && j > i) {
+                let candidate = bytes[i..j].trim()
+                if (parse_semver_triple(candidate) is .Some(_)) {
+                    return .Some(candidate)
+                }
+            }
+            i = j
+        } else {
+            i = i + 1u64
+        }
+    }
+    .None
+}
+
+fn probe_failure(
+    cli: CliKind,
+    binary: str,
+    min_version: str,
+    status: VersionProbeStatus,
+    exit_code: i32,
+    timed_out: bool,
+) -> VersionProbeResult {
+    VersionProbeResult {
+        cli: cli,
+        binary: binary.clone(),
+        installed_version: .None,
+        min_version: min_version.clone(),
+        meets_minimum: false,
+        status: status,
+        remediation: .None,
+        exit_code: exit_code,
+        timed_out: timed_out,
+    }
+}
+
+/// Run `<resolved_binary> --version` with scrubbed env and bounded timeout.
+/// Never panics on spawn/timeout/non-zero exits; returns structured status.
+pub fn probe_cli_version(
+    cli: CliKind,
+    resolved_binary: str,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+    max_output_bytes: u64,
+) -> VersionProbeResult needs { std.sys.Process } {
+    let c = contract_for_cli(cli)
+    let min_version = c.min_version.clone()
+    let bin = resolved_binary.clone()
+    let result = try {
+        run_resolved_binary(bin.clone(), ["--version"], ".", env_entries, timeout_ns, max_output_bytes)?
+    } catch {
+        cosmos.contracts.AppError { .. } => {
+            return probe_failure(cli, bin, min_version, .SpawnFailed, -1, false)
+        }
+    }
+    if (result.timed_out) {
+        return probe_failure(cli, bin.clone(), min_version.clone(), .TimedOut, result.exit_code, true)
+    }
+    if (result.exit_code != 0) {
+        return probe_failure(cli, bin.clone(), min_version.clone(), .NonZeroExit, result.exit_code, false)
+    }
+    let raw = result.stdout_text.clone()
+    let parsed = extract_semver_from_text(raw)
+    match parsed {
+        .Some(v) => {
+            let ok = version_meets_minimum(v.clone(), min_version.clone())
+            let status = if (ok) { VersionProbeStatus.Ok } else { VersionProbeStatus.Outdated }
+            let remediation: Option<str> = if (ok) { .None } else { .Some(cli_version_remediation(cli, min_version.clone())) }
+            VersionProbeResult {
+                cli: cli,
+                binary: bin.clone(),
+                installed_version: .Some(v),
+                min_version: min_version.clone(),
+                meets_minimum: ok,
+                status: status,
+                remediation: remediation,
+                exit_code: result.exit_code,
+                timed_out: false,
+            }
+        },
+        .None => probe_failure(cli, bin, min_version, .ParseFailed, result.exit_code, false),
+    }
+}

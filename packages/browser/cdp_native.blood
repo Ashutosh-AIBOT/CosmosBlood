@@ -1,0 +1,48 @@
+namespace cosmos.browser
+
+/// Extern service bindings for the Chrome/CDP WebSocket transport.
+///
+/// The host runtime binds these symbols to a native WebSocket client connected to
+/// the Chrome DevTools endpoint discovered from the `DevToolsActivePort` file
+/// (`ws://127.0.0.1:<port>/devtools/browser/<uuid>`). The pure-Blood stdio-pipe
+/// transport in `cdp_client.blood` is used when no native binding is provided.
+extern service ChromeCdpNative {
+    fn cdp_ws_connect(endpoint: [u8]) -> u64 = "cosmos_cdp_ws_connect"
+    fn cdp_ws_send(handle: u64, frame: [u8]) -> i32 = "cosmos_cdp_ws_send"
+    fn cdp_ws_recv(handle: u64, mut out: [u8]) -> i32 = "cosmos_cdp_ws_recv"
+    fn cdp_ws_close(handle: u64) -> i32 = "cosmos_cdp_ws_close"
+}
+
+/// Open a native WebSocket CDP connection to `endpoint`. Returns a connection
+/// handle owned by the caller; close it with `cdp_ws_close_native`.
+pub fn cdp_ws_connect_native(endpoint: str) -> u64 needs { ChromeCdpNative } fails { cosmos.contracts.BrowserError } {
+    let bytes = std.bytes.of_str(endpoint)
+    let handle = ChromeCdpNative.cdp_ws_connect(bytes.view_of())
+    if (handle == 0u64) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "cdp_ws_connect_failed",
+        }
+    }
+    handle
+}
+
+/// Send one CDP text frame on the native connection.
+pub fn cdp_ws_send_native(handle: u64, frame: [u8]) -> () needs { ChromeCdpNative } fails { cosmos.contracts.BrowserError } {
+    let n = ChromeCdpNative.cdp_ws_send(handle, frame)
+    if (n < 0i32) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "cdp_ws_send_failed",
+        }
+    }
+}
+
+/// Poll the native connection for one frame (up to `out.len()` bytes). Returns
+/// the number of bytes written into `out`, or a negative code on failure.
+pub fn cdp_ws_recv_native(handle: u64, mut out: [u8]) -> i32 needs { ChromeCdpNative } {
+    ChromeCdpNative.cdp_ws_recv(handle, mut out)
+}
+
+/// Close the native connection.
+pub fn cdp_ws_close_native(handle: u64) -> () needs { ChromeCdpNative } {
+    let _n = ChromeCdpNative.cdp_ws_close(handle)
+}

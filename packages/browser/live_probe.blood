@@ -1,0 +1,118 @@
+namespace cosmos.browser
+
+/// Build a safe absolute executable path for a browser binary.
+pub fn normalize_browser_binary_path(raw: str) -> Option<str> {
+    let t = raw.trim()
+    if (t.is_empty() || !t.starts_with("/") || t.contains("\0") || t.contains("..")) {
+        return .None
+    }
+    .Some(t.clone())
+}
+
+/// Discover browser binary from explicit env value then host PATH.
+pub fn discover_browser_binary_from_env(
+    env_bin: Option<str>,
+    path_env: str,
+) -> Option<str> needs { std.sys.Fs } {
+    match env_bin {
+        .Some(v) => {
+            let normalized = normalize_browser_binary_path(v)
+            match normalized {
+                .Some(p) => {
+                    let exists = std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false }
+                    if (exists) { return .Some(p) }
+                }
+                .None => {}
+            }
+        }
+        .None => {}
+    }
+    let found = find_binary_in_path_value_browser(path_env, "chromium")
+    match found {
+        .Some(p) => return .Some(p)
+        .None => {}
+    }
+    find_binary_in_path_value_browser(path_env, "chromium-browser")
+}
+
+fn find_binary_in_path_value_browser(path_env: str, binary_name: str) -> Option<str> needs { std.sys.Fs } {
+    let bin = binary_name.trim()
+    if (bin.is_empty() || bin.contains("/") || bin.contains("\\") || bin.contains("..")) {
+        return .None
+    }
+    let dirs = std.text.split(path_env, ":")
+    for i in 0..dirs.len() {
+        let dir = dirs[i].trim()
+        if (dir.is_empty() || !dir.starts_with("/")) { continue }
+        let candidate = std.path.join(dir, bin)
+        let exists = std.sys.Fs.exists(candidate) catch { std.sys.IoError { .. } => false }
+        if (exists) { return .Some(candidate) }
+    }
+    .None
+}
+
+/// Live host probe for chromium binary availability.
+pub fn probe_host_chromium() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    let env_bin = std.sys.Env.var("COSMOS_BROWSER_BIN")
+    let path_env = std.sys.Env.var("PATH") ?? ""
+    discover_browser_binary_from_env(env_bin, path_env)
+}
+
+@derive(Eq, Show)
+pub struct BrowserProbeReport {
+    pub binary: Option<str>
+    pub devtools_port: Option<u16>
+    pub origin_ok: bool
+    pub loopback_ok: bool
+}
+
+/// Read and parse a DevToolsActivePort file from a partition dir.
+pub fn read_devtools_active_port(
+    partition_dir: str,
+) -> DevToolsEndpoint needs { std.sys.Fs } fails { cosmos.contracts.BrowserError } {
+    let path = std.path.join(partition_dir.trim(), "DevToolsActivePort")
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "devtools_active_port_read_failed:${p}:${std.sys.IoKind.message(kind)}",
+            }
+        },
+        std.Malformed { .. } => {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "devtools_active_port_not_utf8",
+            }
+        },
+    }
+    parse_devtools_active_port(raw)?
+}
+
+/// Validate loopback + origin rules for a live local browser session.
+pub fn validate_local_browser_origin(url: str) -> bool {
+    match (try { verify_post_redirect_origin(url, ["http://127.0.0.1:8420", "http://localhost:8420"])? }) {
+        .Ok(_) => true
+        .Err(_) => false
+    }
+}
+
+/// Full probe: binary detection + optional DevToolsActivePort parse + origin checks.
+pub fn run_live_browser_probe(
+    partition_dir: Option<str>,
+) -> BrowserProbeReport needs { std.sys.Fs, std.sys.Env } {
+    let bin = probe_host_chromium()
+    let port: Option<u16> = .None
+    match partition_dir {
+        .Some(dir) => {
+            port = match (try { read_devtools_active_port(dir)? }) {
+                .Ok(ep) => .Some(ep.port),
+                .Err(_) => .None,
+            }
+        }
+        .None => {}
+    }
+    BrowserProbeReport {
+        binary: bin,
+        devtools_port: port,
+        origin_ok: validate_local_browser_origin("http://127.0.0.1:8420/"),
+        loopback_ok: validate_local_browser_origin("http://localhost:8420/health"),
+    }
+}

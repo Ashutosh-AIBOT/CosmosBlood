@@ -1,0 +1,170 @@
+namespace cosmos.mcp.stdio
+
+@derive(Eq, Show, std.Json)
+pub struct JsonRpcError {
+    pub code: i64
+    pub message: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct JsonRpcResponse {
+    pub jsonrpc: str = "2.0"
+    pub id: u64
+    pub ok: bool
+    pub result_json: Option<str> = .None
+    pub error: Option<JsonRpcError> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpToolCallParams {
+    pub name: str
+    pub session_id: str = "default"
+    pub target: str = ""
+    pub human_verified: bool = false
+    pub destructive: bool = false
+    /// Optional id of a pending approval to resolve before executing (wired to ApprovalQueue.decide).
+    pub approval_id: Option<str> = .None
+    /// Decision to apply to the pending approval (wired to ApprovalQueue.decide).
+    pub approval_action: Option<cosmos.mcp.approval.ApprovalAction> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct McpListParams {
+    pub session_id: str = "default"
+    pub query: Option<str> = .None
+    pub category: Option<str> = .None
+    pub limit: u64 = 20u64
+    pub offset: u64 = 0u64
+    pub load: bool = false
+}
+
+pub fn mcp_error(id: u64, code: i64, message: str) -> JsonRpcResponse {
+    JsonRpcResponse {
+        id: id,
+        ok: false,
+        result_json: .None,
+        error: .Some(JsonRpcError { code, message: message.clone() }),
+    }
+}
+
+pub fn mcp_ok(id: u64, result_json: str) -> JsonRpcResponse {
+    JsonRpcResponse {
+        id: id,
+        ok: true,
+        result_json: .Some(result_json.clone()),
+        error: .None,
+    }
+}
+
+pub fn handle_initialize(id: u64) -> JsonRpcResponse {
+    mcp_ok(id, "{\"protocolVersion\":\"2025-03-26\",\"serverInfo\":{\"name\":\"cosmos-mcp\",\"version\":\"0.1.0\"},\"capabilities\":{\"tools\":{}}}")
+}
+
+pub fn handle_tools_list(
+    id: u64,
+    move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
+    move queue: cosmos.mcp.approval.ApprovalQueue,
+    session_id: str,
+    input: cosmos.mcp.catalog.DiscoverToolsInput,
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.approval.ApprovalQueue) {
+    let cat = catalog
+    let res = cat.discover_tools(session_id, input)
+    res.pending_approvals = queue.pending_count(session_id.clone())
+    let body = std.json.encode<cosmos.mcp.catalog.DiscoverToolsResult>(res)
+    (mcp_ok(id, body), cat, queue)
+}
+
+fn is_blocked_destructive(
+    eff: cosmos.mcp.ApprovalMode,
+    target: str,
+    destructive: bool,
+) -> bool {
+    if (!destructive) { return false }
+    cosmos.mcp.requires_human_prompt(eff, target)
+}
+
+/// Build a fresh MCP stdio session state (catalog, approval modes, approval queue).
+pub fn new_stdio_session() -> (cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, cosmos.mcp.approval.ApprovalQueue) {
+    (
+        cosmos.mcp.catalog.new_progressive_catalog(),
+        cosmos.mcp.new_approval_mode_store(),
+        cosmos.mcp.approval.new_approval_queue(),
+    )
+}
+
+pub fn handle_tools_call(
+    id: u64,
+    move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
+    move approvals: cosmos.mcp.ApprovalModeStore,
+    move queue: cosmos.mcp.approval.ApprovalQueue,
+    thread_id: str,
+    params: McpToolCallParams,
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, cosmos.mcp.approval.ApprovalQueue) {
+    let name = params.name.trim()
+    if (name.is_empty()) {
+        return (mcp_error(id, -32602i64, "tool_name_required"), catalog, approvals, queue)
+    }
+    if (!catalog.can_invoke(params.session_id.clone(), name.clone())) {
+        return (mcp_error(id, -32004i64, "tool_not_loaded"), catalog, approvals, queue)
+    }
+    let eff = approvals.effective(thread_id.clone())
+
+    // MCP tool call dispatch path: resolve an explicit approval decision via ApprovalQueue.decide.
+    match (params.approval_id.clone(), params.approval_action.clone()) {
+        (.Some(aid), .Some(action)) => {
+            match queue.decide(.HumanUi, aid.clone(), action, 1u64) {
+                .Applied => { }
+                .AlreadyResolved => { }
+                .NotFound => return (mcp_error(id, -32012i64, "approval_not_found"), catalog, approvals, queue)
+                .StaleRevision => return (mcp_error(id, -32013i64, "approval_stale_revision"), catalog, approvals, queue)
+                .AgentSenderBlocked => return (mcp_error(id, -32014i64, "agent_sender_blocked"), catalog, approvals, queue)
+                .ProtectedAlwaysForbidden => return (mcp_error(id, -32015i64, "protected_always_forbidden"), catalog, approvals, queue)
+            }
+        }
+        (.Some(_aid), .None) => { }
+        (.None, .Some(_action)) => { }
+        (.None, .None) => { }
+    }
+
+    let needs_human = cosmos.mcp.requires_human_prompt(eff.mode, params.target.clone())
+    let is_protected = cosmos.mcp.approval.is_protected_target(params.target.clone())
+
+    // Tool submission flow: when approval is required and the caller is not human-verified,
+    // enqueue a pending approval request via ApprovalQueue.enqueue instead of executing.
+    if ((needs_human || (params.destructive && is_protected)) && !params.human_verified) {
+        let aid = "${params.session_id}::${name}::${params.target}"
+        let _item = queue.enqueue(
+            aid.clone(),
+            "tenant-default",
+            params.session_id.clone(),
+            thread_id.clone(),
+            name.clone(),
+            params.target.clone(),
+            0u64,
+        )
+        let body = "{\"tool\":\"${name}\",\"status\":\"pending_approval\",\"approval_id\":\"${aid}\"}"
+        return (mcp_ok(id, body), catalog, approvals, queue)
+    }
+
+    if (is_blocked_destructive(eff.mode, params.target.clone(), params.destructive)) {
+        if (!params.human_verified) {
+            return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, queue)
+        }
+    }
+    if (params.destructive && !params.human_verified && is_protected) {
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, queue)
+    }
+    let result = "{\"tool\":\"${name}\",\"status\":\"accepted\",\"effective_mode\":\"${eff.mode}\"}"
+    (mcp_ok(id, result), catalog, approvals, queue)
+}
+
+/// MCP status endpoint: reports the pending approval count for a scope via ApprovalQueue.pending_count.
+pub fn handle_mcp_status(
+    id: u64,
+    move queue: cosmos.mcp.approval.ApprovalQueue,
+    scope_id: str,
+) -> (JsonRpcResponse, cosmos.mcp.approval.ApprovalQueue) {
+    let n = queue.pending_count(scope_id.clone())
+    let body = "{\"scope_id\":\"${scope_id}\",\"pending_approvals\":${n},\"status\":\"ok\"}"
+    (mcp_ok(id, body), queue)
+}

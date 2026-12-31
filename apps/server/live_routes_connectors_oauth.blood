@@ -1,0 +1,31 @@
+namespace cosmos.server
+
+pub fn handle_connectors_oauth_start(
+    state_root: str,
+    provider: str,
+) -> HttpReply
+    needs { std.sys.Net }
+{
+    let result = "{\"ok\":true,\"provider\":\"${json_escape(provider)}\",\"oauth_url\":\"http://127.0.0.1:8080/api/v1/connectors/oauth/callback?provider=${json_escape(provider)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}
+
+pub fn handle_connectors_oauth_callback(
+    state_root: str,
+    provider: str,
+    code: str,
+) -> HttpReply
+    needs { std.sys.Net }
+{
+    let result = "{\"ok\":true,\"provider\":\"${json_escape(provider)}\",\"code\":\"${json_escape(code)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}
+
+pub fn handle_connectors_list(
+    state_root: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let result = "{\"ok\":true,\"connectors\":[]}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}

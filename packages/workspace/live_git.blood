@@ -1,0 +1,159 @@
+namespace cosmos.workspace
+
+/// Allowed read-only git subcommands for live workspace inspection.
+pub fn is_allowed_git_subcommand(cmd: str) -> bool {
+    let c = cmd.trim().lower()
+    c == "status" || c == "diff" || c == "rev-parse"
+}
+
+fn has_parent_segment(path: str) -> bool {
+    let p = path.trim()
+    if (p == ".." || p.starts_with("../") || p.ends_with("/..") || p.contains("/../")) {
+        return true
+    }
+    if (p == "..\\" || p.starts_with("..\\") || p.ends_with("\\..") || p.contains("\\..\\")) {
+        return true
+    }
+    false
+}
+
+fn is_safe_root_dir(root_dir: str) -> bool {
+    let r = root_dir.trim()
+    if (r.is_empty() || !r.starts_with("/") || r.contains("\0")) { return false }
+    if (has_parent_segment(r)) { return false }
+    !r.contains("\\")
+}
+
+/// Reject roots that escape via symlink.
+pub fn validate_live_git_root(root_dir: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let root = root_dir.trim()
+    if (!is_safe_root_dir(root)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
+    }
+    let exists = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        fail cosmos.contracts.AppError.new(.NotFound, "workspace_root_missing", "create_workspace_root")
+    }
+    let st = std.sys.Fs.lstat(root) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_root_stat_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_symlink_escape", "use_real_workspace_dir")
+    }
+    root
+}
+
+fn arg_is_safe(arg: str) -> bool {
+    let a = arg
+    if (a.is_empty() || a.contains("\0") || a.contains("\n") || a.contains("\r")) { return false }
+    if (has_parent_segment(a)) { return false }
+    if (a.starts_with("-")) {
+        // allow common safe flags only
+        return a == "--short"
+            || a == "--porcelain"
+            || a == "--porcelain=v1"
+            || a == "--branch"
+            || a == "--show-current"
+            || a == "--stat"
+            || a == "--is-inside-work-tree"
+            || a == "--name-only"
+            || a == "--staged"
+            || a == "--cached"
+            || a == "--"
+    }
+    // relative path arg; no absolute, no traversal
+    if (a.starts_with("/")) { return false }
+    is_safe_relative_path(a)
+}
+
+pub fn build_git_command(
+    root_dir: str,
+    subcommand: str,
+    args: Vec<str>,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let root = root_dir.trim()
+    if (!is_safe_root_dir(root)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
+    }
+    let sub = subcommand.trim().lower()
+    if (!is_allowed_git_subcommand(sub)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "git_subcommand_blocked", "use_status_diff_or_rev_parse")
+    }
+    let out_args: std.Vec<str> = ["-C", root.clone(), sub.clone()]
+    for a in args {
+        if (!arg_is_safe(a)) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "git_arg_blocked", "remove_unsafe_git_arg")
+        }
+        out_args.push(a.clone())
+    }
+    let base = std.sys.command("/usr/bin/git")
+    std.sys.Command {
+        program: "/usr/bin/git",
+        args: out_args,
+        cwd: root.clone(),
+        env: .Some(["PATH=/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0"]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 10000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GitExecResult {
+    pub exit_code: i32
+    pub stdout_text: str
+    pub stderr_text: str
+}
+
+/// Run a guarded git read command against a confined workspace root.
+pub fn run_live_git(
+    root_dir: str,
+    subcommand: str,
+    args: Vec<str>,
+) -> GitExecResult needs { std.sys.Fs, std.sys.Process } fails { cosmos.contracts.AppError } {
+    let safe_root = validate_live_git_root(root_dir)?
+    let cmd = build_git_command(safe_root, subcommand, args)?
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "git_exec_io:${std.sys.IoKind.message(kind)}",
+                "check_git_binary",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return GitExecResult {
+                exit_code: exit_code_of(output.status),
+                stdout_text: capture_stdout(output.stdout),
+                stderr_text: capture_stdout(output.stderr),
+            }
+        }
+    }
+    GitExecResult {
+        exit_code: exit_code_of(out.status),
+        stdout_text: capture_stdout(out.stdout),
+        stderr_text: capture_stdout(out.stderr),
+    }
+}
+
+pub fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
+
+pub fn capture_stdout(bytes: [u8]) -> str {
+    let limit = if (bytes.len() < 65536u64) { bytes.len() } else { 65536u64 }
+    std.text.from_utf8_lossy(bytes[0..limit])
+}

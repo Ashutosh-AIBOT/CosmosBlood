@@ -17,8 +17,8 @@ test "update_app_settings validates bounds, revision, and owner isolation" {
     let base = default_app_settings("t1", "u1")
 
     let updated = update_app_settings(
-        auth.clone(),
-        base.clone(),
+        auth,
+        base,
         AppShellSettingsPatch {
             default_mode: .Some("ai"),
             settings_nav_width_px: .Some(240u16),
@@ -31,7 +31,7 @@ test "update_app_settings validates bounds, revision, and owner isolation" {
     assert updated.revision == 2
 
     let stale = match (try {
-        update_app_settings(auth.clone(), updated.clone(), AppShellSettingsPatch { expected_revision: 1 })?
+        update_app_settings(auth, updated, AppShellSettingsPatch { expected_revision: 1 })?
     }) {
         .Ok(_) => false
         .Err(e) => e.code == .Conflict
@@ -39,7 +39,7 @@ test "update_app_settings validates bounds, revision, and owner isolation" {
     assert stale
 
     let forbidden = match (try {
-        update_app_settings(other, base.clone(), AppShellSettingsPatch { expected_revision: 1 })?
+        update_app_settings(other, base, AppShellSettingsPatch { expected_revision: 1 })?
     }) {
         .Ok(_) => false
         .Err(e) => e.code == .Forbidden
@@ -47,7 +47,7 @@ test "update_app_settings validates bounds, revision, and owner isolation" {
     assert forbidden
 
     let bad_mode = match (try {
-        update_app_settings(auth.clone(), base.clone(), AppShellSettingsPatch { default_mode: .Some("settings"), expected_revision: 1 })?
+        update_app_settings(auth, base, AppShellSettingsPatch { default_mode: .Some("settings"), expected_revision: 1 })?
     }) {
         .Ok(_) => false
         .Err(e) => e.code == .ValidationFailed

@@ -44,34 +44,34 @@ test "scope purge records partial errors but keeps teardown counts" {
 test "scope purge ledger is idempotent per session/scope/epoch key" {
     let ledger = ScopePurgeLedger.new()
     let key = purge_target_key(mk_target(.ScopeSwitch, .Some("/L8/u1/L9/c1"), 10))
-    let (ledger2, first) = ledger.begin(key.clone())
-    let (ledger3, second) = ledger2.begin(key.clone())
+    let (ledger2, first) = ledger.begin(key)
+    let (ledger3, second) = ledger2.begin(key)
     assert first
     assert !second
-    let ledger4 = ledger3.finish(key.clone())
-    let (_ledger5, third) = ledger4.begin(key.clone())
+    let ledger4 = ledger3.finish(key)
+    let (_ledger5, third) = ledger4.begin(key)
     assert !third
 }
 
 test "ledger plus purge plan compose into idempotent scoped purge" {
     let ledger = ScopePurgeLedger.new()
     let target = mk_target(.ScopeSwitch, .Some("/L8/u1"), 20)
-    let key = purge_target_key(target.clone())
-    let (ledger2, first) = ledger.begin(key.clone())
+    let key = purge_target_key(target)
+    let (ledger2, first) = ledger.begin(key)
     assert first
     let report = execute_purge_plan(
-        target.clone(),
+        target,
         PurgeReaperResult.ok(3),
         PurgeReaperResult.ok(2),
         PurgeReaperResult.ok(1),
     )?
-    let ledger3 = ledger2.finish(key.clone())
+    let ledger3 = ledger2.finish(key)
     assert report.next_world_epoch == 20
     assert report.sse_streams_closed == 3
     assert report.browser_sessions_disposed == 2
     assert report.caches_cleared == 1
 
-    let (_ledger4, second) = ledger3.begin(key.clone())
+    let (_ledger4, second) = ledger3.begin(key)
     assert !second
 }
 
@@ -100,22 +100,22 @@ test "logout full-wipe target has no prior scope" {
 test "double logout is idempotent for same session epoch" {
     let ledger = ScopePurgeLedger.new()
     let target = mk_target(.Logout, .None, 33)
-    let key = purge_target_key(target.clone())
-    let (ledger2, first) = ledger.begin(key.clone())
+    let key = purge_target_key(target)
+    let (ledger2, first) = ledger.begin(key)
     assert first
     let report = execute_purge_plan(
-        target.clone(),
+        target,
         PurgeReaperResult.ok(2),
         PurgeReaperResult.ok(1),
         PurgeReaperResult.ok(2),
     )?
-    let ledger3 = ledger2.finish(key.clone())
+    let ledger3 = ledger2.finish(key)
     assert report.next_world_epoch == 33
     assert report.partial_errors.len() == 0
     assert ledger3.completed.len() == 1
     assert ledger3.in_flight.len() == 0
 
-    let (_ledger4, second) = ledger3.begin(key.clone())
+    let (_ledger4, second) = ledger3.begin(key)
     assert !second
 }
 
@@ -159,11 +159,11 @@ test "purge isolates session A from session B" {
         next_world_epoch: 40,
         reason: .Logout,
     }
-    let key_a = purge_target_key(a.clone())
-    let key_b = purge_target_key(b.clone())
+    let key_a = purge_target_key(a)
+    let key_b = purge_target_key(b)
     assert key_a != key_b
 
-    let (ledger2, first_a) = ledger.begin(key_a.clone())
+    let (ledger2, first_a) = ledger.begin(key_a)
     assert first_a
     let _report_a = execute_purge_plan(
         a,
@@ -171,11 +171,11 @@ test "purge isolates session A from session B" {
         PurgeReaperResult.ok(1),
         PurgeReaperResult.ok(2),
     )?
-    let ledger3 = ledger2.finish(key_a.clone())
+    let ledger3 = ledger2.finish(key_a)
     assert ledger3.completed.len() == 1
 
-    let (ledger4, first_b) = ledger3.begin(key_b.clone())
+    let (ledger4, first_b) = ledger3.begin(key_b)
     assert first_b
-    let ledger5 = ledger4.finish(key_b.clone())
+    let ledger5 = ledger4.finish(key_b)
     assert ledger5.completed.len() == 2
 }

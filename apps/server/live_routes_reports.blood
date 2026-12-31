@@ -1,0 +1,41 @@
+namespace cosmos.server
+
+pub fn handle_get_reports_journal(
+    state_root: str,
+    scope_id: str,
+    day: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    if (!cosmos.modules.reports.is_valid_day(day.clone())) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_day_use_yyyy_mm_dd"), set_cookie: .None }
+    }
+    let events = try {
+        cosmos.modules.reports.read_work_events(state_root, scope_id.clone(), day.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.reports.WorkEvent>>(events)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_post_reports_journal(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Random }
+{
+    let ev = std.json.decode<cosmos.modules.reports.WorkEvent>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_work_event_json"), set_cookie: .None } }
+    }
+    if (ev.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "journal_scope_forbidden"), set_cookie: .None }
+    }
+    try {
+        cosmos.modules.reports.append_work_event(state_root, ev)?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"scope_id\":\"${json_escape(scope_id)}\",\"day\":\"${json_escape(ev.day)}\"}", set_cookie: .None }
+}

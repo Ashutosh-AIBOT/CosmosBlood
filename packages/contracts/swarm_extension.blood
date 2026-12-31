@@ -8,7 +8,7 @@ pub enum SwarmUiFeatureState {
     Enabled,
 }
 
-@derive(Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json)
 pub struct SwarmUiExtensionBoundary {
     pub state: SwarmUiFeatureState = .DeferredPhase5Plus
     pub protocol_version: u32 = 1

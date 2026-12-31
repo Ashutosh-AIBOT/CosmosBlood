@@ -1,0 +1,34 @@
+services:
+  cosmos-server:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.cosmos-server
+    ports:
+      - "8080:8080"
+    env_file:
+      - deploy/systemd/cosmos.env.example
+    depends_on:
+      - postgres
+    volumes:
+      - cosmos-state:/app/.cosmos-state
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  postgres:
+    image: postgres:15
+    env_file:
+      - deploy/systemd/cosmos.env.example
+    volumes:
+      - cosmos-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cosmos -d cosmos"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+volumes:
+  cosmos-state:
+  cosmos-postgres:

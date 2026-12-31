@@ -1,0 +1,307 @@
+namespace cosmos.contracts
+
+test "AppError JSON round-trips all codes with remediation_action and message" {
+    let codes: Vec<ErrorCode> = [
+        .ValidationFailed,
+        .Unauthorized,
+        .Forbidden,
+        .NotFound,
+        .Conflict,
+        .RateLimited,
+        .UnsupportedCapability,
+        .ResourceLimitExceeded,
+        .UpstreamUnavailable,
+        .InternalError,
+    ]
+    assert codes.len() == 10
+    for code in codes {
+        let err = AppError.new(code, "contract error message", "fix_contract_call")
+        assert err.remediation_action == "fix_contract_call"
+        let encoded = std.json.encode<AppError>(err)
+        assert encoded.contains("\"remediation_action\":\"fix_contract_call\"")
+        let decoded: AppError = decode_bounded_json<AppError>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == err
+        assert decoded.code == code
+        assert decoded.message == "contract error message"
+    }
+
+    let exact = AppError.with_retry_after(
+        AppError.new(.RateLimited, "slow down", "retry_later"),
+        2500,
+    )
+    let exact_json = std.json.encode<AppError>(exact)
+    assert exact_json == "{\"code\":\"RateLimited\",\"message\":\"slow down\",\"remediation_action\":\"retry_later\",\"retryable\":true,\"http_status\":429,\"retry_after_ms\":2500}"
+    let exact_back: AppError = decode_bounded_json<AppError>(std.bytes.of_str(exact_json), DEFAULT_MAX_JSON_BYTES)?
+    assert exact_back == exact
+}
+
+test "StreamEnvelope and StreamEventKind JSON wire round-trip" {
+    assert StreamEventKind.wire_name(.TurnStarted) == "turn.started"
+    assert StreamEventKind.wire_name(.TurnTextDelta) == "turn.text_delta"
+    assert StreamEventKind.wire_name(.TurnReasoningDelta) == "turn.reasoning_delta"
+    assert StreamEventKind.wire_name(.TurnCompleted) == "turn.completed"
+    assert StreamEventKind.wire_name(.TurnInterrupted) == "turn.interrupted"
+    assert StreamEventKind.wire_name(.TaskUpdated) == "task.updated"
+    assert StreamEventKind.wire_name(.AccountLimitsUpdated) == "account.limits_updated"
+    assert StreamEventKind.wire_name(.McpApprovalRequested) == "mcp.approval_requested"
+    assert StreamEventKind.wire_name(.McpApprovalResolved) == "mcp.approval_resolved"
+    assert StreamEventKind.wire_name(.ResyncRequired) == "resync_required"
+
+    let kinds: Vec<StreamEventKind> = [
+        .TurnStarted,
+        .TurnTextDelta,
+        .TurnReasoningDelta,
+        .TurnCompleted,
+        .TurnInterrupted,
+        .TaskUpdated,
+        .AccountLimitsUpdated,
+        .McpApprovalRequested,
+        .McpApprovalResolved,
+        .ResyncRequired,
+    ]
+    assert kinds.len() == 10
+    for kind in kinds {
+        let kind_json = std.json.encode<StreamEventKind>(kind)
+        let kind_back: StreamEventKind = decode_bounded_json<StreamEventKind>(std.bytes.of_str(kind_json), DEFAULT_MAX_JSON_BYTES)?
+        assert kind_back == kind
+
+        let env = StreamEnvelope {
+            cursor: 7,
+            tenant_id: "t1",
+            scope_id: "/L8/u1",
+            root_thread_id: "r1",
+            thread_id: "th1",
+            kind,
+            payload_json: "{\"text\":\"hi\"}",
+            timestamp_ms: 1700000000000,
+        }
+        let env_json = std.json.encode<StreamEnvelope>(env)
+        let env_back: StreamEnvelope = decode_bounded_json<StreamEnvelope>(std.bytes.of_str(env_json), DEFAULT_MAX_JSON_BYTES)?
+        assert env_back == env
+        assert env_back.kind == kind
+        assert env_back.cursor == 7
+        assert env_back.timestamp_ms == 1700000000000
+    }
+
+    let text_env = StreamEnvelope {
+        cursor: 7,
+        tenant_id: "t1",
+        scope_id: "/L8/u1",
+        root_thread_id: "r1",
+        thread_id: "th1",
+        kind: .TurnTextDelta,
+        payload_json: "hi",
+        timestamp_ms: 9,
+    }
+    let text_json = std.json.encode<StreamEnvelope>(text_env)
+    assert text_json == "{\"cursor\":7,\"tenant_id\":\"t1\",\"scope_id\":\"/L8/u1\",\"root_thread_id\":\"r1\",\"thread_id\":\"th1\",\"kind\":\"TurnTextDelta\",\"payload_json\":\"hi\",\"timestamp_ms\":9}"
+}
+
+test "BrowserError BrowserCapabilities BrowserSessionInfo JSON round-trip" {
+    let caps = BrowserCapabilities {
+        engine_kind: .Blood,
+        supports_js: false,
+        supports_screenshot: true,
+        supports_dom_mutation: false,
+        supports_axtree: true,
+        supports_cookies: true,
+        supports_tls_audited: false,
+    }
+    let caps_json = std.json.encode<BrowserCapabilities>(caps)
+    assert caps_json == "{\"engine_kind\":\"Blood\",\"supports_js\":false,\"supports_screenshot\":true,\"supports_dom_mutation\":false,\"supports_axtree\":true,\"supports_cookies\":true,\"supports_tls_audited\":false}"
+    let caps_back: BrowserCapabilities = decode_bounded_json<BrowserCapabilities>(std.bytes.of_str(caps_json), DEFAULT_MAX_JSON_BYTES)?
+    assert caps_back == caps
+    assert BrowserEngineKind.as_wire(.Chromium) == "chromium"
+    assert BrowserEngineKind.as_wire(.Blood) == "blood"
+
+    let info = BrowserSessionInfo {
+        session_id: "sess-1",
+        engine_kind: .Chromium,
+        scope_id: "/L8/u1",
+        current_url: "https://example.com/",
+        created_at_ms: 1000,
+        last_active_ms: 2000,
+    }
+    let info_json = std.json.encode<BrowserSessionInfo>(info)
+    assert info_json == "{\"session_id\":\"sess-1\",\"engine_kind\":\"Chromium\",\"scope_id\":\"/L8/u1\",\"current_url\":\"https://example.com/\",\"created_at_ms\":1000,\"last_active_ms\":2000}"
+    let info_back: BrowserSessionInfo = decode_bounded_json<BrowserSessionInfo>(std.bytes.of_str(info_json), DEFAULT_MAX_JSON_BYTES)?
+    assert info_back == info
+
+    let errors: Vec<BrowserError> = [
+        BrowserError.UnsupportedCapability {
+            capability: "screenshot",
+            remediation_action: "switch_to_chromium_engine",
+        },
+        BrowserError.DisallowedOrigin {
+            url: "https://example.com/cb",
+            policy: "origin_not_in_allowlist",
+        },
+        BrowserError.SessionNotFound { session_id: "sess-1" },
+        BrowserError.TargetChanged { reason: "frame_detached" },
+        BrowserError.NavigationFailed {
+            url: "https://example.com/",
+            reason: "timeout",
+        },
+        BrowserError.ElementNotFound { selector: "#submit" },
+        BrowserError.Timeout { op: "navigate", timeout_ms: 5000 },
+        BrowserError.AdmissionLimitExceeded {
+            limit_name: "snapshot",
+            cap_bytes: 1048576,
+        },
+        BrowserError.TransportClosed { detail: "cdp closed" },
+    ]
+    assert errors.len() == 9
+    for err in errors {
+        let encoded = std.json.encode<BrowserError>(err)
+        let decoded: BrowserError = decode_bounded_json<BrowserError>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == err
+    }
+
+    let one = BrowserError.DisallowedOrigin {
+        url: "https://example.com/cb",
+        policy: "origin_not_in_allowlist",
+    }
+    let one_json = std.json.encode<BrowserError>(one)
+    assert one_json == "{\"DisallowedOrigin\":{\"url\":\"https://example.com/cb\",\"policy\":\"origin_not_in_allowlist\"}}"
+}
+
+test "decode_bounded_json rejects malformed UTF-8 truncated JSON and oversized payloads" {
+    let bad_utf8: Vec<u8> = [0xffu8, 0xfeu8]
+    let rejected_utf8 = try { decode_bounded_json<str>(bad_utf8, DEFAULT_MAX_JSON_BYTES)?; false } catch {
+        err => { err.code == .ValidationFailed && err.http_status == 400u16 }
+    }
+    assert rejected_utf8
+
+    let truncated_obj = std.bytes.of_str("{\"ok\":true,\"data\":")
+    let rejected_trunc = try { decode_bounded_json<ApiEnvelope<CardMode>>(truncated_obj, DEFAULT_MAX_JSON_BYTES)?; false } catch {
+        err => {
+            err.code == .ValidationFailed
+                && err.http_status == 400u16
+                && err.remediation_action == "fix_json_payload"
+        }
+    }
+    assert rejected_trunc
+
+    let truncated_str = std.bytes.of_str("\"unterminated")
+    let rejected_str = try { decode_bounded_json<str>(truncated_str, DEFAULT_MAX_JSON_BYTES)?; false } catch {
+        err => { err.code == .ValidationFailed && err.http_status == 400u16 }
+    }
+    assert rejected_str
+
+    let oversized = std.bytes.of_str("\"0123456789\"")
+    let rejected_big = try { decode_bounded_json<str>(oversized, 11)?; false } catch {
+        err => {
+            err.code == .ResourceLimitExceeded
+                && err.http_status == 413u16
+                && err.remediation_action == "reduce_payload_bytes"
+        }
+    }
+    assert rejected_big
+
+    let at_cap = std.bytes.of_str("\"0123456789\"")
+    let decoded: str = decode_bounded_json<str>(at_cap, 12)?
+    assert decoded == "0123456789"
+}
+
+test "LayerId and extended shared enums JSON round-trip" {
+    let layers: Vec<LayerId> = [
+        .L1, .L2, .L3, .L4, .L5, .L6,
+        .L7, .L8, .L9, .L10, .L11, .L12,
+    ]
+    assert layers.len() == 12
+    for layer in layers {
+        let encoded = std.json.encode<LayerId>(layer)
+        let decoded: LayerId = decode_bounded_json<LayerId>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == layer
+    }
+    assert layer_rank(.L1) == 1u8
+    assert layer_rank(.L12) == 12u8
+
+    let statuses: Vec<ThreadStatus> = [.New, .Working, .NeedsYou, .Idle, .Interrupted]
+    for status in statuses {
+        let encoded = std.json.encode<ThreadStatus>(status)
+        let decoded: ThreadStatus = decode_bounded_json<ThreadStatus>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == status
+    }
+
+    let modes: Vec<DeliveryMode> = [.Auto, .Steer, .Queue]
+    for mode in modes {
+        let encoded = std.json.encode<DeliveryMode>(mode)
+        let decoded: DeliveryMode = decode_bounded_json<DeliveryMode>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == mode
+    }
+
+    let outcomes: Vec<AdmissionOutcome> = [
+        .StartedTurn,
+        .SteeredActiveTurn,
+        .Enqueued,
+        .Deduplicated,
+    ]
+    for outcome in outcomes {
+        let encoded = std.json.encode<AdmissionOutcome>(outcome)
+        let decoded: AdmissionOutcome = decode_bounded_json<AdmissionOutcome>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == outcome
+    }
+
+    let states: Vec<SwarmUiFeatureState> = [.DeferredPhase5Plus, .Enabled]
+    for state in states {
+        let encoded = std.json.encode<SwarmUiFeatureState>(state)
+        let decoded: SwarmUiFeatureState = decode_bounded_json<SwarmUiFeatureState>(std.bytes.of_str(encoded), DEFAULT_MAX_JSON_BYTES)?
+        assert decoded == state
+    }
+    assert std.json.encode<SwarmUiFeatureState>(.DeferredPhase5Plus) == "\"DeferredPhase5Plus\""
+}
+
+test "workspace sidebar and query DTO JSON field parity round-trip" {
+    let summary = ThreadSummary {
+        id: "th1",
+        project_id: "p1",
+        parent_thread_id: .None,
+        forked_from_id: .Some("th0"),
+        title: "Plan",
+        status: .Working,
+        pinned: true,
+        archived: false,
+        is_default: false,
+        provider: .Some("Claude"),
+        model_id: .None,
+        connection_id: .None,
+        work_context: .None,
+        position: 3,
+        revision: 4,
+        updated_at_ms: 5000,
+    }
+    let summary_json = std.json.encode<ThreadSummary>(summary)
+    assert summary_json == "{\"id\":\"th1\",\"project_id\":\"p1\",\"parent_thread_id\":null,\"forked_from_id\":\"th0\",\"title\":\"Plan\",\"status\":\"Working\",\"pinned\":true,\"archived\":false,\"is_default\":false,\"provider\":\"Claude\",\"model_id\":null,\"connection_id\":null,\"work_context\":null,\"position\":3,\"revision\":4,\"updated_at_ms\":5000}"
+    let summary_back: ThreadSummary = decode_bounded_json<ThreadSummary>(std.bytes.of_str(summary_json), DEFAULT_MAX_JSON_BYTES)?
+    assert summary_back == summary
+
+    let project = SidebarProjectDto {
+        id: "p1",
+        title: "Cosmos",
+        card_type: "project",
+        scope_level: "L12",
+        scope_id: "/L8/u1/L9/c1/L12/p1",
+        workspace_dir: .None,
+        powers: ["read", "write"],
+        revision: 2,
+        updated_at_ms: 5000,
+    }
+    let project_json = std.json.encode<SidebarProjectDto>(project)
+    assert project_json == "{\"id\":\"p1\",\"title\":\"Cosmos\",\"card_type\":\"project\",\"scope_level\":\"L12\",\"scope_id\":\"/L8/u1/L9/c1/L12/p1\",\"workspace_dir\":null,\"powers\":[\"read\",\"write\"],\"revision\":2,\"updated_at_ms\":5000}"
+    let project_back: SidebarProjectDto = decode_bounded_json<SidebarProjectDto>(std.bytes.of_str(project_json), DEFAULT_MAX_JSON_BYTES)?
+    assert project_back == project
+
+    let admission = QueryAdmissionResponse {
+        request_id: "req-9",
+        thread_id: "th1",
+        turn_id: .Some("turn-1"),
+        queue_item_id: .None,
+        outcome: .StartedTurn,
+        revision: 6,
+    }
+    let admission_json = std.json.encode<QueryAdmissionResponse>(admission)
+    assert admission_json == "{\"request_id\":\"req-9\",\"thread_id\":\"th1\",\"turn_id\":\"turn-1\",\"queue_item_id\":null,\"outcome\":\"StartedTurn\",\"revision\":6}"
+    let admission_back: QueryAdmissionResponse = decode_bounded_json<QueryAdmissionResponse>(std.bytes.of_str(admission_json), DEFAULT_MAX_JSON_BYTES)?
+    assert admission_back == admission
+}

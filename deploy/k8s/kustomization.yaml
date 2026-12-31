@@ -1,0 +1,20 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+name: cosmos-deploy
+namespace: cosmos
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - deployment.yaml
+  - service.yaml
+
+images:
+  - name: ghcr.io/cosmosblood/cosmos-server
+    newName: ghcr.io/cosmosblood/cosmos-server
+    newTag: latest
+
+commonLabels:
+  app.kubernetes.io/name: cosmos
+  app.kubernetes.io/part-of: cosmosblood

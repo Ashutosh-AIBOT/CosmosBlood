@@ -1,0 +1,67 @@
+namespace cosmos.extensions
+
+/// Native bindings exposed by the extension host runtime to running extensions.
+extern service ExtensionHostNative {
+    fn host_register_extension(manifest_json: [u8]) -> i32 = "cosmos_extension_host_register_extension"
+    fn host_permission_granted(permission: [u8]) -> i32 = "cosmos_extension_host_permission_granted"
+    fn host_log(level: i32, message: [u8]) -> i32 = "cosmos_extension_host_log"
+    fn host_storage_get(key: [u8], mut out: [u8]) -> i32 = "cosmos_extension_host_storage_get"
+    fn host_storage_set(key: [u8], value: [u8]) -> i32 = "cosmos_extension_host_storage_set"
+}
+
+/// Register an extension manifest with the host via the native binding.
+/// Returns the host-assigned extension slot id (0 means registration failed).
+pub fn register_extension_with_host(manifest: ExtensionManifest) -> i32 needs { ExtensionHostNative } {
+    let json = std.json.encode(manifest)
+    let bytes = std.bytes.of_str(json)
+    ExtensionHostNative.host_register_extension(bytes.view_of())
+}
+
+/// Query whether the host grants a permission to the running extension.
+pub fn host_grants_permission(permission: str) -> bool needs { ExtensionHostNative } {
+    let bytes = std.bytes.of_str(permission)
+    ExtensionHostNative.host_permission_granted(bytes.view_of()) == 1i32
+}
+
+/// Log a message to the extension host at the given level.
+pub fn host_log_message(level: i32, message: str) -> () needs { ExtensionHostNative } {
+    let bytes = std.bytes.of_str(message)
+    let _ = ExtensionHostNative.host_log(level, bytes.view_of())
+}
+
+/// Read a value from extension host storage. Returns .None when the key is absent.
+pub fn host_storage_get_value(key: str) -> Option<str> needs { ExtensionHostNative } fails { cosmos.contracts.AppError } {
+    let k_bytes = std.bytes.of_str(key)
+    let out = [0u8; 4096]
+    let rc = ExtensionHostNative.host_storage_get(k_bytes.view_of(), mut out)
+    if (rc == 0i32) { return .None }
+    if (rc < 0i32) {
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "extension_host_storage_get_failed",
+            "retry_operation",
+        )
+    }
+    let n = rc.to_u64()
+    let buf = std.bytes.Bytes.with_capacity(n)
+    let i: u64 = 0u64
+    while (i < n) {
+        buf.push_byte(out[i])
+        i = i + 1u64
+    }
+    .Some(std.text.from_utf8_lossy(buf.view_of()))
+}
+
+/// Write a value to extension host storage.
+pub fn host_storage_set_value(key: str, value: str) -> () needs { ExtensionHostNative } fails { cosmos.contracts.AppError } {
+    let k_bytes = std.bytes.of_str(key)
+    let v_bytes = std.bytes.of_str(value)
+    let rc = ExtensionHostNative.host_storage_set(k_bytes.view_of(), v_bytes.view_of())
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "extension_host_storage_set_failed",
+            "retry_operation",
+        )
+    }
+}

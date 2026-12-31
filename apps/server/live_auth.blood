@@ -1,0 +1,46 @@
+namespace cosmos.server
+
+extern service ServerNative {
+    fn now_ms() -> i64 = "cosmos_server_now_ms"
+    fn bound_port(fd: i32) -> i64 = "cosmos_server_bound_port"
+}
+
+pub struct AuthResult {
+    pub status: u16
+    pub body: str
+    pub cookie: Option<str> = .None
+}
+
+fn role_str(r: cosmos.contracts.UserRole) -> str {
+    match (r) { .Owner => "Owner", .Admin => "Admin", .Member => "Member", .Viewer => "Viewer", .ExternalMcp => "ExternalMcp" }
+}
+
+fn role_from_str(s: str) -> cosmos.contracts.UserRole {
+    match (s.trim()) { "Owner" => .Owner, "Admin" => .Admin, "Member" => .Member, "ExternalMcp" => .ExternalMcp, _ => .Viewer }
+}
+
+pub fn now_ms() -> i64 needs { ServerNative } {
+    let ms = ServerNative.now_ms()
+    if (ms > 0i64) { ms } else { 1700000000001i64 }
+}
+
+fn random_hex_16() -> str needs { std.sys.Random } fails { cosmos.contracts.AppError } {
+    let bytes = std.sys.Random.bytes(16u64) catch { std.os.Errno { .. } => fail cosmos.contracts.AppError.new(.InternalError, "csprng_failed", "retry") }
+    std.enc.hex_str(bytes.view_of())
+}
+
+fn public_user_json(u: cosmos.repo.sqlite.LiveUserRow) -> str {
+    "{\"id\":\"${json_escape(u.id)}\",\"tenant_id\":\"${json_escape(u.tenant_id)}\",\"email\":\"${json_escape(u.email)}\",\"display_name\":\"${json_escape(u.display_name)}\",\"role\":\"${json_escape(u.role)}\"}"
+}
+
+pub fn csrf_token_for_raw(raw_token: str) -> str
+    needs { cosmos.security.CryptoNative }
+    fails { cosmos.contracts.AppError }
+{
+    cosmos.security.sha256_hex_live("csrf:${raw_token}")?
+}
+
+fn make_session_row(move user_id: str, move tenant_id: str, move token_hash: str, expires_at_ms: i64) -> cosmos.repo.sqlite.LiveSessionRow {
+    let id = "sess-${token_hash[0u64..12u64]}"
+    cosmos.repo.sqlite.LiveSessionRow { id, tenant_id, user_id, token_hash, expires_at_ms, revoked_at_ms: .None, world_epoch: 0i64 }
+}

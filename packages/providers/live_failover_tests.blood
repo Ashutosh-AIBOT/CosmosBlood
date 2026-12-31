@@ -1,0 +1,102 @@
+namespace cosmos.providers
+
+fn mk_acct(id: str, health: AccountHealth, priority: u32, last: Option<u64>) -> ProviderAccount {
+    ProviderAccount {
+        id: id.clone(),
+        cli: .Kilo,
+        label: id.clone(),
+        health: health,
+        accent: .Neutral,
+        priority: priority,
+        model_id: .None,
+        last_worked_at_ms: last,
+        home_path: .None,
+    }
+}
+
+test "failover skips paused needs-sign-in and breaker-tripped accounts" {
+    let accounts: Vec<ProviderAccount> = [
+        mk_acct("cur", .Ready, 1u32, .Some(10u64)),
+        mk_acct("paused", .Paused, 2u32, .Some(20u64)),
+        mk_acct("signin", .NeedsSignIn, 3u32, .Some(30u64)),
+        mk_acct("limited", .Ready, 4u32, .Some(40u64)),
+        mk_acct("ok", .Ready, 5u32, .Some(50u64)),
+    ]
+    let breaker = new_failover_breaker()
+    breaker.trip("kilo|limited", 1000u64, 60000u64, .RateLimited)
+
+    let pick = select_next_failover_account(
+        accounts,
+        .Auto,
+        .None,
+        "cur",
+        breaker,
+        1500u64,
+    )
+    let .Some(acct) = pick.account else { assert false }
+    assert acct.id == "ok"
+    assert acct.health == .Ready
+    assert pick.skipped_breaker == 1u32
+}
+
+test "failover_after_failure trips breaker on rate-limit and selects next healthy" {
+    let accounts: Vec<ProviderAccount> = [
+        mk_acct("a1", .Ready, 1u32, .Some(100u64)),
+        mk_acct("a2", .Ready, 2u32, .Some(90u64)),
+        mk_acct("a3", .Ready, 3u32, .Some(80u64)),
+    ]
+    let breaker = new_failover_breaker()
+    let failure = classify_failure(1, "too many requests", .Some(429u16), .Some("30"))
+    assert failure.kind == .RateLimited
+
+    let pick = failover_after_failure(
+        accounts.clone(),
+        .Auto,
+        .None,
+        mk_acct("a1", .Ready, 1u32, .Some(100u64)),
+        failure,
+        mut breaker,
+        1000u64,
+        60000u64,
+    )
+    let .Some(next) = pick.account else { assert false }
+    assert next.id == "a2"
+    assert !breaker.allow("kilo|a1", 1500u64)
+    assert breaker.allow("kilo|a2", 1500u64)
+
+    let auth = classify_failure(1, "unauthorized", .Some(401u16), .None)
+    let pick2 = failover_after_failure(
+        accounts,
+        .Auto,
+        .None,
+        mk_acct("a2", .Ready, 2u32, .Some(90u64)),
+        auth,
+        mut breaker,
+        2000u64,
+        60000u64,
+    )
+    let .Some(next2) = pick2.account else { assert false }
+    assert next2.id == "a3"
+    assert !breaker.allow("kilo|a2", 2500u64)
+}
+
+test "pinned mode does not fail over to other accounts" {
+    let accounts: Vec<ProviderAccount> = [
+        mk_acct("pinned", .Ready, 1u32, .Some(1u64)),
+        mk_acct("other", .Ready, 2u32, .Some(2u64)),
+    ]
+    let breaker = new_failover_breaker()
+    let failure = ClassifiedFailure { kind: .Quota, retry_after_ms: .None, permanent: true }
+    let pick = failover_after_failure(
+        accounts,
+        .Pinned,
+        .Some("pinned"),
+        mk_acct("pinned", .Ready, 1u32, .Some(1u64)),
+        failure,
+        mut breaker,
+        1000u64,
+        60000u64,
+    )
+    assert pick.account is .None
+    assert !breaker.allow("kilo|pinned", 1001u64)
+}

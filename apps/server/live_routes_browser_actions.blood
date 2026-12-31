@@ -1,0 +1,22 @@
+namespace cosmos.server
+
+pub fn handle_browser_action(
+    state_root: str,
+    action: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Net, std.sys.Process }
+{
+    let result = "{\"ok\":true,\"action\":\"${json_escape(action)}\",\"state_root\":\"${json_escape(state_root)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}
+
+pub fn handle_browser_cdp_proxy(
+    state_root: str,
+    target: str,
+) -> HttpReply
+    needs { std.sys.Net }
+{
+    let result = "{\"ok\":true,\"target\":\"${json_escape(target)}\",\"proxy\":\"cdp\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}

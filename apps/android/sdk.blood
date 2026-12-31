@@ -1,0 +1,170 @@
+namespace cosmos.android
+
+/// Structured result of running an Android SDK tool (adb / sdkmanager).
+/// Never fails: std.sys.IoError and std.sys.Nonzero are collapsed into result fields
+/// so callers can assert on exit code, stdout and stderr without try/catch.
+@derive(Eq, Show)
+pub struct SdkResult {
+    pub tool: str
+    pub exit_code: i32
+    pub stdout: str
+    pub stderr: str
+}
+
+fn sdk_command_base(program: str) -> std.sys.Command {
+    let base = std.sys.command(program.clone())
+    std.sys.Command {
+        program: program.clone(),
+        args: [],
+        cwd: base.cwd,
+        env: base.env,
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 30000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
+
+fn capture_text(bytes: [u8]) -> str {
+    let limit = if (bytes.len() < 65536u64) { bytes.len() } else { 65536u64 }
+    std.text.from_utf8_lossy(bytes[0..limit])
+}
+
+/// Resolve ANDROID_HOME / ANDROID_SDK_ROOT from the environment.
+pub fn sdk_root() -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var("ANDROID_HOME") {
+        .Some(v) => .Some(v.clone())
+        .None => std.sys.Env.var("ANDROID_SDK_ROOT")
+    }
+}
+
+/// Build an `adb` command. Optional `-s <serial>` targets a specific device/emulator.
+pub fn adb_command(serial: Option<str>, args: Vec<str>) -> std.sys.Command {
+    let base = sdk_command_base("adb".clone())
+    let full_args: std.Vec<str> = Vec.new()
+    match serial {
+        .Some(s) => {
+            full_args.push("-s".clone())
+            full_args.push(s.clone())
+        }
+        .None => (),
+    }
+    for a in args {
+        full_args.push(a.clone())
+    }
+    std.sys.Command {
+        program: "adb".clone(),
+        args: full_args,
+        cwd: base.cwd,
+        env: base.env,
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 30000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+/// Build an `sdkmanager` command.
+pub fn sdkmanager_command(args: Vec<str>) -> std.sys.Command {
+    let base = sdk_command_base("sdkmanager".clone())
+    let full_args: std.Vec<str> = Vec.new()
+    for a in args {
+        full_args.push(a.clone())
+    }
+    std.sys.Command {
+        program: "sdkmanager".clone(),
+        args: full_args,
+        cwd: base.cwd,
+        env: base.env,
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 120000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+/// Run `adb` and capture a structured result (never fails).
+pub fn adb_run(serial: Option<str>, args: Vec<str>) -> SdkResult needs { std.sys.Process } {
+    let cmd = adb_command(serial, args)
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => {
+            return SdkResult {
+                tool: "adb".clone(),
+                exit_code: -1i32,
+                stdout: "".clone(),
+                stderr: "adb binary not found".clone(),
+            }
+        }
+        std.sys.Nonzero { output } => {
+            return SdkResult {
+                tool: "adb".clone(),
+                exit_code: exit_code_of(output.status),
+                stdout: capture_text(output.stdout),
+                stderr: capture_text(output.stderr),
+            }
+        }
+    }
+    SdkResult {
+        tool: "adb".clone(),
+        exit_code: exit_code_of(out.status),
+        stdout: capture_text(out.stdout),
+        stderr: capture_text(out.stderr),
+    }
+}
+
+/// List connected devices (`adb devices`).
+pub fn adb_devices(serial: Option<str>) -> SdkResult needs { std.sys.Process } {
+    adb_run(serial, ["devices".clone()])
+}
+
+/// Install an APK (`adb install -r <apk>`).
+pub fn adb_install(serial: Option<str>, apk_path: str) -> SdkResult needs { std.sys.Process } {
+    adb_run(serial, ["-r".clone(), apk_path.clone()])
+}
+
+/// Run a shell command on a device (`adb [-s serial] shell <cmd>`).
+pub fn adb_shell(serial: Option<str>, command: str) -> SdkResult needs { std.sys.Process } {
+    adb_run(serial, ["shell".clone(), command.clone()])
+}
+
+/// Run `sdkmanager` and capture a structured result (never fails).
+pub fn sdkmanager_run(args: Vec<str>) -> SdkResult needs { std.sys.Process } {
+    let cmd = sdkmanager_command(args)
+    let out = std.sys.Process.run(cmd) catch {
+        std.sys.IoError { .. } => {
+            return SdkResult {
+                tool: "sdkmanager".clone(),
+                exit_code: -1i32,
+                stdout: "".clone(),
+                stderr: "sdkmanager binary not found".clone(),
+            }
+        }
+        std.sys.Nonzero { output } => {
+            return SdkResult {
+                tool: "sdkmanager".clone(),
+                exit_code: exit_code_of(output.status),
+                stdout: capture_text(output.stdout),
+                stderr: capture_text(output.stderr),
+            }
+        }
+    }
+    SdkResult {
+        tool: "sdkmanager".clone(),
+        exit_code: exit_code_of(out.status),
+        stdout: capture_text(out.stdout),
+        stderr: capture_text(out.stderr),
+    }
+}
+
+/// List installed SDK packages (`sdkmanager --list_installed`).
+pub fn sdkmanager_list_installed() -> SdkResult needs { std.sys.Process } {
+    sdkmanager_run(["--list_installed".clone()])
+}

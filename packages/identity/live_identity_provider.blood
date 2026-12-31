@@ -1,0 +1,225 @@
+namespace cosmos.identity
+
+pub const IDENTITY_PROVIDER_TIMEOUT_NS: u64 = 10_000_000_000u64
+pub const IDENTITY_PROVIDER_MAX_OUTPUT_BYTES: u64 = 1_048_576u64
+pub const IDENTITY_PROVIDER_BUFFER_BYTES: u64 = 8192u64
+
+/// Configuration for an external identity verification provider subprocess.
+@derive(Eq, Show)
+pub struct ExternalIdentityProvider {
+    pub program: str
+    pub args: Vec<str>
+    pub env: Vec<(str, str)>
+    pub timeout_ns: u64
+    pub max_output_bytes: u64
+}
+
+/// JSON verdict an external identity verification provider prints on stdout.
+@derive(Eq, Show, std.Json)
+pub struct IdentityProviderVerdict {
+    pub verified: bool
+    pub subject: Option<str>
+    pub level: Option<str>
+}
+
+/// Parsed result of an external identity verification call.
+@derive(Eq, Show, std.Json)
+pub struct IdentityVerificationResult {
+    pub verified: bool
+    pub subject: Option<str>
+    pub level: Option<LayerId>
+    pub exit_code: i32
+    pub timed_out: bool
+    pub error: Option<str>
+}
+
+pub fn IdentityVerificationResult.verified(
+    subject: Option<str>,
+    level: Option<LayerId>,
+    exit_code: i32,
+) -> IdentityVerificationResult {
+    IdentityVerificationResult {
+        verified: true,
+        subject: subject.clone(),
+        level,
+        exit_code,
+        timed_out: false,
+        error: .None,
+    }
+}
+
+pub fn IdentityVerificationResult.failed(
+    exit_code: i32,
+    timed_out: bool,
+    error: str,
+) -> IdentityVerificationResult {
+    IdentityVerificationResult {
+        verified: false,
+        subject: .None,
+        level: .None,
+        exit_code,
+        timed_out,
+        error: .Some(error.clone()),
+    }
+}
+
+fn layer_id_of_code(code: str) -> Option<LayerId> {
+    match code {
+        "L1" => .Some(.L1)
+        "L2" => .Some(.L2)
+        "L3" => .Some(.L3)
+        "L4" => .Some(.L4)
+        "L5" => .Some(.L5)
+        "L6" => .Some(.L6)
+        "L7" => .Some(.L7)
+        "L8" => .Some(.L8)
+        "L9" => .Some(.L9)
+        "L10" => .Some(.L10)
+        "L11" => .Some(.L11)
+        "L12" => .Some(.L12)
+        _ => .None
+    }
+}
+
+fn provider_program_ok(program: str) -> bool {
+    let p = program.trim()
+    !p.is_empty() && p.starts_with("/") && !p.contains("\0")
+}
+
+fn provider_args_ok(args: Vec<str>) -> bool {
+    for a in args {
+        if (a.contains("\0")) { return false }
+    }
+    true
+}
+
+fn provider_env_ok(entries: Vec<(str, str)>) -> bool {
+    for (k, v) in entries {
+        let key = k.trim()
+        if (key.is_empty() || key.contains("=") || key.contains("\0")) { return false }
+        if (key.contains("SECRET") || key.contains("TOKEN") || key.contains("PASSWORD")) {
+            return false
+        }
+        if (v.contains("\0")) { return false }
+    }
+    true
+}
+
+/// Build a sandboxed command for an external identity verification provider.
+/// The identity token is appended as the final argument.
+pub fn build_identity_command(
+    config: ExternalIdentityProvider,
+    token: str,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let prog = config.program.trim()
+    if (!provider_program_ok(prog)) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "identity_provider_program_invalid",
+            "pass_absolute_binary_path",
+        )
+    }
+    let args: Vec<str> = Vec.new()
+    for a in config.args {
+        if (a.contains("\0")) {
+            fail cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                "identity_provider_arg_invalid",
+                "remove_nul_from_arg",
+            )
+        }
+        args.push(a.clone())
+    }
+    args.push(token.clone())
+    if (!provider_env_ok(config.env)) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "identity_provider_env_invalid",
+            "remove_secrets_from_env",
+        )
+    }
+    let base = std.sys.command(prog)
+    let cwd = base.cwd.clone()
+    let out = base.stdout
+    let err = base.stderr
+    let env_entries: Vec<str> = Vec.new()
+    for (k, v) in config.env {
+        env_entries.push("${k}=${v}")
+    }
+    std.sys.Command {
+        program: prog,
+        args,
+        cwd,
+        env: if (env_entries.is_empty()) { .None } else { .Some(env_entries) },
+        stdout: out,
+        stderr: err,
+        timeout_ns: config.timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+fn capture_provider_text(bytes: [u8], max_bytes: u64) -> str {
+    let limit = if (bytes.len() < max_bytes) { bytes.len() } else { max_bytes }
+    let view = bytes[0..limit]
+    std.text.from_utf8_lossy(view)
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32()
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32()
+        std.sys.Exit.Unknown => -1i32
+    }
+}
+
+/// Call an external identity verification provider subprocess and parse its JSON verdict.
+/// Provider failures (nonzero exit, bad verdict) become a failed result; runtime errors
+/// (missing binary, io failure) are raised as AppError.
+pub fn verify_identity_external(
+    config: ExternalIdentityProvider,
+    token: str,
+) -> IdentityVerificationResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let max_output_bytes = config.max_output_bytes
+    let cmd = build_identity_command(config, token)?
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return IdentityVerificationResult.failed(-1, true, "identity_provider_timeout")
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "identity_provider_io:${std.sys.IoKind.message(kind)}",
+                "check_binary_and_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            let err_text = capture_provider_text(output.stderr, max_output_bytes)
+            return IdentityVerificationResult.failed(
+                exit_code_of(output.status),
+                false,
+                "identity_provider_nonzero_exit:${err_text}",
+            )
+        },
+    }
+    let exit_code = exit_code_of(out.status)
+    let text = capture_provider_text(out.stdout, config.max_output_bytes)
+    let verdict = std.json.decode<IdentityProviderVerdict>(text) catch {
+        std.json.Bad => {
+            return IdentityVerificationResult.failed(
+                exit_code,
+                false,
+                "identity_provider_verdict_decode_failed",
+            )
+        }
+    }
+    let subject = verdict.subject
+    let level = match verdict.level {
+        .Some(code) => layer_id_of_code(code)
+        .None => Option<LayerId>.None
+    }
+    IdentityVerificationResult.verified(subject, level, exit_code)
+}
+
+

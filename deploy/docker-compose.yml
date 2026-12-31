@@ -3,21 +3,71 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
+      args:
+        COSMOS_SERVER_ARTIFACT: ${COSMOS_SERVER_ARTIFACT:-bin/cosmos-server}
+        COSMOS_WEB_DIST_ARTIFACT: ${COSMOS_WEB_DIST_ARTIFACT:-frontend/dist}
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
     ports:
-      - "${COSMOS_PORT:-8080}:8080"
+      - "${COSMOS_HOST_PORT:-${COSMOS_PORT:-8080}}:${COSMOS_PORT:-8080}"
     environment:
-      COSMOS_BIND_HOST: "0.0.0.0"
-      COSMOS_PORT: "8080"
-      COSMOS_DATA_DIR: "/var/lib/cosmos/data"
-      COSMOS_STATE_ROOT: "/var/lib/cosmos/state"
-      COSMOS_DOCS_DIR: "/srv/cosmos/docs"
-      COSMOS_WEB_DIST: "/srv/cosmos/web"
+      COSMOS_BIND_HOST: "${COSMOS_BIND_HOST:-0.0.0.0}"
+      COSMOS_PORT: "${COSMOS_PORT:-8080}"
+      COSMOS_DATA_DIR: "${COSMOS_DATA_DIR:-/var/lib/cosmos/data}"
+      COSMOS_STATE_ROOT: "${COSMOS_STATE_ROOT:-/var/lib/cosmos/state}"
+      COSMOS_DOCS_DIR: "${COSMOS_DOCS_DIR:-/srv/cosmos/docs}"
+      COSMOS_WEB_DIST: "${COSMOS_WEB_DIST:-/srv/cosmos/web}"
       COSMOS_DB_DRIVER: "${COSMOS_DB_DRIVER:-sqlite}"
+      COSMOS_DB_URL: "${COSMOS_DB_URL:-}"
+      COSMOS_PUBLIC_ORIGIN: "${COSMOS_PUBLIC_ORIGIN:-http://127.0.0.1:8080}"
+      COSMOS_REQUIRE_AUTH: "${COSMOS_REQUIRE_AUTH:-false}"
+      COSMOS_REDIS_URL: "${COSMOS_REDIS_URL:-redis://:${COSMOS_REDIS_PASSWORD}@redis:6379/0}"
+      COSMOS_CACHE_ENABLED: "${COSMOS_CACHE_ENABLED:-true}"
+      COSMOS_AUTH_SECRET: "${COSMOS_AUTH_SECRET:?Set COSMOS_AUTH_SECRET}"
     volumes:
       - cosmos-data:/var/lib/cosmos/data
       - cosmos-state:/var/lib/cosmos/state
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start-period: 10s
+      retries: 3
+
+  postgres:
+    profiles: ["postgres"]
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: "${COSMOS_POSTGRES_DB:-cosmos}"
+      POSTGRES_USER: "${COSMOS_POSTGRES_USER:-cosmos}"
+      POSTGRES_PASSWORD: "${COSMOS_POSTGRES_PASSWORD:?Set COSMOS_POSTGRES_PASSWORD when using the postgres profile}"
+    volumes:
+      - cosmos-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["sh", "-c", "redis-server --save \"\" --appendonly no --requirepass \"${REDIS_PASSWORD}\""]
+    environment:
+      REDIS_PASSWORD: "${COSMOS_REDIS_PASSWORD:?Set COSMOS_REDIS_PASSWORD}"
+    volumes:
+      - cosmos-redis:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "$$REDIS_PASSWORD", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
 volumes:
   cosmos-data:
   cosmos-state:
+  cosmos-postgres:
+  cosmos-redis:

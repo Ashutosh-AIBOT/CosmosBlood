@@ -1,0 +1,49 @@
+namespace cosmos.modules.skills
+
+fn sample() -> SkillCandidate {
+    SkillCandidate {
+        id: "cand-1",
+        scope_id: "scope-a",
+        origin_card_id: "card-1",
+        cue: "when deploy fails with timeout",
+        lesson: "check upstream health before retrying deploy",
+        evidence: "runbook#deploy-timeout",
+        trajectory_closed: true,
+        fell_back: false,
+        verified_runs: 2u32,
+        closed_trajectories: 3u32,
+        child_card_ids: ["c-a", "c-b"],
+        domain_general: true,
+        contains_private_person_data: false,
+    }
+}
+
+test "live skills vault persists candidates and promoted only after gate pass" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-skills-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let cand = sample()
+        append_skill_candidate(root, "scope-a", cand)?
+        let loaded = load_skill_candidates(root, "scope-a", "scope-a")?
+        assert loaded.len() == 1
+        assert loaded[0].id == "cand-1"
+
+        let gate = persist_promoted_skill(root, "scope-a", cand, .L11, 1000u64)?
+        assert gate.passed
+        let promoted = load_promoted_skills(root, "scope-a", "scope-a")?
+        assert promoted.len() == 1
+        assert promoted[0].candidate.id == "cand-1"
+
+        let bad = sample()
+        bad.cue = "tiny"
+        bad.trajectory_closed = false
+        let rejected = match (try { persist_promoted_skill(root, "scope-a", bad, .L11, 2000u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert rejected
+        let promoted2 = load_promoted_skills(root, "scope-a", "scope-a")?
+        assert promoted2.len() == 1
+    }
+}

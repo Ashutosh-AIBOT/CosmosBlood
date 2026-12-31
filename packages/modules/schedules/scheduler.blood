@@ -32,7 +32,13 @@ pub fn has_dependency_cycle(edges: Vec<ScheduleEdge>, start_id: str) -> bool {
     let stack: Vec<str> = [start_id.clone()]
     let visited: Vec<str> = []
     while (stack.len() > 0u64) {
-        let cur = try { stack.pop()? } catch { _ => break }
+        let last_idx = stack.len() - 1u64
+        let cur = stack[last_idx].clone()
+        let next_stack: Vec<str> = []
+        for s in 0..last_idx {
+            next_stack.push(stack[s].clone())
+        }
+        stack = next_stack
         if (cur == start_id && visited.len() > 0u64) {
             return true
         }

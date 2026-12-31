@@ -1,0 +1,124 @@
+namespace cosmos.server
+
+/// Extended dispatch for new routes (Wave C). Returns `.None` if no route matches.
+pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> Option<HttpReply>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let m = req.method.trim().upper()
+    let p = req.path.trim()
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    if (m == "GET") {
+        if (p == "/api/v1/projects") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_projects_list(state_root, scope_id))
+        }
+        if (p.starts_with("/api/v1/projects/")) {
+            let project_id = p["/api/v1/projects/".len()..p.len()]
+            return .Some(handle_projects_get(state_root, project_id))
+        }
+        if (p == "/api/v1/cards") {
+            let project_id = query_param(req.query, "project_id") ?? ""
+            return .Some(handle_cards_list(state_root, project_id))
+        }
+        if (p.starts_with("/api/v1/cards/")) {
+            let card_id = p["/api/v1/cards/".len()..p.len()]
+            return .Some(handle_cards_get(state_root, card_id))
+        }
+        if (p == "/api/v1/chat/threads") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_chat_threads_list(state_root, scope_id))
+        }
+        if (p.starts_with("/api/v1/chat/threads/")) {
+            let thread_id = p["/api/v1/chat/threads/".len()..p.len()]
+            return .Some(handle_chat_threads_get(state_root, thread_id))
+        }
+        if (p.starts_with("/api/v1/chat/sse/")) {
+            let thread_id = p["/api/v1/chat/sse/".len()..p.len()]
+            return .Some(handle_sse_chat_delta(state_root, thread_id))
+        }
+        if (p == "/api/v1/teams") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_teams_list(state_root, scope_id))
+        }
+        if (p.starts_with("/api/v1/teams/")) {
+            let team_id = p["/api/v1/teams/".len()..p.len()]
+            return .Some(handle_teams_get(state_root, team_id))
+        }
+        if (p == "/api/v1/admin/overview") {
+            return .Some(handle_admin_overview(state_root))
+        }
+        if (p == "/api/v1/mcp/approvals") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_mcp_approvals_list(state_root, scope_id))
+        }
+        if (p.starts_with("/api/v1/mcp/approvals/")) {
+            let approval_id = p["/api/v1/mcp/approvals/".len()..p.len()]
+            return .Some(handle_mcp_approvals_list(state_root, approval_id))
+        }
+        if (p.starts_with("/api/v1/browser/action/")) {
+            let action = p["/api/v1/browser/action/".len()..p.len()]
+            return .Some(handle_browser_action(state_root, action, req.body.clone()))
+        }
+        if (p.starts_with("/api/v1/browser/cdp/")) {
+            let target = p["/api/v1/browser/cdp/".len()..p.len()]
+            return .Some(handle_browser_cdp_proxy(state_root, target))
+        }
+        if (p == "/api/v1/workspace/pty") {
+            let command = query_param(req.query, "command") ?? ""
+            return .Some(handle_workspace_pty(state_root, command))
+        }
+        if (p == "/api/v1/workspace/pty/resize") {
+            let rows = std.num.parse_u64(query_param(req.query, "rows") ?? "24") ?? 24u64
+            let cols = std.num.parse_u64(query_param(req.query, "cols") ?? "80") ?? 80u64
+            return .Some(handle_workspace_pty_resize(state_root, rows, cols))
+        }
+        if (p == "/api/v1/connectors") {
+            return .Some(handle_connectors_list(state_root))
+        }
+        if (p.starts_with("/api/v1/connectors/oauth/start/")) {
+            let provider = p["/api/v1/connectors/oauth/start/".len()..p.len()]
+            return .Some(handle_connectors_oauth_start(state_root, provider))
+        }
+        if (p.starts_with("/api/v1/connectors/oauth/callback/")) {
+            let parts = p["/api/v1/connectors/oauth/callback/".len()..p.len()]
+            let slash_idx = parts.find("/") ?? parts.len()
+            if (slash_idx < parts.len()) {
+                let provider = parts[0..slash_idx]
+                let code = parts[slash_idx + 1..parts.len()]
+                return .Some(handle_connectors_oauth_callback(state_root, provider, code))
+            }
+            return .Some(handle_connectors_oauth_start(state_root, parts))
+        }
+        return .None
+    }
+    if (m == "POST") {
+        if (guard_live_origin(req, [std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"]) is .Some(reply)) { return .Some(reply) }
+        if (p == "/api/v1/projects") {
+            return .Some(handle_projects_create(state_root, req.body.clone()))
+        }
+        if (p == "/api/v1/cards") {
+            return .Some(handle_cards_create(state_root, req.body.clone()))
+        }
+        if (p == "/api/v1/chat/threads") {
+            return .Some(handle_chat_threads_create(state_root, req.body.clone()))
+        }
+        if (p == "/api/v1/teams/invite") {
+            return .Some(handle_teams_invite(state_root, req.body.clone()))
+        }
+        if (p == "/api/v1/mcp/approvals") {
+            let approval_id = parse_json_string_field(req.body, "approval_id") ?? ""
+            return .Some(handle_mcp_approvals_approve(state_root, approval_id, req.body.clone()))
+        }
+        if (p == "/api/v1/browser/action") {
+            let action = parse_json_string_field(req.body, "action") ?? ""
+            return .Some(handle_browser_action(state_root, action, req.body.clone()))
+        }
+        if (p == "/api/v1/workspace/pty") {
+            let command = parse_json_string_field(req.body, "command") ?? ""
+            return .Some(handle_workspace_pty(state_root, command))
+        }
+        return .None
+    }
+    .None
+}

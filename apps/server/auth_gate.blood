@@ -1,0 +1,108 @@
+namespace cosmos.server
+
+/// Parse a named cookie value from an HTTP `Cookie` header without allocation leakage.
+pub fn extract_cookie_value(cookie_hdr: str, name: str) -> Option<str> {
+    let target = name.trim()
+    if (target.is_empty() || cookie_hdr.trim().is_empty()) {
+        return .None
+    }
+    let parts = std.text.split(cookie_hdr, ";")
+    for i in 0..parts.len() {
+        let seg = parts[i].trim()
+        let eq = try {
+            std.text.find(seg, "=")?
+        } catch {
+            std.NotFound {} => continue,
+        }
+        let k = seg[0u64..eq].trim()
+        if (k == target) {
+            let v = seg[(eq + 1u64)..seg.len()].trim()
+            if (v.is_empty()) { return .None }
+            return .Some(v.clone())
+        }
+    }
+    .None
+}
+
+/// Return true for routes that do not require an authenticated session cookie.
+pub fn is_public_route(method: str, path: str) -> bool {
+    let m = method.trim().upper()
+    let p = path.trim()
+    if (m == "OPTIONS") { return true }
+    if (p == "/" || p == "/index.html" || p == "/settings") { return true }
+    if (p == "/health" || p == "/api/v1/health") { return true }
+    if (p == "/api/v1/auth/status" || p == "/api/v1/auth/login" || p == "/api/v1/auth/register") {
+        return true
+    }
+    false
+}
+
+/// Return true if HTTP method can mutate server state and requires Origin/CSRF checks.
+pub fn is_mutating_method(method: str) -> bool {
+    let m = method.trim().upper()
+    m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE"
+}
+
+/// Enforce Origin, CSRF, and session cookie presence on incoming HTTP requests.
+/// Returns `Some(HttpReply)` when rejected, or `None` when allowed to proceed.
+pub fn evaluate_request_guard(
+    req: HttpRequest,
+    trusted_origins: [str],
+    require_auth: bool,
+) -> Option<HttpReply> {
+    if (is_mutating_method(req.method)) {
+        if (header_value(req, "origin") is .Some(orig)) {
+            let origin_ok = try {
+                cosmos.security.check_ws_origin(.Some(orig), trusted_origins, false)?
+                true
+            } catch {
+                cosmos.contracts.AppError { .. } => false,
+            }
+            if (!origin_ok) {
+                return .Some(HttpReply {
+                    status: 403u16,
+                    content_type: "application/json",
+                    body: "{\"error\":\"untrusted_origin\"}",
+                })
+            }
+        }
+    }
+    if (is_public_route(req.method, req.path)) {
+        return .None
+    }
+    if (!require_auth) {
+        return .None
+    }
+    let cookie_hdr = header_value(req, "cookie") ?? ""
+    if (extract_cookie_value(cookie_hdr, "cosmos_session") is .None) {
+        let err = cosmos.security.build_401_error(.SessionMissing)
+        return .Some(HttpReply {
+            status: 401u16,
+            content_type: "application/json",
+            body: "{\"error\":\"${err.message}\",\"remediation\":\"${err.remediation_action}\"}",
+        })
+    }
+    if (is_mutating_method(req.method)) {
+        match header_value(req, "x-cosmos-csrf") {
+            .None => return .Some(HttpReply {
+                status: 403u16,
+                content_type: "application/json",
+                body: "{\"error\":\"csrf_token_required\"}",
+            }),
+            .Some(tok) => if (tok.trim().is_empty()) {
+                return .Some(HttpReply {
+                    status: 403u16,
+                    content_type: "application/json",
+                    body: "{\"error\":\"csrf_token_required\"}",
+                })
+            },
+        }
+    }
+    .None
+}
+
+/// Build an honest unauthenticated `/api/v1/auth/status` payload (never auto-login).
+pub fn auth_status_json(existing_user_count: u64, open_registration: bool) -> str {
+    let status = cosmos.security.build_auth_status(existing_user_count, open_registration, .None, .None)
+    "{\"initialized\":${status.initialized},\"registration_open\":${status.registration_open},\"authenticated\":${status.authenticated}}"
+}

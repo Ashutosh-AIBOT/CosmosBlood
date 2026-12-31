@@ -1,0 +1,90 @@
+namespace cosmos.modules.notifications
+
+test "live notification store round-trips and enforces quiet focus suppression" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-notifs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let prefs = NotificationPrefs {
+            sound_enabled: true,
+            sound_volume: 80u8,
+            os_notifications: true,
+            phone_delivery: .QuietHours,
+            quiet_start_minute: 1320u16,
+            quiet_end_minute: 420u16,
+        }
+        let noon_ms: u64 = 12u64 * 60u64 * 60000u64
+        let midnight_ms: u64 = 30u64 * 60000u64
+
+        let delivered = enqueue_notification(
+            root,
+            "tenant-a",
+            "scope-a",
+            "n1",
+            "Build done",
+            "ok",
+            .Normal,
+            prefs.clone(),
+            noon_ms,
+            false,
+        )?
+        assert delivered.delivered
+        assert delivered.suppressed_reason is .None
+
+        let suppressed = enqueue_notification(
+            root,
+            "tenant-a",
+            "scope-a",
+            "n2",
+            "Night ping",
+            "quiet",
+            .Normal,
+            prefs,
+            midnight_ms,
+            false,
+        )?
+        assert !suppressed.delivered
+        assert suppressed.suppressed_reason == .Some("quiet_hours_or_off")
+
+        let rows = read_notifications(root, "scope-a", "scope-a")?
+        assert rows.len() == 2u64
+        assert rows[0].notif_id == "n1"
+        assert rows[1].notif_id == "n2"
+        assert rows[1].delivered == false
+    }
+}
+
+test "live notification store refuses cross-scope read" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-notifs-scope-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let prefs = NotificationPrefs {
+            sound_enabled: true,
+            sound_volume: 50u8,
+            os_notifications: true,
+            phone_delivery: .Instant,
+            quiet_start_minute: 0u16,
+            quiet_end_minute: 0u16,
+        }
+        let _ = enqueue_notification(
+            root,
+            "tenant-a",
+            "scope-a",
+            "n1",
+            "hi",
+            "body",
+            .Normal,
+            prefs,
+            1000u64,
+            false,
+        )?
+
+        let denied = match (try { read_notifications(root, "scope-b", "scope-a")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}

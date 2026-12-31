@@ -28,24 +28,24 @@ test "create and list pairing enforces owner and scope isolation" {
     let other_scope = mk_auth("t1", "u1", "s2", .Member)
     let admin = mk_auth("t1", "u-admin", "s9", .Admin)
 
-    let (row, created) = create_bridge_pairing(owner.clone(), "br-1", " Laptop ", "a1b2c3d4", "hash-ok", 1000)?
+    let (row, created) = create_bridge_pairing(owner, "br-1", " Laptop ", "a1b2c3d4", "hash-ok", 1000)?
     assert created.pair_code == "A1B2C3D4"
     assert created.expires_at_ms == 1000 + BRIDGE_PAIR_TTL_MS
     assert row.label == "Laptop"
     assert row.status == .Pending
 
     let rows: Vec<BridgeSessionRecord> = [row]
-    assert list_bridge_pairings(owner, rows.clone(), false).len() == 1
-    assert list_bridge_pairings(other_user, rows.clone(), false).len() == 0
-    assert list_bridge_pairings(other_scope, rows.clone(), false).len() == 0
+    assert list_bridge_pairings(owner, rows, false).len() == 1
+    assert list_bridge_pairings(other_user, rows, false).len() == 0
+    assert list_bridge_pairings(other_scope, rows, false).len() == 0
     assert list_bridge_pairings(admin, rows, true).len() == 1
 }
 
 test "activate pairing verifies hash, clears secret, and blocks replay" {
     let owner = mk_auth("t1", "u1", "s1", .Member)
-    let (row, _) = create_bridge_pairing(owner.clone(), "br-2", "Work", "DEADBEEF", "hash-abc", 1000)?
+    let (row, _) = create_bridge_pairing(owner, "br-2", "Work", "DEADBEEF", "hash-abc", 1000)?
 
-    let (active, resp) = activate_bridge_pairing(owner.clone(), row, "hash-abc", "tok-1", 5000)?
+    let (active, resp) = activate_bridge_pairing(owner, row, "hash-abc", "tok-1", 5000)?
     assert active.status == .Active
     assert active.pair_code_hash == ""
     assert resp.status == .Active
@@ -61,9 +61,9 @@ test "activate pairing verifies hash, clears secret, and blocks replay" {
 test "activate pairing rejects expired code with 410 and cross-user with 403" {
     let owner = mk_auth("t1", "u1", "s1", .Member)
     let attacker = mk_auth("t1", "u2", "s1", .Member)
-    let (row, _) = create_bridge_pairing(owner.clone(), "br-3", "Home", "0123ABCD", "hash-xyz", 1000)?
+    let (row, _) = create_bridge_pairing(owner, "br-3", "Home", "0123ABCD", "hash-xyz", 1000)?
 
-    let expired = match (try { activate_bridge_pairing(owner, row.clone(), "hash-xyz", "tok", 1000 + BRIDGE_PAIR_TTL_MS)? }) {
+    let expired = match (try { activate_bridge_pairing(owner, row, "hash-xyz", "tok", 1000 + BRIDGE_PAIR_TTL_MS)? }) {
         .Ok(_) => false
         .Err(err) => err.code == .Conflict && err.message == "bridge_pairing_expired"
     }
@@ -80,9 +80,9 @@ test "revoke pairing allows owner or admin and blocks other user" {
     let owner = mk_auth("t1", "u1", "s1", .Member)
     let other = mk_auth("t1", "u2", "s1", .Member)
     let admin = mk_auth("t1", "u-admin", "s1", .Admin)
-    let (row, _) = create_bridge_pairing(owner.clone(), "br-4", "Desk", "CAFEBABE", "hash-r", 1000)?
+    let (row, _) = create_bridge_pairing(owner, "br-4", "Desk", "CAFEBABE", "hash-r", 1000)?
 
-    let denied = match (try { revoke_bridge_pairing(other, row.clone())? }) {
+    let denied = match (try { revoke_bridge_pairing(other, row)? }) {
         .Ok(_) => false
         .Err(err) => err.code == .Forbidden
     }

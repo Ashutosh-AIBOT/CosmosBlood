@@ -1,0 +1,133 @@
+namespace cosmos.config
+
+/// Name of the active (un-rotated) log file inside `log_dir`.
+pub const LOG_FILE_NAME: str = "cosmos.log"
+
+/// Returns true if `seg` is a single safe path segment (no `.`/`..`, no separators).
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    s != "" && s != "." && s != ".." && !s.contains("/") && !s.contains("\\")
+}
+
+/// Validate `log_dir`: absolute, no `..` traversal, and - when present - a real
+/// directory, never a symlink. Rejecting symlink `log_dir` prevents archive escape.
+pub fn validate_log_dir(log_dir: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let t = log_dir.trim()
+    if (t.is_empty()) {
+        fail .InvalidValue { key: "COSMOS_LOG_DIR", reason: "log_dir must not be empty" }
+    }
+    if (!t.starts_with("/")) {
+        fail .InvalidValue { key: "COSMOS_LOG_DIR", reason: "log_dir must be an absolute path" }
+    }
+    if (t.contains("..")) {
+        fail .InvalidValue { key: "COSMOS_LOG_DIR", reason: "log_dir must not contain '..' (path traversal)" }
+    }
+    let exists = std.sys.Fs.exists(t) catch { std.sys.IoError { .. } => false }
+    if (exists) {
+        let st = std.sys.Fs.lstat(t) catch {
+            std.sys.IoError { kind, path } => {
+                fail .Io { detail: "cannot stat log_dir $path: ${std.sys.IoKind.message(kind)}" }
+            }
+        }
+        if (st.kind == .Symlink) {
+            fail .InvalidValue { key: "COSMOS_LOG_DIR", reason: "log_dir must not be a symlink" }
+        }
+        if (st.kind != .Dir) {
+            fail .InvalidValue { key: "COSMOS_LOG_DIR", reason: "log_dir must be a directory" }
+        }
+    }
+}
+
+fn log_file_path(log_dir: str) -> str {
+    std.path.join(log_dir, LOG_FILE_NAME)
+}
+
+fn archive_path(log_dir: str, n: u32) -> str {
+    std.path.join(log_dir, "${LOG_FILE_NAME}.${n}")
+}
+
+/// Current on-disk size of the active log file, or `0` when it does not exist yet.
+fn log_size(log_dir: str) -> u64 needs { std.sys.Fs } {
+    let path = log_file_path(log_dir)
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return 0u64 }
+    let st = std.sys.Fs.stat(path) catch { std.sys.IoError { .. } => return 0u64 }
+    st.len
+}
+
+/// Rotate the active log: `.3` is pruned, `.2` -> `.3`, `.1` -> `.2`, `cosmos.log` -> `.1`.
+/// Keeps at most `MAX_LOG_ARCHIVES` (3) archive files.
+fn rotate_logs(log_dir: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let max = MAX_LOG_ARCHIVES
+    // prune the oldest archive so we never exceed MAX_LOG_ARCHIVES
+    let oldest = archive_path(log_dir, max)
+    let ex_oldest = std.sys.Fs.exists(oldest) catch { std.sys.IoError { .. } => false }
+    if (ex_oldest) {
+        std.sys.Fs.remove(oldest) catch {
+            std.sys.IoError { kind, path: p } => {
+                fail .Io { detail: "cannot prune archive $p: ${std.sys.IoKind.message(kind)}" }
+            }
+        }
+    }
+    // shift archives downward: .(max-1) -> .max, ..., .1 -> .2
+    let n: u32 = max - 1u32
+    while (n >= 1u32) {
+        let from = archive_path(log_dir, n)
+        let to = archive_path(log_dir, n + 1u32)
+        let ex = std.sys.Fs.exists(from) catch { std.sys.IoError { .. } => false }
+        if (ex) {
+            std.sys.Fs.rename(from, to) catch {
+                std.sys.IoError { kind, path: p } => {
+                    fail .Io { detail: "cannot rotate archive $from: ${std.sys.IoKind.message(kind)}" }
+                }
+            }
+        }
+        if (n == 1u32) { break }
+        n = n - 1u32
+    }
+    // promote the active log to .1
+    let log_path = log_file_path(log_dir)
+    let ex = std.sys.Fs.exists(log_path) catch { std.sys.IoError { .. } => false }
+    if (ex) {
+        std.sys.Fs.rename(log_path, archive_path(log_dir, 1u32)) catch {
+            std.sys.IoError { kind, path: p } => {
+                fail .Io { detail: "cannot rotate log $p: ${std.sys.IoKind.message(kind)}" }
+            }
+        }
+    }
+}
+
+/// Append `entry` (one logical line) to `<log_dir>/cosmos.log`, rotating first when the
+/// append would exceed `MAX_LOG_FILE_BYTES` (reusing `should_rotate_log` from
+/// `rotating_log.blood`). Real disk append via `std.sys.Fs.open(..., .Append)`.
+pub fn append_log_entry(log_dir: str, entry: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    validate_log_dir(log_dir)?
+    std.sys.Fs.make_dir_all(log_dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail .Io { detail: "cannot create log_dir $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    let line = "${entry}\n"
+    let payload = std.bytes.of_str(line)
+    let current = log_size(log_dir)
+    if (should_rotate_log(LogRotationState { current_bytes: current, rotations: 0u32 }, payload.len())) {
+        rotate_logs(log_dir)?
+    }
+    let path = log_file_path(log_dir)
+    let fd = std.sys.Fs.open(path, .Append) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail .Io { detail: "cannot open log $p for append: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    std.sys.Fs.write_all(fd, payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            std.sys.Fs.close(fd) catch { std.sys.IoError { .. } => {} }
+            fail .Io { detail: "cannot append to log $p: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    std.sys.Fs.close(fd) catch {
+        std.sys.IoError { kind, path } => {
+            fail .Io { detail: "cannot close log $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+}

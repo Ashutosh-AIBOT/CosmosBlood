@@ -1,0 +1,73 @@
+namespace cosmos.desktop
+
+test "window prefs round-trip with min-bounds clamping" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-prefs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let key = "cosmos-main-window"
+        let state = DesktopWindowState {
+            width: 800u32,
+            height: 480u32,
+            maximized: false,
+            minimized: false,
+            closed: false,
+        }
+        save_window_prefs(root.clone(), key.clone(), state)?
+        let loaded = load_window_prefs(root.clone(), key.clone())?
+        let w = match loaded { .Some(s) => s, .None => DesktopWindowState {} }
+        assert w.width == 1024u32
+        assert w.height == 640u32
+        assert w.maximized == false
+
+        let over = DesktopWindowState {
+            width: 2000u32,
+            height: 1500u32,
+            maximized: true,
+            minimized: false,
+            closed: false,
+        }
+        save_window_prefs(root.clone(), key.clone(), over)?
+        let loaded2 = load_window_prefs(root.clone(), key.clone())?
+        let w2 = match loaded2 { .Some(s) => s, .None => DesktopWindowState {} }
+        assert w2.width == 2000u32
+        assert w2.height == 1500u32
+        assert w2.maximized == true
+    }
+}
+
+test "window prefs load missing returns none" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-prefs-miss-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let r = load_window_prefs(root.clone(), "cosmos-missing-window")?
+        assert r is .None
+    }
+}
+
+test "window prefs refuses invalid keychain ref" {
+    provide { std.sys.Host } {
+        let state = DesktopWindowState { width: 1024u32, height: 640u32, maximized: false, minimized: false, closed: false }
+        let dotdot = match (try { save_window_prefs("/tmp/x".clone(), "../bad-key".clone(), state.clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert dotdot
+        let slash = match (try { save_window_prefs("/tmp/x".clone(), "bad/key".clone(), state.clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert slash
+        let empty = match (try { save_window_prefs("/tmp/x".clone(), "   ".clone(), state.clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert empty
+        let ok = match (try { save_window_prefs("/tmp/x".clone(), "cosmos-vault-key".clone(), state.clone())? }) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        assert ok
+    }
+}

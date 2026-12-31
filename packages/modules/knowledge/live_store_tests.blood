@@ -1,0 +1,65 @@
+namespace cosmos.modules.knowledge
+
+test "live knowledge store persists and enforces scope isolation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-knowledge-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let a = DeskItem {
+            id: "n1", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .News, age_days: 2i64, title: "Blood release", summary: "ok", score: 10, trust: "external",
+        }
+        let b = DeskItem {
+            id: "c1", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .Critical, age_days: 30i64, title: "Critical invariant", summary: "keep", score: 90, trust: "operator",
+        }
+        append_desk_item(root, "scope-a", a)?
+        append_desk_item(root, "scope-a", b)?
+
+        let items = load_desk_items(root, "scope-a", "scope-a")?
+        assert items.len() == 2
+        assert items[0].id == "n1"
+
+        let denied = match (try { load_desk_items(root, "scope-b", "scope-a")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "live knowledge retention sweep applies 14d and 60d windows" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-knowledge-sweep-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let old_news = DeskItem {
+            id: "n-old", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .News, age_days: 15i64, title: "old news", summary: "drop", score: 1, trust: "external",
+        }
+        let fresh_news = DeskItem {
+            id: "n-fresh", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .News, age_days: 7i64, title: "fresh news", summary: "keep", score: 1, trust: "external",
+        }
+        let old_critical = DeskItem {
+            id: "c-old", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .Critical, age_days: 61i64, title: "old critical", summary: "drop", score: 1, trust: "operator",
+        }
+        let fresh_critical = DeskItem {
+            id: "c-fresh", scope_id: "scope-a", person_id: "ashutosh-1",
+            kind: .Critical, age_days: 30i64, title: "fresh critical", summary: "keep", score: 1, trust: "operator",
+        }
+        append_desk_item(root, "scope-a", old_news)?
+        append_desk_item(root, "scope-a", fresh_news)?
+        append_desk_item(root, "scope-a", old_critical)?
+        append_desk_item(root, "scope-a", fresh_critical)?
+
+        let (kept, removed) = sweep_desk_retention(root, "scope-a")?
+        assert kept == 2u64
+        assert removed == 2u64
+        let items = load_desk_items(root, "scope-a", "scope-a")?
+        assert items.len() == 2
+        assert items[0].id == "n-fresh"
+        assert items[1].id == "c-fresh"
+    }
+}

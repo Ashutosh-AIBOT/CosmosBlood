@@ -1,0 +1,37 @@
+namespace cosmos.providers
+
+test "live PATH detection finds real mock binary and creates isolated home" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-cli-detect-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock_kilo = std.path.join(bin_dir, "kilo")
+        std.sys.write_text(mock_kilo, "#!/bin/sh\necho 7.8.0\n")?
+
+        let results = detect_all_clis_in_path(bin_dir)
+        assert results.len() == 8u64
+
+        let found_kilo = false
+        let missing_claude = false
+        for i in 0..results.len() {
+            if (results[i].id == "kilo") {
+                found_kilo = results[i].installed && results[i].resolved_path == .Some(mock_kilo.clone())
+            }
+            if (results[i].id == "claude") {
+                missing_claude = !results[i].installed && results[i].resolved_path is .None
+            }
+        }
+        assert found_kilo
+        assert missing_claude
+
+        // Traversal attempt in binary name is refused.
+        assert find_binary_in_path_value(bin_dir, "../kilo") is .None
+        assert find_binary_in_path_value(".", "kilo") is .None
+
+        assert results[0].id.len() > 0u64
+        let state_root = std.path.join(tmp.path(), "state")
+        let home = ensure_isolated_home_dir(state_root, "kilo", "acct-1")?
+        assert std.sys.Fs.exists(home)?
+    }
+}

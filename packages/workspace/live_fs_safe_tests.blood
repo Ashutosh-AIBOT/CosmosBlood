@@ -1,0 +1,105 @@
+namespace cosmos.workspace
+
+test "write then read round-trip" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let _ = write_workspace_file(root, "note.txt", "hello safe world")?
+        let content = read_workspace_file(root, "note.txt", 1024)?
+        assert content == "hello safe world"
+    }
+}
+
+test "overwrite replaces content atomically" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-over-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let _ = write_workspace_file(root, "note.txt", "first version")?
+        let _ = write_workspace_file(root, "note.txt", "second version")?
+        let content = read_workspace_file(root, "note.txt", 1024)?
+        assert content == "second version"
+    }
+}
+
+test "write to .git/config is refused with Forbidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-git-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let denied = match (try { write_workspace_file(root, ".git/config", "tampered")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "write to auth.key is refused with Forbidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-auth-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let denied = match (try { write_workspace_file(root, "auth.key", "secret")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "write to ../escape is refused with Forbidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-trav-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let denied = match (try { write_workspace_file(root, "../escape.txt", "nope")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "write through symlink is refused with Forbidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-sym-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let target = std.path.join(root, "target.txt")
+        let _ = std.sys.Fs.write(target, std.bytes.of_str("real\n"))?
+
+        let link = std.path.join(root, "link.txt")
+        let _ = std.sys.Fs.symlink(target, link)?
+
+        let denied = match (try { write_workspace_file(root, "link.txt", "evil")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "read oversized file is refused" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-fs-big-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let f1 = std.path.join(root, "big.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("small content\n"))?
+
+        let denied = match (try { read_workspace_file(root, "big.txt", 5u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ResourceLimitExceeded
+        }
+        assert denied
+    }
+}

@@ -25,7 +25,7 @@ test "attachment tray enforces max limit and removes cleanly" {
     }
     assert tray.len() == 10
 
-    let overflow = match (try { add_attachment(tray.clone(), AttachmentItem { id: "extra", name: "x.txt", size_bytes: 1 })? }) {
+    let overflow = match (try { add_attachment(tray, AttachmentItem { id: "extra", name: "x.txt", size_bytes: 1 })? }) {
         .Ok(_) => false
         .Err(e) => e.code == .ResourceLimitExceeded
     }
@@ -43,7 +43,7 @@ test "right context panel gates tabs by role and clamps width" {
     assert can_view_tab(.Git, .Member)
 
     let s0 = RightPanelState {}
-    let s1 = open_tab_safely(s0.clone(), .Git, .ExternalMcp)
+    let s1 = open_tab_safely(s0, .Git, .ExternalMcp)
     assert !s1.open
 
     let s2 = defer_tab_activation(s0, "  skills-tab ")

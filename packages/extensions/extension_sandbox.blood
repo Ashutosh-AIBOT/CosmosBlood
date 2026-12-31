@@ -1,0 +1,144 @@
+namespace cosmos.extensions
+
+/// Result of running an extension entrypoint in a sandboxed subprocess.
+@derive(Eq, Show)
+pub struct ExtensionExecutionResult {
+    pub exit_code: i32
+    pub timed_out: bool
+    pub stdout_text: str
+    pub stderr_text: str
+}
+
+/// Sandbox confinement policy for extension subprocesses.
+@derive(Copy, Eq, Show)
+pub struct SandboxPolicy {
+    pub timeout_ns: u64
+    pub max_output_bytes: u64
+    pub allow_network: bool
+}
+
+pub const DEFAULT_SANDBOX_POLICY: SandboxPolicy = SandboxPolicy {
+    timeout_ns: 30000000000u64,
+    max_output_bytes: 65536u64,
+    allow_network: false,
+}
+
+/// Scrubbed, minimal env for an extension subprocess (never leaks host secrets).
+fn scrubbed_extension_env() -> Vec<str> {
+    ["PATH=/usr/bin:/bin"]
+}
+
+/// Build a confined command for running an extension entrypoint.
+/// The entrypoint must be a safe relative path inside the bundle dir; it is resolved
+/// to an absolute path under bundle_dir and executed with bundle_dir as cwd.
+fn build_extension_command(
+    bundle_dir: str,
+    entry_point: str,
+    args: Vec<str>,
+    policy: SandboxPolicy,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let ep = entry_point.trim()
+    if (ep.is_empty() || !is_safe_bundle_path(ep)) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "extension_entrypoint_traversal",
+            "use_safe_relative_entrypoint",
+        )
+    }
+    for a in args {
+        if (a.contains("\0")) {
+            fail cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                "extension_arg_nul",
+                "remove_nul_from_arg",
+            )
+        }
+    }
+    let full = std.path.join(bundle_dir.trim(), ep)
+    if (full.contains("\0")) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "extension_entrypoint_nul",
+            "remove_nul_from_entrypoint",
+        )
+    }
+    let base = std.sys.command(full)
+    std.sys.Command {
+        program: full,
+        args: args.clone(),
+        cwd: bundle_dir.trim(),
+        env: .Some(scrubbed_extension_env()),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: policy.timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
+
+fn capture_text(bytes: [u8], max_bytes: u64) -> str {
+    let limit = if (bytes.len() < max_bytes) { bytes.len() } else { max_bytes }
+    let view = bytes[0..limit]
+    std.text.from_utf8_lossy(view)
+}
+
+/// Run an extension entrypoint in a sandboxed subprocess.
+/// Confinement: bundle dir as cwd, scrubbed env, bounded timeout/output, traversal-checked entrypoint.
+/// Non-zero exits are reported in the result; only infrastructure failures are raised.
+pub fn run_extension_entry(
+    bundle_dir: str,
+    entry_point: str,
+    args: Vec<str>,
+    policy: SandboxPolicy,
+) -> ExtensionExecutionResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let cmd = build_extension_command(bundle_dir, entry_point, args, policy)?
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return ExtensionExecutionResult {
+                    exit_code: -1,
+                    timed_out: true,
+                    stdout_text: "",
+                    stderr_text: "timed_out",
+                }
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "extension_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_bundle_entry_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return ExtensionExecutionResult {
+                exit_code: exit_code_of(output.status),
+                timed_out: false,
+                stdout_text: capture_text(output.stdout, policy.max_output_bytes),
+                stderr_text: capture_text(output.stderr, policy.max_output_bytes),
+            }
+        },
+    }
+    ExtensionExecutionResult {
+        exit_code: exit_code_of(out.status),
+        timed_out: false,
+        stdout_text: capture_text(out.stdout, policy.max_output_bytes),
+        stderr_text: capture_text(out.stderr, policy.max_output_bytes),
+    }
+}
+
+/// Convenience: run an extension entrypoint with the default sandbox policy.
+pub fn run_extension_entry_default(
+    bundle_dir: str,
+    entry_point: str,
+    args: Vec<str>,
+) -> ExtensionExecutionResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    run_extension_entry(bundle_dir, entry_point, args, DEFAULT_SANDBOX_POLICY)?
+}

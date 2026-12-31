@@ -1,0 +1,90 @@
+namespace cosmos.mcp.stdio
+
+test "approval queue lifecycle enqueue list pending decide execute gate" {
+    let q = cosmos.mcp.approval.new_approval_queue()
+    let item = q.enqueue("apr-1", "tenant-1", "scope-1", "thread-1", "fs_write", "/tmp/output.txt", 1000u64)
+    assert item.id == "apr-1"
+    assert item.status == "pending"
+    assert !item.protected
+
+    let pending = q.pending_count("scope-1")
+    assert pending == 1u64
+
+    // Human UI approves
+    let decided = q.decide(.HumanUi, "apr-1", .AllowOnce, 1u64)
+    assert decided == .Applied
+
+    let pending2 = q.pending_count("scope-1")
+    assert pending2 == 0u64
+
+    // Execute gate: Auto allows non-destructive without human
+    let (allowed, reason) = approval_execute_gate(.Auto, "/tmp/output.txt", false, false)
+    assert allowed
+    assert reason == "auto_or_yolo_approved"
+
+    // Execute gate: Review requires human
+    let (denied, reason2) = approval_execute_gate(.Review, "/tmp/output.txt", false, false)
+    assert !denied
+    assert reason2 == "review_or_protected_requires_human_approval"
+
+    // Execute gate: Review + human approved
+    let (allowed3, reason3) = approval_execute_gate(.Review, "/tmp/output.txt", false, true)
+    assert allowed3
+    assert reason3 == "human_approved"
+}
+
+test "destructive commands blocked in Auto and Yolo unless human approved" {
+    let destructive_targets = [
+        "rm -rf /",
+        "rm -rf /home/user",
+        "git push --force",
+        "git push --force origin main",
+        "/etc/cosmos/auth.json",
+    ]
+    for target in destructive_targets {
+        // Auto blocks destructive without human
+        let (allowed, _reason) = approval_execute_gate(.Auto, target.clone(), true, false)
+        assert !allowed
+        // Yolo blocks destructive without human (protected always prompts)
+        let (allowed2, _reason2) = approval_execute_gate(.Yolo, target.clone(), true, false)
+        assert !allowed2
+        // With human approval, allowed
+        let (allowed3, _reason3) = approval_execute_gate(.Auto, target.clone(), true, true)
+        assert allowed3
+    }
+}
+
+test "approval modes Review Auto Yolo policy differences" {
+    let store = cosmos.mcp.new_approval_mode_store()
+    store.upsert("thread-a", .None, .Review)
+    store.upsert("thread-b", .None, .Auto)
+    store.upsert("thread-c", .None, .Yolo)
+
+    let eff_a = effective_approval_mode(store.clone(), "thread-a")
+    assert eff_a.mode == .Review
+    let eff_b = effective_approval_mode(store.clone(), "thread-b")
+    assert eff_b.mode == .Auto
+    let eff_c = effective_approval_mode(store.clone(), "thread-c")
+    assert eff_c.mode == .Yolo
+
+    // Review always prompts even for safe targets
+    assert cosmos.mcp.requires_human_prompt(.Review, "/tmp/safe.txt")
+    // Auto does not prompt for safe targets
+    assert !cosmos.mcp.requires_human_prompt(.Auto, "/tmp/safe.txt")
+    // Yolo does not prompt for safe targets
+    assert !cosmos.mcp.requires_human_prompt(.Yolo, "/tmp/safe.txt")
+    // Protected target always prompts regardless of mode
+    assert cosmos.mcp.requires_human_prompt(.Yolo, "/etc/cosmos/master.key")
+    assert cosmos.mcp.requires_human_prompt(.Auto, "/etc/cosmos/auth.json")
+}
+
+test "approval agent sender blocked and protected denied" {
+    let q = cosmos.mcp.approval.new_approval_queue()
+    q.enqueue("apr-2", "tenant-1", "scope-1", "thread-1", "fs_write", "/etc/cosmos/auth.json", 2000u64)
+    // Agent subprocess cannot decide
+    assert q.decide(.AgentSubprocess, "apr-2", .AllowOnce, 1u64) == .AgentSenderBlocked
+    // Protected target: AllowAlways forbidden
+    assert q.decide(.HumanUi, "apr-2", .AllowAlways, 1u64) == .ProtectedAlwaysForbidden
+    // AllowOnce on protected target is allowed by queue (gate handles protection)
+    assert q.decide(.HumanUi, "apr-2", .AllowOnce, 1u64) == .Applied
+}

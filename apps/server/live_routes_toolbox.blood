@@ -1,0 +1,26 @@
+namespace cosmos.server
+
+pub fn handle_post_toolbox_check(
+    auth: cosmos.repo.AuthContext,
+    state: cosmos.modules.toolbox.ToolboxScopeState,
+    body: str,
+) -> HttpReply
+{
+    let input = std.json.decode<ToolboxCheckInput>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_toolbox_check_json"), set_cookie: .None } }
+    }
+    let denied: Vec<str> = []
+    try {
+        cosmos.modules.toolbox.authorize_tool_exec(auth, state, .None, cosmos.modules.toolbox.ToolExecRequest { tool_key: input.tool_key.clone(), args_text: input.args_text.clone(), requested_output_bytes: input.requested_output_bytes }, denied)?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"tool_key\":\"${json_escape(input.tool_key)}\",\"authorized\":true}", set_cookie: .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ToolboxCheckInput {
+    pub tool_key: str
+    pub args_text: str
+    pub requested_output_bytes: u64
+}

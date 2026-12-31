@@ -1,0 +1,154 @@
+namespace cosmos.browser
+
+/// A browser session backed by a real Chromium process speaking the Chrome
+/// DevTools Protocol. Replaces `BloodStubSession`: every capability is real and
+/// every action is a CDP round-trip to Chrome.
+///
+/// The store registers sessions that have already been connected to Chrome
+/// (spawn + DevTools handshake is orchestrated by the host with
+/// `cdp_client.spawn_chromium` and the WebSocket transport below). The store
+/// owns the per-session identity, origin policy, cookies, and the protocol
+/// client state used to match CDP responses to requests.
+pub struct CdpSession {
+    pub info: cosmos.contracts.BrowserSessionInfo
+    pub owner_user_id: str
+    pub allowed_origins: Vec<str>
+    pub cookies: Vec<cosmos.contracts.BrowserCookie>
+    pub endpoint: CdpWsTransport
+    pub client: CdpClient
+}
+
+pub struct CdpSessionStore {
+    pub sessions: Vec<CdpSession>
+}
+
+pub fn CdpSessionStore.new() -> CdpSessionStore {
+    CdpSessionStore { sessions: [] }
+}
+
+pub fn CdpSessionStore.create_session(
+    mut store: CdpSessionStore,
+    req: cosmos.contracts.CreateBrowserSessionReq,
+    session_id: str,
+    now_ms: i64,
+    move endpoint: CdpWsTransport,
+) -> cosmos.contracts.BrowserSessionInfo fails { cosmos.contracts.BrowserError } {
+    validate_session_request(req)?
+    let info = cosmos.contracts.BrowserSessionInfo {
+        session_id: session_id.clone(),
+        engine_kind: .Chromium,
+        scope_id: req.scope_id.clone(),
+        current_url: "about:blank",
+        created_at_ms: now_ms,
+        last_active_ms: now_ms,
+    }
+    store.sessions.push(CdpSession {
+        info: info.clone(),
+        owner_user_id: req.owner_user_id.clone(),
+        allowed_origins: req.allowed_origins.clone(),
+        cookies: [],
+        endpoint,
+        client: CdpClient.new(),
+    })
+    info
+}
+
+pub fn CdpSessionStore.find_index(store: CdpSessionStore, session_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].info.session_id == session_id) {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+/// Take ownership of the session (including its `CdpClient`) so the caller can
+/// drive Chrome directly. The store stops tracking it until `attach_session`.
+pub fn CdpSessionStore.take_session(
+    move store: CdpSessionStore,
+    idx: u64,
+) -> (CdpSession, CdpSessionStore) fails { std.NotFound } {
+    let s = store.sessions.remove(idx)?
+    (s, store)
+}
+
+pub fn CdpSessionStore.attach_session(
+    move store: CdpSessionStore,
+    move session: CdpSession,
+) -> CdpSessionStore {
+    store.sessions.push(session)
+    store
+}
+
+pub fn CdpSessionStore.set_cookie(
+    mut store: CdpSessionStore,
+    session_id: str,
+    move cookie: cosmos.contracts.BrowserCookie,
+) -> bool {
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].info.session_id == session_id) {
+            store.sessions[i].cookies.push(cookie)
+            return true
+        }
+        i += 1
+    }
+    false
+}
+
+pub fn CdpSessionStore.dispose_scope(mut store: CdpSessionStore, scope_id: str) -> u32 {
+    let kept: Vec<CdpSession> = []
+    let removed: u32 = 0u32
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].info.scope_id == scope_id) {
+            removed += 1u32
+        } else {
+            kept.push(store.sessions[i].clone())
+        }
+        i += 1
+    }
+    store.sessions = kept
+    removed
+}
+
+pub fn CdpSessionStore.dispose_scope_for_session(
+    mut store: CdpSessionStore,
+    owner_user_id: str,
+    scope_id: str,
+) -> u32 {
+    let kept: Vec<CdpSession> = []
+    let removed: u32 = 0u32
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].info.scope_id == scope_id && store.sessions[i].owner_user_id == owner_user_id) {
+            removed += 1u32
+        } else {
+            kept.push(store.sessions[i].clone())
+        }
+        i += 1
+    }
+    store.sessions = kept
+    removed
+}
+
+pub fn CdpSessionStore.dispose_all_for_session(
+    mut store: CdpSessionStore,
+    owner_user_id: str,
+) -> u32 {
+    let kept: Vec<CdpSession> = []
+    let removed: u32 = 0u32
+    let i: u64 = 0
+    while (i < store.sessions.len()) {
+        if (store.sessions[i].owner_user_id == owner_user_id) {
+            removed += 1u32
+        } else {
+            kept.push(store.sessions[i].clone())
+        }
+        i += 1
+    }
+    store.sessions = kept
+    removed
+}

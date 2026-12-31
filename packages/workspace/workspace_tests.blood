@@ -16,10 +16,10 @@ test "is_safe_relative_path and resolve_safe_path block traversal and secret fil
     assert is_sensitive_filename("config/auth.json")
     assert !is_sensitive_filename("src/auth.blood")
 
-    let joined = resolve_safe_path(root.clone(), "src/app.blood")?
+    let joined = resolve_safe_path(root, "src/app.blood")?
     assert joined == "/srv/cosmos/workspaces/w1/src/app.blood"
 
-    let trav = match (try { resolve_safe_path(root.clone(), "../secret.txt")? }) {
+    let trav = match (try { resolve_safe_path(root, "../secret.txt")? }) {
         .Ok(_) => false
         .Err(e) => e.code == .Forbidden
     }
@@ -36,17 +36,17 @@ test "project create list delete enforces tenant and scope isolation" {
     let p1 = WorkspaceRoot { id: "p1", tenant_id: "t1", scope_id: "s1", root_dir: "/w/p1" }
     let p2 = WorkspaceRoot { id: "p2", tenant_id: "t1", scope_id: "s2", root_dir: "/w/p2" }
 
-    let list1 = create_project([], p1.clone())?
+    let list1 = create_project([], p1)?
     let list2 = create_project(list1, p2)?
-    assert list_projects_in_scope(list2.clone(), "t1", "s1").len() == 1
+    assert list_projects_in_scope(list2, "t1", "s1").len() == 1
 
-    let dup = match (try { create_project(list2.clone(), p1)? }) {
+    let dup = match (try { create_project(list2, p1)? }) {
         .Ok(_) => false
         .Err(e) => e.code == .Conflict
     }
     assert dup
 
-    let (_, denied) = delete_project(list2.clone(), "t1", "s2", "p1")
+    let (_, denied) = delete_project(list2, "t1", "s2", "p1")
     assert !denied
 
     let (after, deleted) = delete_project(list2, "t1", "s1", "p1")

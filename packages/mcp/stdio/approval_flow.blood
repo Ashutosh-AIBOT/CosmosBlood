@@ -1,0 +1,70 @@
+namespace cosmos.mcp.stdio
+
+/// Destructive commands that must never run in Auto/Yolo without explicit human approval.
+pub fn is_destructive_command(command: str) -> bool {
+    let c = command.trim().lower()
+    c.starts_with("rm -rf")
+        || c.contains("rm -rf /")
+        || c == "git push --force"
+        || c.contains("git push --force")
+        || c.contains("auth.json")
+}
+
+/// Enqueue an approval request into the provenance-guarded queue.
+pub fn enqueue_approval(
+    mut q: cosmos.mcp.approval.ApprovalQueue,
+    id: str,
+    tenant_id: str,
+    scope_id: str,
+    thread_id: str,
+    tool_name: str,
+    target: str,
+    created_at_ms: u64,
+) -> cosmos.mcp.approval.ApprovalRequestItem {
+    q.enqueue(id, tenant_id, scope_id, thread_id, tool_name, target, created_at_ms)
+}
+
+/// List pending approval items for a scope (provenance view).
+pub fn list_pending_approvals(
+    q: cosmos.mcp.approval.ApprovalQueue,
+    scope_id: str,
+) -> Vec<cosmos.mcp.approval.ApprovalRequestItem> {
+    let out: Vec<cosmos.mcp.approval.ApprovalRequestItem> = []
+    for i in 0..q.items.len() {
+        if (q.items[i].scope_id == scope_id && q.items[i].status == "pending") {
+            out.push(q.items[i].clone())
+        }
+    }
+    out
+}
+
+/// Resolve the effective approval mode for a thread (Review always wins up the chain).
+pub fn effective_approval_mode(
+    store: cosmos.mcp.ApprovalModeStore,
+    thread_id: str,
+) -> cosmos.mcp.EffectiveApprovalMode {
+    store.effective(thread_id.clone())
+}
+
+/// Execute gate honoring Review / Auto / Yolo policy. Destructive commands require human approval.
+pub fn approval_execute_gate(
+    eff_mode: cosmos.mcp.ApprovalMode,
+    target: str,
+    destructive: bool,
+    human_verified: bool,
+) -> (bool, str) {
+    // Protected / destructive targets always require a human prompt regardless of mode.
+    if (cosmos.mcp.requires_human_prompt(eff_mode, target)) {
+        if (!human_verified) {
+            return (false, "review_or_protected_requires_human_approval")
+        }
+        return (true, "human_approved")
+    }
+    if (destructive && is_destructive_command(target)) {
+        if (!human_verified) {
+            return (false, "destructive_requires_human_approval")
+        }
+        return (true, "destructive_human_approved")
+    }
+    (true, "auto_or_yolo_approved")
+}

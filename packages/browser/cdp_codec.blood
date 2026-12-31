@@ -1,0 +1,129 @@
+namespace cosmos.browser
+
+/// Return the named object field, or fail TransportClosed when absent/invalid.
+fn cdp_obj_field(cur: std.json.Cursor, key: str) -> std.json.Cursor fails { cosmos.contracts.BrowserError } {
+    match try {
+        cur.get_field(key)?
+    } catch {
+        std.json.Bad { .. } => fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "CDP object is invalid:${key}",
+        }
+    } {
+        .Some(c) => c
+        .None => fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "missing CDP field:${key}",
+        }
+    }
+}
+
+/// Return the named string field, or fail TransportClosed when absent/invalid.
+fn cdp_field_str(cur: std.json.Cursor, key: str) -> str fails { cosmos.contracts.BrowserError } {
+    let obj = cdp_obj_field(cur, key)?
+    obj.as_str() catch {
+        std.json.Bad { .. } => fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "CDP field is not a string:${key}",
+        }
+    }
+}
+
+/// Return the named optional string field, or .None when absent/invalid.
+fn cdp_opt_field_str(cur: std.json.Cursor, key: str) -> Option<str> {
+    try {
+        match cur.get_field(key)? {
+            .Some(c) => .Some(c.as_str()?),
+            .None => .None,
+        }
+    } catch {
+        std.json.Bad { .. } => .None
+    }
+}
+
+/// Decode a CDP event from method name and JSON cursor.
+fn cdp_decode_event(method: str, cur: std.json.Cursor) -> CdpEvent fails { cosmos.contracts.BrowserError } {
+    match method {
+        "Page.frameNavigated" => {
+            let params = cdp_obj_field(cur, "params")?
+            let frame = cdp_obj_field(params, "frame")?
+            CdpEvent.PageFrameNavigated {
+                frame_id: cdp_field_str(frame, "id")?,
+                parent_frame_id: cdp_opt_field_str(frame, "parent_id"),
+                url: cdp_field_str(frame, "url")?,
+            }
+        }
+        "Page.loadEventFired" => {
+            let params = cdp_obj_field(cur, "params")?
+            let timestamp = try {
+                match params.get_field("timestamp")? {
+                    .Some(c) => c.as_f64()?,
+                    .None => 0.0,
+                }
+            } catch {
+                std.json.Bad { .. } => 0.0
+            }
+            CdpEvent.PageLoadEventFired { timestamp }
+        }
+        "Target.created" => {
+            let target = cdp_obj_field(cur, "params")?
+            CdpEvent.TargetCreated {
+                target_id: cdp_field_str(target, "targetId")?,
+                session_id: cdp_opt_field_str(target, "sessionId"),
+                url: cdp_field_str(target, "url")?,
+            }
+        }
+        "Target.destroyed" => {
+            let target = cdp_obj_field(cur, "params")?
+            CdpEvent.TargetDestroyed {
+                target_id: cdp_field_str(target, "targetId")?,
+            }
+        }
+        _ => {
+            let params_json = try {
+                match cur.get_field("params")? {
+                    .Some(c) => {
+                        let raw = c.as_str_raw() catch {
+                            std.json.Bad { .. } => []
+                        }
+                        if raw.is_empty() {
+                            "{}"
+                        } else {
+                            std.text.from_utf8_lossy(raw)
+                        }
+                    }
+                    .None => "{}",
+                }
+            } catch {
+                std.json.Bad { .. } => "{}"
+            }
+            CdpEvent.Other { method: method.clone(), params_json }
+        }
+    }
+}
+
+/// Decode one CDP JSON-RPC frame line into a CdpMessage. Responses carry an
+/// `id`; events carry a `method`. Malformed frames fail TransportClosed.
+pub fn cdp_decode_message(line: str) -> CdpMessage fails { cosmos.contracts.BrowserError } {
+    let bytes = std.bytes.of_str(line)
+    let cur = std.json.Cursor.new(bytes.view_of())
+    match try {
+        cur.get_field("id")?
+    } catch {
+        std.json.Bad { .. } => fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "CDP frame is not an object",
+        }
+    } {
+        .Some(_) => {
+            let resp = std.json.decode<CdpResponse>(line) catch {
+                std.json.Bad { .. } => {
+                    fail cosmos.contracts.BrowserError.TransportClosed {
+                        detail: "malformed CDP response",
+                    }
+                }
+            }
+            CdpMessage.Response(resp)
+        }
+        .None => {
+            let method = cdp_field_str(cur, "method")?
+            CdpMessage.Event(cdp_decode_event(method, cur)?)
+        }
+    }
+}

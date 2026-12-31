@@ -1,0 +1,281 @@
+namespace cosmos.providers
+
+/// Normalized stream event emitted by AI CLI stdout/stderr line parsers.
+@derive(Eq, Show, std.Json)
+pub enum ProviderStreamEvent {
+    TextDelta { text: str },
+    ToolCall { name: str, call_id: str },
+    UsageReport { input_tokens: u64, output_tokens: u64 },
+    SessionId { id: str },
+    Done,
+    ErrorLine { message: str },
+}
+
+/// Parse outcome for a chunk. `remainder` holds an incomplete trailing line.
+@derive(Eq, Show)
+pub struct StreamParseResult {
+    pub events: Vec<ProviderStreamEvent>
+    pub remainder: str
+}
+
+pub const MAX_STREAM_LINE_BYTES: u64 = 65536u64
+
+fn is_space_byte(b: u8) -> bool {
+    b == 32u8 || b == 10u8 || b == 13u8 || b == 9u8
+}
+
+fn trim_ascii_ws(s: str) -> str {
+    let start: u64 = 0u64
+    let end = s.len()
+    while (start < end && is_space_byte(s.byte(start))) { start = start + 1u64 }
+    while (end > start && is_space_byte(s.byte(end - 1u64))) { end = end - 1u64 }
+    if (start == 0u64 && end == s.len()) { return s.clone() }
+    let out = s[start..end]
+    out.clone()
+}
+
+fn extract_json_string_field(line: str, key: str) -> Option<str> {
+    let needle = "\"${key}\""
+    let pos = try { std.text.find(line, needle)? } catch { std.NotFound {} => return .None }
+    let i = pos + needle.len()
+    let n = line.len()
+    while (i < n && is_space_byte(line.byte(i))) { i = i + 1u64 }
+    if (i >= n || line.byte(i) != 58u8) { return .None }
+    i = i + 1u64
+    while (i < n && is_space_byte(line.byte(i))) { i = i + 1u64 }
+    if (i >= n || line.byte(i) != 34u8) { return .None }
+    i = i + 1u64
+    let out = ""
+    while (i < n) {
+        let b = line.byte(i)
+        if (b == 34u8) { return .Some(out) }
+        if (b == 92u8) {
+            if (i + 1u64 >= n) { return .None }
+            let esc = line.byte(i + 1u64)
+            if (esc == 110u8) { out.push("\n") }
+            else if (esc == 114u8) { out.push("\r") }
+            else if (esc == 116u8) { out.push("\t") }
+            else if (esc == 34u8) { out.push("\"") }
+            else if (esc == 92u8) { out.push("\\") }
+            else { out.push(line[(i + 1u64)..(i + 2u64)]) }
+            i = i + 2u64
+            continue
+        }
+        out.push(line[i..(i + 1u64)])
+        i = i + 1u64
+    }
+    .None
+}
+
+fn parse_u64_digits(digits: str) -> Option<u64> {
+    if (digits.is_empty()) { return .None }
+    let val: u64 = 0u64
+    let i: u64 = 0u64
+    while (i < digits.len()) {
+        let b = digits.byte(i)
+        if (b < 48u8 || b > 57u8) { return .None }
+        let d = (b - 48u8).to_u64()
+        if (val > 1844674407370955161u64) { return .None }
+        let next = val * 10u64
+        if (next > 18446744073709551615u64 - d) { return .None }
+        val = next + d
+        i = i + 1u64
+    }
+    .Some(val)
+}
+
+fn extract_json_u64_field(line: str, key: str) -> Option<u64> {
+    let needle = "\"${key}\""
+    let pos = try { std.text.find(line, needle)? } catch { std.NotFound {} => return .None }
+    let i = pos + needle.len()
+    let n = line.len()
+    while (i < n && is_space_byte(line.byte(i))) { i = i + 1u64 }
+    if (i >= n || line.byte(i) != 58u8) { return .None }
+    i = i + 1u64
+    while (i < n && is_space_byte(line.byte(i))) { i = i + 1u64 }
+    let start = i
+    while (i < n) {
+        let b = line.byte(i)
+        if (b < 48u8 || b > 57u8) { break }
+        i = i + 1u64
+    }
+    if (i == start) { return .None }
+    parse_u64_digits(line[start..i])
+}
+
+fn first_nonempty_string(values: Vec<Option<str>>) -> Option<str> {
+    for v in values {
+        match v {
+            .Some(s) => {
+                let t = trim_ascii_ws(s.clone())
+                if (!t.is_empty()) { return .Some(t.clone()) }
+            },
+            .None => {},
+        }
+    }
+    .None
+}
+
+fn extract_session_id(line: str) -> Option<str> {
+    first_nonempty_string([
+        extract_json_string_field(line, "session_id"),
+        extract_json_string_field(line, "sessionId"),
+        extract_json_string_field(line, "thread_id"),
+        extract_json_string_field(line, "threadId"),
+        extract_json_string_field(line, "conversation_id"),
+        extract_json_string_field(line, "conversationId"),
+    ])
+}
+
+fn extract_tool_name(line: str) -> Option<str> {
+    first_nonempty_string([
+        extract_json_string_field(line, "tool_name"),
+        extract_json_string_field(line, "tool"),
+        extract_json_string_field(line, "name"),
+    ])
+}
+
+fn extract_tool_call_id(line: str) -> Option<str> {
+    first_nonempty_string([
+        extract_json_string_field(line, "call_id"),
+        extract_json_string_field(line, "tool_call_id"),
+        extract_json_string_field(line, "id"),
+    ])
+}
+
+fn looks_like_tool_call(line: str, typ: str) -> bool {
+    let t = typ.lower()
+    t.contains("tool_call") || t.contains("tool_use") || t.contains("function_call")
+        || (t.contains("tool") && t.contains("call"))
+}
+
+fn looks_like_done(line: str, typ: str) -> bool {
+    if (trim_ascii_ws(line) == "[DONE]") { return true }
+    let t = typ.lower()
+    t == "done" || t == "message_stop" || t == "response.completed"
+        || t == "thread.completed" || t == "turn.completed" || t.ends_with(".completed")
+}
+
+fn parse_one_line(line: str) -> Option<ProviderStreamEvent> {
+    let trimmed = trim_ascii_ws(line)
+    if (trimmed.is_empty()) { return .None }
+    if (trimmed == "[DONE]") { return .Some(ProviderStreamEvent.Done) }
+
+    let typ = extract_json_string_field(trimmed, "type") ?? ""
+    let sid = extract_session_id(trimmed)
+    match sid {
+        .Some(id) => return .Some(ProviderStreamEvent.SessionId { id: id }),
+        .None => {},
+    }
+
+    if (looks_like_done(trimmed, typ.clone())) {
+        return .Some(ProviderStreamEvent.Done)
+    }
+
+    if (looks_like_tool_call(trimmed, typ.clone())) {
+        let name = extract_tool_name(trimmed) ?? "tool"
+        let call_id = extract_tool_call_id(trimmed) ?? ""
+        return .Some(ProviderStreamEvent.ToolCall { name: name, call_id: call_id })
+    }
+
+    let in_tok = match extract_json_u64_field(trimmed, "input_tokens") {
+        .Some(v) => Option.Some(v),
+        .None => match extract_json_u64_field(trimmed, "prompt_tokens") {
+            .Some(v) => Option.Some(v),
+            .None => extract_json_u64_field(trimmed, "inputTokens"),
+        },
+    }
+    let out_tok = match extract_json_u64_field(trimmed, "output_tokens") {
+        .Some(v) => Option.Some(v),
+        .None => match extract_json_u64_field(trimmed, "completion_tokens") {
+            .Some(v) => Option.Some(v),
+            .None => extract_json_u64_field(trimmed, "outputTokens"),
+        },
+    }
+    let has_usage = typ.lower().contains("usage") || trimmed.contains("\"usage\"")
+    if (has_usage || in_tok is .Some(_) || out_tok is .Some(_)) {
+        let i = match in_tok { .Some(v) => v, .None => 0u64 }
+        let o = match out_tok { .Some(v) => v, .None => 0u64 }
+        if (has_usage || i > 0u64 || o > 0u64) {
+            return .Some(ProviderStreamEvent.UsageReport { input_tokens: i, output_tokens: o })
+        }
+    }
+
+    let delta = extract_json_string_field(trimmed, "delta")
+    let text = match extract_json_string_field(trimmed, "text") {
+        .Some(v) => Option.Some(v),
+        .None => match extract_json_string_field(trimmed, "content") {
+            .Some(v) => Option.Some(v),
+            .None => delta,
+        },
+    }
+    match text {
+        .Some(t) => {
+            if (!t.is_empty()) {
+                return .Some(ProviderStreamEvent.TextDelta { text: t })
+            }
+        },
+        .None => {},
+    }
+
+    let err = match extract_json_string_field(trimmed, "error") {
+        .Some(v) => Option.Some(v),
+        .None => extract_json_string_field(trimmed, "message"),
+    }
+    let tl = typ.lower()
+    if (tl.contains("error") || trimmed.contains("\"error\"")) {
+        let msg = match err { .Some(m) => m, .None => trimmed.clone() }
+        return .Some(ProviderStreamEvent.ErrorLine { message: msg })
+    }
+
+    .None
+}
+
+fn push_line_event(mut events: Vec<ProviderStreamEvent>, line: str, max_line_bytes: u64) {
+    if (line.len() > max_line_bytes) {
+        events.push(ProviderStreamEvent.ErrorLine { message: "stream_line_too_large" })
+        return
+    }
+    let parsed = parse_one_line(line)
+    match parsed {
+        .Some(ev) => events.push(ev),
+        .None => {
+            let trimmed = trim_ascii_ws(line)
+            if (!trimmed.is_empty() && !trimmed.starts_with("{") && !trimmed.starts_with("[")) {
+                events.push(ProviderStreamEvent.ErrorLine { message: trimmed })
+            }
+        },
+    }
+}
+
+/// Parse NDJSON/stream-json chunk. Incomplete trailing fragment is returned as remainder.
+pub fn parse_stream_chunk(buffer: str, max_line_bytes: u64) -> StreamParseResult {
+    let events: Vec<ProviderStreamEvent> = []
+    let start: u64 = 0u64
+    let i: u64 = 0u64
+    let n = buffer.len()
+    while (i < n) {
+        if (buffer.byte(i) == 10u8) {
+            let end = if (i > start && buffer.byte(i - 1u64) == 13u8) { i - 1u64 } else { i }
+            let line = buffer[start..end].clone()
+            push_line_event(mut events, line, max_line_bytes)
+            i = i + 1u64
+            start = i
+            continue
+        }
+        i = i + 1u64
+    }
+    let remainder = if (start < n) { buffer[start..n].clone() } else { "" }
+    StreamParseResult { events: events, remainder: remainder }
+}
+
+/// Parse a complete buffer and flush any trailing non-empty line as a final event.
+pub fn parse_stream_lines(buffer: str, max_line_bytes: u64) -> Vec<ProviderStreamEvent> {
+    let parsed = parse_stream_chunk(buffer, max_line_bytes)
+    let events = parsed.events
+    let tail = trim_ascii_ws(parsed.remainder)
+    if (!tail.is_empty()) {
+        push_line_event(mut events, tail, max_line_bytes)
+    }
+    events
+}

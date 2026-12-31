@@ -1,0 +1,57 @@
+namespace cosmos.modules.reports
+
+test "live journal appends reads and recovers torn tail" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-journal-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let ev1 = WorkEvent {
+            id: "e1", scope_id: "scope-a", card_id: "card-1", source: "cli",
+            kind: "task", status: "done", title: "first",
+            timestamp_ms: 100i64, day: "2026-12-30",
+        }
+        let ev2 = WorkEvent {
+            id: "e2", scope_id: "scope-a", card_id: "card-1", source: "cli",
+            kind: "task", status: "running", title: "second",
+            timestamp_ms: 200i64, day: "2026-12-30",
+        }
+        let n1 = append_work_event(root, ev1)?
+        assert n1 == 1u32
+        let n2 = append_work_event(root, ev2)?
+        assert n2 == 2u32
+
+        let path = journal_path(root, "scope-a", "2026-12-30")?
+        let raw = std.sys.Fs.read_text(path)?
+        std.sys.Fs.write(path, std.bytes.of_str("${raw}{\"id\":\"torn\""))?
+
+        let events = read_work_events(root, "scope-a", "2026-12-30")?
+        assert events.len() == 2
+        assert events[0].id == "e1"
+        assert events[1].status == "running"
+
+        let n3 = append_work_event(root, WorkEvent {
+            id: "e3", scope_id: "scope-a", card_id: "card-1", source: "cli",
+            kind: "task", status: "done", title: "third",
+            timestamp_ms: 300i64, day: "2026-12-30",
+        })?
+        assert n3 == 3u32
+    }
+}
+
+test "live journal enforces cap and folds old days" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-journal-fold-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let ev = WorkEvent {
+            id: "old1", scope_id: "scope-a", card_id: "card-1", source: "cli",
+            kind: "task", status: "done", title: "old",
+            timestamp_ms: 1i64, day: "2026-01-01",
+        }
+        let _ = append_work_event(root, ev)?
+        let summaries = fold_old_journal_days(root, "scope-a", ["2026-01-01"], "2026-12-31")?
+        assert summaries.len() == 1
+        assert summaries[0].events == 1u32
+        assert summaries[0].tasks_done == 1u32
+    }
+}

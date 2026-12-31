@@ -1,0 +1,180 @@
+namespace cosmos.modules.reports
+
+pub const JOURNAL_FILE_MODE: u32 = 384u32 // 0600
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn journal_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/reports/${scope_id.trim()}"
+}
+
+pub fn journal_path(state_root: str, scope_id: str, day: str) -> str fails { cosmos.contracts.AppError } {
+    if (!is_valid_day(day)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "journal_day_invalid", "use_yyyy_mm_dd")
+    }
+    let dir = journal_dir(state_root, scope_id)?
+    "${dir}/${day.trim()}.jsonl"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "journal_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "journal_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "journal_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded_text(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "journal_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "journal_file_unsafe", "remove_unsafe_journal")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_DAY_BYTES) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "journal_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn trim_torn_tail(raw: str) -> str {
+    if (raw.is_empty()) { return "" }
+    let n = raw.len()
+    if (raw.byte(n - 1u64) == 10u8) { return raw.clone() }
+    let last_nl: i64 = -1i64
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) { last_nl = i.to_i64() }
+    }
+    if (last_nl < 0i64) { return "" }
+    let keep = (last_nl + 1i64).to_u64()
+    raw[0..keep].clone()
+}
+
+fn write_atomic_text(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, JOURNAL_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "journal_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "journal_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "journal_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+/// Append a validated event as JSONL. Recovers torn tail; enforces 2 MB cap.
+pub fn append_work_event(
+    state_root: str,
+    ev: WorkEvent,
+) -> u64 needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (!is_valid_day(ev.day)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "journal_day_invalid", "use_yyyy_mm_dd")
+    }
+    let dir = journal_dir(state_root, ev.scope_id)?
+    ensure_dir(dir)?
+    let path = journal_path(state_root, ev.scope_id, ev.day)?
+    let existing = trim_torn_tail(read_bounded_text(path)?)
+    let line = std.json.encode<WorkEvent>(ev)
+    let next = "${existing}${line}\n"
+    if (next.len() > MAX_DAY_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "journal_day_cap_exceeded", "fold_or_rotate_day")
+    }
+    write_atomic_text(path, next)?
+    count_valid_jsonl_lines(next).to_u64()
+}
+
+/// Read valid JSONL events, skipping torn/corrupt lines.
+pub fn read_work_events(
+    state_root: str,
+    scope_id: str,
+    day: str,
+) -> Vec<WorkEvent> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = journal_path(state_root, scope_id, day)?
+    let raw = trim_torn_tail(read_bounded_text(path)?)
+    let out: Vec<WorkEvent> = []
+    let start: u64 = 0u64
+    let n = raw.len()
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) {
+            let line = raw[start..i].trim()
+            if (line.len() >= 2u64 && line.starts_with("{") && line.ends_with("}")) {
+                let parsed = std.json.decode<WorkEvent>(line) catch {
+                    _ => { start = i + 1u64; continue }
+                }
+                out.push(parsed)
+            }
+            start = i + 1u64
+        }
+    }
+    out
+}
+
+/// Fold old day files into summaries and delete raw files older than keep_days.
+pub fn fold_old_journal_days(
+    state_root: str,
+    scope_id: str,
+    days: Vec<str>,
+    cutoff_day: str,
+) -> Vec<WorkDaySummary> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let out: Vec<WorkDaySummary> = []
+    for d in days {
+        let day = d.trim()
+        if (!is_valid_day(day)) { continue }
+        if (day >= cutoff_day.trim()) { continue }
+        let events = read_work_events(state_root, scope_id, day)?
+        let ev_count: u32 = 0u32
+        let done_count: u32 = 0u32
+        for ev in events {
+            ev_count = ev_count + 1u32
+            if (ev.status == "done") { done_count = done_count + 1u32 }
+        }
+        out.push(WorkDaySummary { day: day.clone(), events: ev_count, tasks_done: done_count })
+        let path = journal_path(state_root, scope_id, day)?
+        let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+        if (exists) {
+            std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+        }
+    }
+    out
+}

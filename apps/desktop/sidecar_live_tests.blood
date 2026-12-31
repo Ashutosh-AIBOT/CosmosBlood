@@ -1,0 +1,100 @@
+namespace cosmos.desktop
+
+test "sidecar launch plan uses explicit minimal env and absolute binary" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-sidecar-")?
+        defer { tmp.close() ?? () }
+        let bin = "${tmp.path()}/cosmos-server"
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str(""))?
+
+        let plan = build_sidecar_launch_plan(bin.clone(), tmp.path().clone(), "${tmp.path()}/data".clone(), .None)?
+        assert plan.server_bin == bin
+        assert plan.env.len() == 4u64
+        let found_host = false
+        let found_port = false
+        let found_data = false
+        let found_state = false
+        let i: u64 = 0u64
+        while (i < plan.env.len()) {
+            let e = plan.env[i]
+            if (e.starts_with("COSMOS_BIND_HOST=127.0.0.1")) { found_host = true }
+            if (e.starts_with("COSMOS_PORT=0")) { found_port = true }
+            if (e.starts_with("COSMOS_DATA_DIR=")) { found_data = true }
+            if (e.starts_with("COSMOS_STATE_ROOT=")) { found_state = true }
+            i = i + 1u64
+        }
+        assert found_host
+        assert found_port
+        assert found_data
+        assert found_state
+        let secret = false
+        let j: u64 = 0u64
+        while (j < plan.env.len()) {
+            if (plan.env[j].contains("SECRET") || plan.env[j].contains("TOKEN") || plan.env[j].contains("PASSWORD")) { secret = true }
+            j = j + 1u64
+        }
+        assert !secret
+    }
+}
+
+test "sidecar launch plan includes optional COSMOS_WEB_DIST" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-sidecar-web-")?
+        defer { tmp.close() ?? () }
+        let bin = "${tmp.path()}/cosmos-server"
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str(""))?
+
+        let plan = build_sidecar_launch_plan(bin.clone(), tmp.path().clone(), "${tmp.path()}/data".clone(), .Some("${tmp.path()}/web".clone()))?
+        assert plan.env.len() == 5u64
+        let found = false
+        let i: u64 = 0u64
+        while (i < plan.env.len()) {
+            if (plan.env[i].starts_with("COSMOS_WEB_DIST=")) { found = true }
+            i = i + 1u64
+        }
+        assert found
+    }
+}
+
+test "sidecar rejects relative traversal and missing binaries" {
+    provide { std.sys.Host } {
+        let rel = match (try { validate_server_bin("relative/bin/cosmos-server")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert rel
+        let trav = match (try { validate_server_bin("/usr/bin/../etc/cosmos-server")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert trav
+        let missing = match (try { validate_server_bin("/tmp/no-such-cosmos-server-xyz")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .NotFound
+        }
+        assert missing
+    }
+}
+
+test "sidecar URL parser accepts loopback and rejects spoofed and bad ports" {
+    assert parse_sidecar_url("cosmos-server[1] COSMOS_SERVER_URL=http://127.0.0.1:8420 ready") == .Some("http://127.0.0.1:8420")
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1:1/") == .Some("http://127.0.0.1:1/")
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1:65535#frag") == .Some("http://127.0.0.1:65535#frag")
+
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1.evil.com:8420/") is .None
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://localhost:8420/") is .None
+    assert parse_sidecar_url("COSMOS_SERVER_URL=https://127.0.0.1:8420/") is .None
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1:0/") is .None
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1:65536/") is .None
+    assert parse_sidecar_url("COSMOS_SERVER_URL=http://127.0.0.1:abc/") is .None
+    assert parse_sidecar_url("cosmos-server[1] no url here") is .None
+}
+
+test "sidecar restart decision backoff and exhaustion" {
+    assert sidecar_restart_decision(0u32, false) == .RestartAfterMs(500u64)
+    assert sidecar_restart_decision(4u32, false) == .RestartAfterMs(8000u64)
+    assert sidecar_restart_decision(5u32, false) == .Exhausted
+    assert sidecar_restart_decision(100u32, false) == .Exhausted
+    assert sidecar_restart_decision(5u32, true) == .NoRestart
+    assert sidecar_restart_decision(0u32, true) == .NoRestart
+}

@@ -1,0 +1,10 @@
+namespace cosmos.server
+
+pub fn handle_admin_overview(
+    state_root: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let stats = "{\"ok\":true,\"version\":\"0.1.0\",\"modules_loaded\":true,\"state_root\":\"${json_escape(state_root)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: stats, set_cookie: .None }
+}

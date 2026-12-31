@@ -1,0 +1,61 @@
+namespace cosmos.server
+
+test "route_registry ServerRoute matches method and path" {
+    let route = server_route_new("POST", "/api/v1/auth/login", "handle_login", false, false)
+    assert server_route_matches(route, "POST", "/api/v1/auth/login")
+    assert !server_route_matches(route, "GET", "/api/v1/auth/login")
+    assert !server_route_matches(route, "POST", "/api/v1/auth/register")
+    assert server_route_requires_csrf(route) == false
+    assert server_route_requires_origin(route) == false
+}
+
+test "route_registry ServerRoute requires_csrf and requires_origin" {
+    let csrf_route = server_route_new("POST", "/api/v1/auth/logout", "handle_logout", true, true)
+    assert server_route_requires_csrf(csrf_route) == true
+    assert server_route_requires_origin(csrf_route) == true
+
+    let no_csrf_route = server_route_new("GET", "/api/v1/auth/me", "handle_me", false, true)
+    assert server_route_requires_csrf(no_csrf_route) == false
+    assert server_route_requires_origin(no_csrf_route) == true
+}
+
+test "route_registry RouteRegistry has_route returns matching route" {
+    let reg = route_registry_new()
+    let reg2 = route_registry_register(reg, server_route_new("GET", "/api/v1/items", "list_items", false, false))
+    let reg3 = route_registry_register(reg2, server_route_new("POST", "/api/v1/items", "create_item", true, true))
+
+    assert route_registry_has_route(reg3, "GET", "/api/v1/items") == true
+    assert route_registry_has_route(reg3, "POST", "/api/v1/items") == true
+    assert route_registry_has_route(reg3, "DELETE", "/api/v1/items") == false
+    assert route_registry_has_route(reg3, "GET", "/api/v1/other") == false
+}
+
+test "route_registry default_registry has expected routes" {
+    let reg = default_registry()
+    assert route_registry_len(reg) > 0u64
+
+    // Auth routes present
+    assert route_registry_has_route(reg, "POST", "/api/v1/auth/register") == true
+    assert route_registry_has_route(reg, "POST", "/api/v1/auth/login") == true
+    assert route_registry_has_route(reg, "POST", "/api/v1/auth/logout") == true
+    assert route_registry_has_route(reg, "GET", "/api/v1/auth/me") == true
+
+    // Settings routes present
+    assert route_registry_has_route(reg, "GET", "/api/v1/settings/*") == true
+    assert route_registry_has_route(reg, "PUT", "/api/v1/settings/*") == true
+
+    // Costs routes present
+    assert route_registry_has_route(reg, "GET", "/api/v1/costs") == true
+    assert route_registry_has_route(reg, "POST", "/api/v1/costs") == true
+    assert route_registry_has_route(reg, "GET", "/api/v1/costs/export.csv") == true
+
+    // CSRF/Origin guards on mutating routes
+    // logout route requires csrf and origin
+}
+
+test "route_registry mount_all_routes runs without error" {
+    let reg = default_registry()
+    mount_all_routes(reg)
+    // If we reach here without panic, mount succeeded
+    assert true
+}

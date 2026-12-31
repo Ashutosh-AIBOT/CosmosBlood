@@ -1,0 +1,353 @@
+namespace cosmos.contracts
+
+/// Write an executable mock validator script for live spawn tests.
+fn write_mock_validator(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, AppError, std.sys.Nonzero } {
+    std.sys.Fs.write(path, std.bytes.of_str(body))?
+    let base = std.sys.command("/bin/chmod")
+    let _ = std.sys.Process.run(std.sys.Command {
+        program: "/bin/chmod",
+        args: ["+x", path.clone()],
+        cwd: "/tmp",
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 5000000000u64,
+        raw_win_args: .None,
+    })?
+}
+
+fn mock_validator(
+    tmp_path: str,
+    name: str,
+    body: str,
+) -> str needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, AppError, std.sys.Nonzero } {
+    let bin_dir = std.path.join(tmp_path, "bin")
+    std.sys.Fs.make_dir_all(bin_dir)?
+    let validator = std.path.join(bin_dir, name)
+    write_mock_validator(validator, body)?
+    validator
+}
+
+fn default_validator(tmp_path: str) -> ExternalContractValidator {
+    ExternalContractValidator {
+        program: "",
+        args: [],
+        cwd: tmp_path.clone(),
+        env: [("PATH", "/usr/bin:/bin")],
+        timeout_ns: DEFAULT_VALIDATOR_TIMEOUT_NS,
+        max_output_bytes: DEFAULT_VALIDATOR_MAX_OUTPUT_BYTES,
+    }
+}
+
+test "is_safe_contract_path accepts rooted safe paths and rejects traversal relative and null" {
+    assert is_safe_contract_path("/tmp/schemas/x.json")
+    assert !is_safe_contract_path("../etc/passwd")
+    assert !is_safe_contract_path("schema.json")
+    assert !is_safe_contract_path("/tmp/../etc")
+    assert !is_safe_contract_path("/tmp/./x.json")
+    assert !is_safe_contract_path("/tmp/\0x.json")
+    assert !is_safe_contract_path("")
+}
+
+test "validate_contract_schema_id accepts valid ids and rejects bad ones" {
+    validate_contract_schema_id("turn-limit")?
+    validate_contract_schema_id("ai.accounts.v3")?
+
+    let empty = match (try { validate_contract_schema_id("")?; true }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert empty
+
+    let long_id = ""
+    let i: u64 = 0
+    while (i < 200) {
+        long_id.push("a")
+        i += 1u64
+    }
+    let too_long = match (try { validate_contract_schema_id(long_id)?; true }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert too_long
+
+    let ctl = match (try { validate_contract_schema_id("a\0b")?; true }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert ctl
+}
+
+test "read_contract_schema_file reads a schema file from disk and blocks unsafe paths" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-fs-")?
+        defer { tmp.close() ?? () }
+        let dir = tmp.path()
+        let schema_path = std.path.join(dir, "schema.json")
+        let schema = "{\"max_turns\":10,\"mode\":\"strict\"}"
+        std.sys.Fs.write(schema_path, std.bytes.of_str(schema))?
+        let got = read_contract_schema_file(schema_path, MAX_CONTRACT_SCHEMA_BYTES)?
+        assert got == schema
+
+        let trav = match (try { read_contract_schema_file(std.path.join(dir, "../etc/passwd"), MAX_CONTRACT_SCHEMA_BYTES)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert trav
+
+        let rel = match (try { read_contract_schema_file("schema.json", MAX_CONTRACT_SCHEMA_BYTES)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert rel
+
+        let dot = match (try { read_contract_schema_file(std.path.join(dir, "./schema.json"), MAX_CONTRACT_SCHEMA_BYTES)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert dot
+
+        let missing = match (try { read_contract_schema_file(std.path.join(dir, "nope.json"), MAX_CONTRACT_SCHEMA_BYTES)? }) {
+            .Ok(_) => false
+            .Err(_) => true
+        }
+        assert missing
+
+        let big = ""
+        let j: u64 = 0
+        while (j < 200) {
+            big.push("a")
+            j += 1u64
+        }
+        let big_path = std.path.join(dir, "big.json")
+        std.sys.Fs.write(big_path, std.bytes.of_str(big))?
+        let oversized = match (try { read_contract_schema_file(big_path, 10u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ResourceLimitExceeded
+        }
+        assert oversized
+
+        let target = std.path.join(dir, "target.json")
+        std.sys.Fs.write(target, std.bytes.of_str("{}"))?
+        let link = std.path.join(dir, "link.json")
+        let link_ok = match (try { std.sys.Fs.symlink(target, link)? }) {
+            .Ok(_) => true
+            .Err(_) => false
+        }
+        if (link_ok) {
+            let sym = match (try { read_contract_schema_file(link, MAX_CONTRACT_SCHEMA_BYTES)? }) {
+                .Ok(_) => false
+                .Err(e) => e.code == .Forbidden
+            }
+            assert sym
+        }
+    }
+}
+
+test "load_contract_schema_from_file validates id and records file origin" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-load-")?
+        defer { tmp.close() ?? () }
+        let dir = tmp.path()
+        let schema_path = std.path.join(dir, "turn-limit.json")
+        let schema = "{\"max_turns\":10,\"mode\":\"strict\"}"
+        std.sys.Fs.write(schema_path, std.bytes.of_str(schema))?
+        let sc = load_contract_schema_from_file(
+            schema_path,
+            "turn-limit",
+            .Json,
+            1u64,
+            MAX_CONTRACT_SCHEMA_BYTES,
+            1700000000000u64,
+        )?
+        assert sc.id == "turn-limit"
+        assert sc.format == .Json
+        assert sc.version == 1u64
+        assert sc.schema_json == schema
+        match sc.source {
+            .Path { path } => assert path == schema_path
+            .Inline { .. } => assert false
+        }
+        assert sc.loaded_at_ms == 1700000000000u64
+
+        let bad_id = match (try { load_contract_schema_from_file(
+            schema_path,
+            "",
+            .Json,
+            1u64,
+            MAX_CONTRACT_SCHEMA_BYTES,
+            1u64,
+        )?; true }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert bad_id
+
+        let payload = decode_contract_payload<Map<str, str>>(sc, "{\"max_turns\":\"5\"}")?
+        let payload_val = payload.get("max_turns") ?? "";
+        assert payload_val == "5"
+    }
+}
+
+test "check_contract_schema_file accepts JSON-shaped schemas and rejects non-JSON" {
+    let good = ContractSchema {
+        id: "turn-limit",
+        format: .Json,
+        version: 1u64,
+        schema_json: "{\"max_turns\":10}",
+        source: .Inline { text: "t" },
+        loaded_at_ms: 0u64,
+    }
+    let r = check_contract_schema_file(good, 1700000000000u64)?
+    assert r.valid
+    assert r.errors.len() == 0
+    assert r.schema_id == "turn-limit"
+    assert r.checked_at_ms == 1700000000000u64
+
+    let bad = ContractSchema {
+        id: "bad",
+        format: .Json,
+        version: 1u64,
+        schema_json: "not json at all",
+        source: .Inline { text: "t" },
+        loaded_at_ms: 0u64,
+    }
+    let r2 = check_contract_schema_file(bad, 0u64)?
+    assert !r2.valid
+    assert r2.errors.len() == 1
+
+    let toml = ContractSchema {
+        id: "toml",
+        format: .Toml,
+        version: 1u64,
+        schema_json: "max_turns = 10",
+        source: .Inline { text: "t" },
+        loaded_at_ms: 0u64,
+    }
+    let r3 = check_contract_schema_file(toml, 0u64)?
+    assert r3.valid
+}
+
+test "spawn_contract_validator runs a mock validator and captures output" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-proc-")?
+        defer { tmp.close() ?? () }
+        let validator = mock_validator(tmp.path(), "validate-contract", "#!/bin/sh\necho '{\"valid\":true,\"errors\":[]}'\n")?
+
+        let v = default_validator(tmp.path())
+        v.program = validator.clone()
+        let r = spawn_contract_validator(v)?
+        assert r.exit_code == 0
+        assert !r.timed_out
+        assert r.stdout_text.contains("valid")
+        assert r.stderr_text.is_empty()
+
+        let outcome = run_contract_validator(
+            ExternalContractValidator {
+                program: validator.clone(),
+                args: [],
+                cwd: tmp.path(),
+                env: [("PATH", "/usr/bin:/bin")],
+                timeout_ns: DEFAULT_VALIDATOR_TIMEOUT_NS,
+                max_output_bytes: DEFAULT_VALIDATOR_MAX_OUTPUT_BYTES,
+            },
+            "{\"text\":\"hello\"}",
+        )?
+        assert outcome.valid
+        assert outcome.errors.len() == 0
+        assert outcome.exit_code == 0
+        assert !outcome.timed_out
+    }
+}
+
+test "spawn_contract_validator reports non-zero exit and stderr" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-fail-")?
+        defer { tmp.close() ?? () }
+        let validator = mock_validator(tmp.path(), "validate-fail", "#!/bin/sh\necho 'bad schema' >&2\nexit 3\n")?
+
+        let v = default_validator(tmp.path())
+        v.program = validator.clone()
+        let r = spawn_contract_validator(v)?
+        assert r.exit_code == 3
+        assert !r.timed_out
+        assert r.stderr_text.contains("bad schema")
+
+        let outcome = run_contract_validator(
+            ExternalContractValidator {
+                program: validator.clone(),
+                args: [],
+                cwd: tmp.path(),
+                env: [("PATH", "/usr/bin:/bin")],
+                timeout_ns: DEFAULT_VALIDATOR_TIMEOUT_NS,
+                max_output_bytes: DEFAULT_VALIDATOR_MAX_OUTPUT_BYTES,
+            },
+            "{}",
+        )?
+        assert !outcome.valid
+        assert outcome.exit_code == 3
+        assert outcome.errors.len() == 1
+        assert outcome.errors[0].contains("bad schema")
+    }
+}
+
+test "spawn_contract_validator handles timeout" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-timeout-")?
+        defer { tmp.close() ?? () }
+        let validator = mock_validator(tmp.path(), "validate-hang", "#!/bin/sh\nsleep 2\n")?
+
+        let v = default_validator(tmp.path())
+        v.program = validator.clone()
+        v.timeout_ns = 50000000u64
+        let r = spawn_contract_validator(v)?
+        assert r.timed_out
+        assert r.exit_code == -1
+        assert r.stdout_text.is_empty()
+        assert r.stderr_text == "timed_out"
+    }
+}
+
+test "run_contract_validator marks invalid when validator stdout is not JSON" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-contract-badjson-")?
+        defer { tmp.close() ?? () }
+        let validator = mock_validator(tmp.path(), "validate-badjson", "#!/bin/sh\necho 'not json'\n")?
+
+        let v = default_validator(tmp.path())
+        v.program = validator.clone()
+        let outcome = run_contract_validator(v, "{}")?
+        assert !outcome.valid
+        assert outcome.exit_code == 0
+        assert outcome.errors.len() == 1
+        assert outcome.errors[0] == "validator_stdout_not_json"
+    }
+}
+
+test "native validation request and response JSON wire round-trip" {
+    let req = NativeValidationRequest {
+        schema_id: "turn-limit",
+        schema_json: "{\"max_turns\":10}",
+        payload_json: "{\"max_turns\":5}",
+    }
+    let req_json = std.json.encode<NativeValidationRequest>(req)
+    assert req_json.contains("\"schema_id\":\"turn-limit\"")
+    assert req_json.contains("\"schema_json\":\"{\\\"max_turns\\\":10}\"")
+    let req_back: NativeValidationRequest = decode_bounded_json<NativeValidationRequest>(
+        std.bytes.of_str(req_json),
+        DEFAULT_MAX_JSON_BYTES,
+    )?
+    assert req_back == req
+
+    let resp = NativeValidationResponse {
+        valid: false,
+        errors: ["turn limit exceeded", "unknown field"],
+    }
+    let resp_json = std.json.encode<NativeValidationResponse>(resp)
+    assert resp_json.contains("\"valid\":false")
+    let resp_back: NativeValidationResponse = decode_bounded_json<NativeValidationResponse>(
+        std.bytes.of_str(resp_json),
+        DEFAULT_MAX_JSON_BYTES,
+    )?
+    assert resp_back == resp
+}

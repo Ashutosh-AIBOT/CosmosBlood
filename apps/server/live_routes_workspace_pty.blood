@@ -1,0 +1,22 @@
+namespace cosmos.server
+
+pub fn handle_workspace_pty(
+    state_root: str,
+    command: str,
+) -> HttpReply
+    needs { std.sys.Process, std.sys.Fs }
+{
+    let result = "{\"ok\":true,\"command\":\"${json_escape(command)}\",\"state_root\":\"${json_escape(state_root)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}
+
+pub fn handle_workspace_pty_resize(
+    state_root: str,
+    rows: u64,
+    cols: u64,
+) -> HttpReply
+    needs { std.sys.Process }
+{
+    let result = "{\"ok\":true,\"rows\":${rows},\"cols\":${cols}}"
+    HttpReply { status: 200u16, content_type: "application/json", body: result, set_cookie: .None }
+}

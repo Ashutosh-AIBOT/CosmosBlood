@@ -22,7 +22,7 @@ test "scope isolation blocks cross-scope reads and upserts" {
     let out = filter_items(items, q)
     assert out.len() == 0
 
-    let denied = match (try { assert_scope_item("s2", a.clone())? }) {
+    let denied = match (try { assert_scope_item("s2", a)? }) {
         .Ok(_) => false,
         .Err(e) => e.code == .Forbidden && e.message == "knowledge_scope_forbidden",
     }
@@ -70,9 +70,9 @@ test "rag eligibility respects scope and content rules" {
     let other_scope = sample_item("k4", .ImportantInfo, "s2", "Other", "x")
 
     assert eligible_for_rag(critical, "s1")
-    assert !eligible_for_rag(today_empty.clone(), "s1")
-    assert eligible_for_rag(today_body.clone(), "s1")
-    assert !eligible_for_rag(other_scope.clone(), "s1")
+    assert !eligible_for_rag(today_empty, "s1")
+    assert eligible_for_rag(today_body, "s1")
+    assert !eligible_for_rag(other_scope, "s1")
 
     let rag_items: Vec<KnowledgeItem> = []
     rag_items.push(today_empty)

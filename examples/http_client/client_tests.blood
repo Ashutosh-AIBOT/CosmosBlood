@@ -1,0 +1,86 @@
+namespace cosmos.example.http_client
+
+fn mock_env(dir: str) -> Vec<str> {
+    ["PATH=${dir}:/usr/bin:/bin"]
+}
+
+test "parses a successful 200 response from the curl extern service" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-http-ok-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let dir = std.path.join(tmp.path(), "curlbin")?
+        std.sys.Fs.make_dir_all(dir)?
+        let bin = std.path.join(dir, "curl")?
+        std.sys.Fs.write(bin, std.bytes.of_str("#!/bin/sh\nprintf 'HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\r\nmock body\n'\nexit 0\n"))?
+        std.sys.Process.run(std.sys.Command {
+            program: "/bin/chmod",
+            args: ["+x", bin.clone()],
+            cwd: "/tmp",
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 5000000000u64,
+            raw_win_args: .None,
+        })?
+        let r = get("http://example.test", 5000u64, .Some(mock_env(dir))) catch {
+            std.sys.IoError { .. } => { assert false }
+        }
+        assert r.ok
+        assert r.status == 200u64
+        assert r.headers.contains("200 OK")
+        assert r.body == "mock body\n"
+    }
+}
+
+test "reports a non-zero curl exit as not ok" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-http-fail-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let dir = std.path.join(tmp.path(), "curlbin")?
+        std.sys.Fs.make_dir_all(dir)?
+        let bin = std.path.join(dir, "curl")?
+        std.sys.Fs.write(bin, std.bytes.of_str("#!/bin/sh\necho could-not-connect >&2\nexit 7\n"))?
+        std.sys.Process.run(std.sys.Command {
+            program: "/bin/chmod",
+            args: ["+x", bin.clone()],
+            cwd: "/tmp",
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 5000000000u64,
+            raw_win_args: .None,
+        })?
+        let r = get("http://example.test", 5000u64, .Some(mock_env(dir))) catch {
+            std.sys.IoError { .. } => { assert false }
+        }
+        assert !r.ok
+        assert r.status == 0u64
+        assert r.body.contains("could-not-connect")
+    }
+}
+
+test "reports a curl timeout as timed_out" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-http-timeout-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let dir = std.path.join(tmp.path(), "curlbin")?
+        std.sys.Fs.make_dir_all(dir)?
+        let bin = std.path.join(dir, "curl")?
+        std.sys.Fs.write(bin, std.bytes.of_str("#!/bin/sh\nsleep 2\nexit 0\n"))?
+        std.sys.Process.run(std.sys.Command {
+            program: "/bin/chmod",
+            args: ["+x", bin.clone()],
+            cwd: "/tmp",
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 5000000000u64,
+            raw_win_args: .None,
+        })?
+        let r = get("http://example.test", 1u64, .Some(mock_env(dir))) catch {
+            std.sys.IoError { .. } => { assert false }
+        }
+        assert !r.ok
+        assert r.body == "timed_out"
+    }
+}

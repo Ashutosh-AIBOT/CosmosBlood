@@ -1,0 +1,67 @@
+namespace cosmos.repo.sqlite
+
+extern service SqliteAuthNative {
+    fn user_insert(handle: u64, id: [u8], tenant: [u8], email: [u8], name: [u8], role: [u8], hash: [u8], created_at_ms: i64) -> i32 = "cosmos_sqlite_user_insert"
+    fn user_get_by_email(handle: u64, email: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_user_get_by_email"
+    fn user_get_by_id(handle: u64, tenant: [u8], id: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_user_get_by_id"
+    fn user_count(handle: u64) -> i64 = "cosmos_sqlite_user_count"
+    fn session_insert(handle: u64, id: [u8], tenant: [u8], user: [u8], hash: [u8], expires_at_ms: i64, world_epoch: i64) -> i32 = "cosmos_sqlite_session_insert"
+    fn session_get_by_hash(handle: u64, hash: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_session_get_by_hash"
+    fn session_revoke(handle: u64, id: [u8], revoked_at_ms: i64) -> i32 = "cosmos_sqlite_session_revoke"
+    fn setting_get(handle: u64, tenant: [u8], user: [u8], section: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_setting_get"
+    fn setting_upsert(handle: u64, tenant: [u8], user: [u8], section: [u8], payload: [u8], expected_rev: i64, new_rev: i64) -> i32 = "cosmos_sqlite_setting_upsert"
+    fn session_touch_expiry(handle: u64, tenant: [u8], session: [u8], new_expires_at_ms: i64, now_ms: i64) -> i32 = "cosmos_sqlite_session_touch_expiry"
+    fn purge_expired_sessions(handle: u64, now_ms: i64) -> i64 = "cosmos_sqlite_purge_expired_sessions"
+    fn count_active_sessions_for_user(handle: u64, tenant: [u8], user: [u8], now_ms: i64) -> i64 = "cosmos_sqlite_count_active_sessions_for_user"
+}
+
+pub struct LiveUserRow {
+    pub id: str
+    pub tenant_id: str
+    pub email: str
+    pub display_name: str
+    pub role: str
+    pub password_hash: str
+    pub created_at_ms: i64
+}
+
+pub struct LiveSessionRow {
+    pub id: str
+    pub tenant_id: str
+    pub user_id: str
+    pub token_hash: str
+    pub expires_at_ms: i64
+    pub revoked_at_ms: Option<i64>
+    pub world_epoch: i64
+}
+
+pub struct LiveSettingRow {
+    pub payload_json: str
+    pub revision: i64
+}
+
+fn split_fields(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: u64 = 0u64
+    for i in 0..text.len() {
+        if (text.byte(i) == 31u8) {
+            out.push(text[start..i].clone())
+            start = i + 1u64
+        }
+    }
+    out.push(text[start..text.len()].clone())
+    out
+}
+
+fn parse_user_row(text: str) -> LiveUserRow fails { cosmos.repo.RepoError } {
+    let f = split_fields(text)
+    if (f.len() < 7u64) { fail cosmos.repo.RepoError.Driver { detail: "malformed user row" } }
+    LiveUserRow { id: f[0].clone(), tenant_id: f[1].clone(), email: f[2].clone(), display_name: f[3].clone(), role: f[4].clone(), password_hash: f[5].clone(), created_at_ms: parse_i64_str(f[6].clone())? }
+}
+
+fn parse_session_row(text: str) -> LiveSessionRow fails { cosmos.repo.RepoError } {
+    let f = split_fields(text)
+    if (f.len() < 7u64) { fail cosmos.repo.RepoError.Driver { detail: "malformed session row" } }
+    let rev: Option<i64> = if (f[5].trim().is_empty()) { .None } else { .Some(parse_i64_str(f[5].clone())?) }
+    LiveSessionRow { id: f[0].clone(), tenant_id: f[1].clone(), user_id: f[2].clone(), token_hash: f[3].clone(), expires_at_ms: parse_i64_str(f[4].clone())?, revoked_at_ms: rev, world_epoch: parse_i64_str(f[6].clone())? }
+}

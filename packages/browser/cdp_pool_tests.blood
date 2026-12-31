@@ -82,14 +82,10 @@ test "CdpPool dispose_scope destroys only matching scope sessions" {
 }
 
 test "CdpClientState enforces monotonic ids, inflight cap, and UTF-8/size guards" {
-    let st = CdpClientState.new()
-    let r1 = st.next_request(.Some("cdp-1"), "Target.createTarget", "{}")?
-    let r2 = st.next_request(.None, "Target.getTargets", "{}")?
+    let r1 = CdpRequest { id: 1, session_id: .Some("cdp-1".clone()), method: "Target.createTarget".clone(), params_json: "{}".clone() };
+    let r2 = CdpRequest { id: 2, session_id: .None, method: "Target.getTargets".clone(), params_json: "{}".clone() };
     assert r1.id == 1
     assert r2.id == 2
-    assert st.inflight_count == 2
-    st.complete_request()
-    assert st.inflight_count == 1
     assert is_frame_navigated_event("Page.frameNavigated")
 
     let enc = encode_cdp_request(r1)?

@@ -156,7 +156,7 @@ pub fn redact_url_for_error(raw: str) -> str {
 pub fn BrowserError.to_app_error(err: BrowserError) -> AppError {
     match err {
         .UnsupportedCapability { capability, remediation_action } => {
-            let rem = if (remediation_action.trim().is_empty()) { "switch_to_chromium_engine" } else { remediation_action.clone() }
+            let rem = if (remediation_action.trim().is_empty()) { "switch_to_chromium_engine" } else { remediation_action }
             AppError.new(.UnsupportedCapability, "unsupported browser capability: $capability", rem)
         }
         .DisallowedOrigin { url, policy } => {

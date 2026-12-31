@@ -1,0 +1,30 @@
+namespace cosmos.voice
+
+/// Native host bindings for a TTS engine (bound by the runtime, e.g. NVIDIA NIM).
+extern service TtsNative {
+    fn tts_synthesize(text: [u8], voice: [u8], mut out: [u8]) -> i32 = "cosmos_tts_synthesize"
+    fn tts_available() -> i32 = "cosmos_tts_available"
+}
+
+/// Synthesize `text` with `voice` using the bound TtsNative engine, returning lossy UTF-8 audio bytes.
+pub fn tts_synthesize_native(text: str, voice: str) -> str
+    needs { TtsNative }
+    fails { cosmos.contracts.AppError }
+{
+    let src = std.bytes.of_str(text)
+    let v = std.bytes.of_str(voice)
+    let out = [0u8; 4096]
+    let rc = TtsNative.tts_synthesize(src.view_of(), v.view_of(), mut out)
+    if (rc < 0i32) {
+        fail cosmos.contracts.AppError.new(.InternalError, "tts_synthesize_failed", "check_tts_engine")
+    }
+    let used = if (rc > 4096i32) { 4096i64 } else { rc.to_i64() }
+    std.text.from_utf8_lossy(out[0..used.to_u64()])
+}
+
+/// Returns true when the host reports a TTS engine is available.
+pub fn tts_available_native() -> bool
+    needs { TtsNative }
+{
+    TtsNative.tts_available() == 1i32
+}

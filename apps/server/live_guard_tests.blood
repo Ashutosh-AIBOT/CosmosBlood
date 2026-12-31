@@ -1,0 +1,50 @@
+namespace cosmos.server
+
+fn req(method: str, path: str, headers: Vec<HttpHeader>, body: str) -> HttpRequest {
+    HttpRequest { method: method.clone(), raw_target: path.clone(), path: path.clone(), query: "", headers: headers.clone(), body: body.clone() }
+}
+
+test "real now_ms is wall clock and monotonic" {
+    provide { ServerNative } {
+        let a = now_ms()
+        let b = now_ms()
+        assert a > 1700000000000i64
+        assert b >= a
+    }
+}
+
+test "mutating routes enforce origin and csrf guards" {
+    provide { cosmos.security.CryptoNative } {
+        let trusted: Vec<str> = ["https://cosmos.example.com"]
+        let raw = "session-token-1"
+        let csrf = try { csrf_token_for_raw(raw.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+        assert !csrf.is_empty()
+
+        let bad_origin = req("POST", "/api/v1/auth/login", [
+            HttpHeader { name: "origin", value: "https://evil.example" },
+        ], "{\"email\":\"a@b.com\",\"password\":\"x\"}")
+        let denied = guard_live_origin(bad_origin, trusted.clone())
+        assert denied is .Some(_)
+        let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert r.status == 403u16
+        assert r.body.contains("untrusted_origin")
+
+        let missing_csrf = req("PUT", "/api/v1/settings/profile", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+        ], "{\"payload_json\":{}}")
+        let csrf_denied = guard_csrf_for_raw(missing_csrf, raw.clone())
+        assert csrf_denied is .Some(_)
+        let rc = csrf_denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert rc.status == 403u16
+        assert rc.body.contains("csrf_token_required")
+
+        let ok_req = req("PUT", "/api/v1/settings/profile", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+            HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() },
+        ], "{\"payload_json\":{}}")
+        assert guard_live_origin(ok_req.clone(), trusted.clone()) is .None
+        assert guard_csrf_for_raw(ok_req, raw.clone()) is .None
+    }
+}

@@ -76,7 +76,7 @@ fn validate_device_id(id: str) -> () fails { cosmos.contracts.AppError } {
 }
 
 pub fn upsert_device(devices: Vec<DeviceEntry>, entry: DeviceEntry) -> Vec<DeviceEntry> fails { cosmos.contracts.AppError } {
-    validate_device_id(entry.device_id.clone())?
+    validate_device_id(entry.device_id)?
     let out: Vec<DeviceEntry> = []
     let replaced = false
     for d in devices {

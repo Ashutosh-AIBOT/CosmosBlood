@@ -1,0 +1,135 @@
+namespace cosmos.mcp.stdio
+
+fn spill_sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "discover_tools",
+        category: "core",
+        description: "Discover MCP tools progressively",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+    let cold_a = cosmos.mcp.catalog.ToolSpec {
+        name: "fs_read",
+        category: "fs",
+        description: "Read a file from the workspace",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = cat.register_tool(cold_a)
+    let cold_b = cosmos.mcp.catalog.ToolSpec {
+        name: "fs_write",
+        category: "fs",
+        description: "Write a file to the workspace",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = cat.register_tool(cold_b)
+    let cold_c = cosmos.mcp.catalog.ToolSpec {
+        name: "browser_navigate",
+        category: "browser",
+        description: "Open a URL in the headless browser",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = cat.register_tool(cold_c)
+    cat
+}
+
+test "discover_tools paginates with limit offset and query" {
+    let cat = spill_sample_catalog()
+    // page 1: limit 2 offset 0
+    let (listed, _cat2, _q2) = handle_tools_list(
+        1u64,
+        move cat,
+        cosmos.mcp.approval.new_approval_queue(),
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 2u64, load: false },
+    )
+    assert listed.ok
+    let body = listed.result_json.unwrap_or("")
+    assert body.contains("total_matching")
+    assert body.contains("\"total_matching\":4")
+    assert body.contains("\"discover_tools\"")
+    assert body.contains("\"fs_read\"")
+
+    // page 2: limit 2 offset 2
+    let cat2 = spill_sample_catalog()
+    let (listed2, _cat3, _q3) = handle_tools_list(
+        2u64,
+        move cat2,
+        cosmos.mcp.approval.new_approval_queue(),
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 2u64, limit: 2u64, load: false },
+    )
+    assert listed2.ok
+    let body2 = listed2.result_json.unwrap_or("")
+    assert body2.contains("\"fs_write\"")
+    assert body2.contains("\"browser_navigate\"")
+
+    // query filter: only fs tools
+    let cat3 = spill_sample_catalog()
+    let queue3 = cosmos.mcp.approval.new_approval_queue()
+    let (listed3, _cat4, _q4) = handle_tools_list(
+        3u64,
+        move cat3,
+        move queue3,
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("fs"), category: .None, offset: 0u64, limit: 20u64, load: false },
+    )
+    assert listed3.ok
+    let body3 = listed3.result_json.unwrap_or("")
+    assert body3.contains("\"total_matching\":2")
+    assert body3.contains("\"fs_read\"")
+    assert body3.contains("\"fs_write\"")
+}
+
+test "deliver_tool_output keeps small payload inline" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-spill-small-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let small = "hello cosmos mcp"
+        let out = deliver_tool_output(small.clone(), "small-1", root.clone())?
+        assert !out.spilled
+        assert out.evidence_ref is .None
+        assert out.inline_payload == small
+        assert out.original_bytes == small.len()
+    }
+}
+
+test "deliver_tool_output spills oversized payload to evidence cache" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-spill-big-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let chunk = "0123456789abcdef"
+        let big = ""
+        for _ in 0..2100 {
+            big.push(chunk)
+        }
+        assert big.len() > SPILL_BUDGET_BYTES
+        let out = deliver_tool_output(big.clone(), "big-1", root.clone())?
+        assert out.spilled
+        assert out.evidence_ref == .Some("ev_big-1")
+        assert out.inline_payload.len() <= 260u64
+        assert out.original_bytes == big.len()
+        // spill file must exist on disk
+        let target = "${root}/mcp/evidence/ev_big-1.json"
+        assert std.sys.Fs.exists(target) catch { std.sys.IoError { .. } => false }
+    }
+}
+
+test "deliver_tool_output rejects unsafe evidence id" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-spill-unsafe-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let denied = match (try { deliver_tool_output("x", "../etc/passwd", root.clone())? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}

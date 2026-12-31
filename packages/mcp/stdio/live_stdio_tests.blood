@@ -1,0 +1,179 @@
+     namespace cosmos.mcp.stdio
+
+fn sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "discover_tools",
+        category: "core",
+        description: "Discover MCP tools",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+    let cold = cosmos.mcp.catalog.ToolSpec {
+        name: "dangerous_write",
+        category: "fs",
+        description: "Write file",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = cat.register_tool(cold)
+    cat
+}
+
+fn sample_state() -> (cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, cosmos.mcp.approval.ApprovalQueue) {
+    let (cat, approvals, queue) = new_stdio_session()
+    approvals.upsert("thread-1", .None, .Review)
+    (cat, approvals, queue)
+}
+
+test "jsonrpc initialize and tools list dispatch" {
+    let init = handle_initialize(1u64)
+    assert init.ok
+    let body = init.result_json.unwrap_or("")
+    assert body.contains("cosmos-mcp")
+    assert body.contains("tools")
+
+    let cat = sample_catalog()
+    let queue = cosmos.mcp.approval.new_approval_queue()
+    let (listed, cat2, _q2) = handle_tools_list(
+        2u64,
+        move cat,
+        move queue,
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 20u64, load: false },
+    )
+    assert listed.ok
+    let listed_body = listed.result_json.unwrap_or("")
+    assert listed_body.contains("discover_tools")
+    assert listed_body.contains("total_matching")
+    assert cat2.tools.len() == 2
+}
+
+test "tools list reports pending approval count" {
+    let (cat, _approvals, queue) = sample_state()
+    let _item = queue.enqueue("apr-1", "tenant-1", "sess-1", "thread-1", "dangerous_write", "/tmp/out.txt", 0u64)
+
+    let (listed, _cat2, _q2) = handle_tools_list(
+        2u64,
+        move cat,
+        move queue,
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 20u64, load: false },
+    )
+    assert listed.ok
+    assert listed.result_json.unwrap_or("").contains("\"pending_approvals\":1")
+}
+
+test "tools call blocks unloaded tool" {
+    let (cat, approvals, queue) = sample_state()
+    let (not_loaded, _cat2, _appr2, _q2) = handle_tools_call(
+        3u64,
+        move cat,
+        move approvals,
+        move queue,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !not_loaded.ok
+    match not_loaded.error {
+        .Some(e) => assert e.message == "tool_not_loaded",
+        .None => assert false,
+    }
+}
+
+test "approval flow: destructive call enqueues pending, decide executes it" {
+    let (cat, approvals, queue) = sample_state()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "dangerous_write",
+        category: "fs",
+        description: "Write file",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+
+    let (listed, cat2, _q2) = handle_tools_list(
+        4u64,
+        move cat,
+        cosmos.mcp.approval.new_approval_queue(),
+        "sess-1",
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("dangerous"), category: .None, offset: 0u64, limit: 20u64, load: true },
+    )
+    assert listed.ok
+
+    let aid = "sess-1::dangerous_write::/tmp/out.txt"
+    let (pending, cat3, appr2, q2) = handle_tools_call(
+        5u64,
+        move cat2,
+        move approvals,
+        move queue,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert pending.ok
+    let body_str = pending.result_json.clone().unwrap_or("")
+    assert body_str.contains("pending_approval")
+    assert body_str.contains(aid)
+
+    let (status, q3) = handle_mcp_status(6u64, move q2, "sess-1")
+    assert status.ok
+    assert status.result_json.unwrap_or("").contains("\"pending_approvals\":1")
+
+    let (decided, _cat4, _appr3, q4) = handle_tools_call(
+        7u64,
+        move cat3,
+        move appr2,
+        move q3,
+        "thread-1",
+        McpToolCallParams {
+            name: "dangerous_write",
+            session_id: "sess-1",
+            target: "/tmp/out.txt",
+            human_verified: true,
+            destructive: true,
+            approval_id: .Some(aid),
+            approval_action: .Some(.AllowOnce),
+        },
+    )
+    assert decided.ok
+    assert decided.result_json.unwrap_or("").contains("accepted")
+
+    let (status2, _q5) = handle_mcp_status(8u64, move q4, "sess-1")
+    assert status2.ok
+    assert status2.result_json.unwrap_or("").contains("\"pending_approvals\":0")
+}
+
+test "approval decide rejects unknown id and stale revision" {
+    let (cat, approvals, queue) = sample_state()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "dangerous_write",
+        category: "fs",
+        description: "Write file",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
+
+    let (not_found, _c, _a, _q) = handle_tools_call(
+        9u64,
+        move cat,
+        move approvals,
+        move queue,
+        "thread-1",
+        McpToolCallParams {
+            name: "dangerous_write",
+            session_id: "sess-1",
+            target: "/tmp/out.txt",
+            human_verified: true,
+            destructive: true,
+            approval_id: .Some("does-not-exist"),
+            approval_action: .Some(.AllowOnce),
+        },
+    )
+    assert !not_found.ok
+    match not_found.error {
+        .Some(e) => assert e.code == -32012i64,
+        .None => assert false,
+    }
+}

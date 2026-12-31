@@ -12,7 +12,7 @@ test "jitter bounds and clamp" {
 
 test "boot order is L8-first and deterministic" {
     let order = boot_order()
-    assert is_l8_first(order.clone())
+    assert is_l8_first(order)
     assert order.len() == 4
     match order[0] { .IdentityL8First => { assert true }, _ => { assert false } }
     match order[1] { .WorkspaceL9Relay => { assert true }, _ => { assert false } }
@@ -40,7 +40,7 @@ test "diagnostic log ring buffer caps at 2MB" {
         i = i + 1
     }
     assert log.bytes_used <= MAX_LOG_BYTES
-    assert log_len(log.clone()) > 0
+    assert log_len(log) > 0
     // oldest entries were dropped, newest retained
     let last = log.entries[log.entries.len() - 1].clone()
     assert last.at_ms == 5999

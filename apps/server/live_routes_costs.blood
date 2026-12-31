@@ -1,0 +1,56 @@
+namespace cosmos.server
+
+pub fn handle_get_costs(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entries = try {
+        cosmos.modules.costs.read_cost_entries(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_post_costs(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entry = std.json.decode<cosmos.modules.costs.CostEntry>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_cost_entry_json"), set_cookie: .None } }
+    }
+    if (entry.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "cost_scope_forbidden"), set_cookie: .None }
+    }
+    try {
+        cosmos.modules.costs.append_cost_entry(state_root, scope_id.clone(), entry)?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"scope_id\":\"${json_escape(scope_id)}\"}", set_cookie: .None }
+}
+
+pub fn handle_export_costs_csv(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entries = try {
+        cosmos.modules.costs.read_cost_entries(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let csv = cosmos.modules.costs.export_cost_csv(entries)
+    HttpReply { status: 200u16, content_type: "text/csv; charset=utf-8", body: csv, set_cookie: .None }
+}
+
+fn app_error_to_reply(e: cosmos.contracts.AppError) -> HttpReply {
+    HttpReply { status: e.http_status, content_type: "application/json", body: json_error("app_error", e.message), set_cookie: .None }
+}
