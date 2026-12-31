@@ -1,0 +1,155 @@
+namespace cosmos.desktop
+
+pub const SIDECAR_MODE_HOST: str = "127.0.0.1"
+pub const SIDECAR_MODE_PORT: str = "0"
+
+@derive(Eq, Show)
+pub struct SidecarLaunchPlan {
+    pub server_bin: str
+    pub args: Vec<str>
+    pub env: Vec<str>
+}
+
+fn is_absolute_path(p: str) -> bool {
+    let s = p.trim()
+    s.len() > 0u64 && s.byte(0) == 47u8
+}
+
+fn has_traversal(p: str) -> bool {
+    let s = p.trim()
+    s.contains("..")
+}
+
+/// Validate the cosmos-server binary before launching: absolute path, no traversal, must exist.
+pub fn validate_server_bin(server_bin: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let bin = server_bin.trim()
+    if (bin.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "server_bin_required", "set_cosmos_server_bin")
+    }
+    if (!is_absolute_path(bin.clone())) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "server_bin_not_absolute", "use_absolute_bin_path")
+    }
+    if (has_traversal(bin.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "server_bin_traversal", "remove_dotdot_segments")
+    }
+    let exists = std.sys.Fs.exists(bin.clone()) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        fail cosmos.contracts.AppError.new(.NotFound, "server_bin_missing", "install_cosmos_server")
+    }
+}
+
+/// Build the sidecar launch plan with an explicit, minimal env (no secret forwarding).
+pub fn build_sidecar_launch_plan(
+    server_bin: str,
+    state_root: str,
+    data_dir: str,
+    web_dist: Option<str>,
+) -> SidecarLaunchPlan needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    validate_server_bin(server_bin.clone())?
+    let env: Vec<str> = [
+        "COSMOS_BIND_HOST=127.0.0.1",
+        "COSMOS_PORT=0",
+        "COSMOS_DATA_DIR=${data_dir}",
+        "COSMOS_STATE_ROOT=${state_root}",
+    ]
+    match web_dist {
+        .Some(wd) => {
+            if (!wd.trim().is_empty()) {
+                env.push("COSMOS_WEB_DIST=${wd.trim()}")
+            }
+        },
+        .None => { () },
+    }
+    SidecarLaunchPlan {
+        server_bin: server_bin.clone(),
+        args: [],
+        env: env,
+    }
+}
+
+/// Build a std.sys.Command for the supervised cosmos-server sidecar.
+pub fn build_sidecar_launch_command(
+    server_bin: str,
+    state_root: str,
+    data_dir: str,
+    web_dist: Option<str>,
+) -> std.sys.Command needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let plan = build_sidecar_launch_plan(server_bin, state_root, data_dir, web_dist)?
+    let base = std.sys.command(plan.server_bin.clone())
+    std.sys.Command {
+        program: plan.server_bin.clone(),
+        args: plan.args,
+        cwd: base.cwd,
+        env: .Some(plan.env),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+}
+
+fn take_url_token(line: str, start: u64) -> str {
+    let end: u64 = start
+    while (end < line.len()) {
+        let b = line.byte(end)
+        if (b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8) { break }
+        end = end + 1u64
+    }
+    line[start..end].clone()
+}
+
+fn port_value_ok(ds: str) -> Option<u64> {
+    if (ds.len() == 0u64 || ds.len() > 5u64) { return .None }
+    for i in 0..ds.len() {
+        let b = ds.byte(i)
+        if (b < 48u8 || b > 57u8) { return .None }
+    }
+    let v = std.num.parse_u64(ds) catch { _ => return .None }
+    .Some(v)
+}
+
+/// Strict loopback URL parser for COSMOS_SERVER_URL=http://127.0.0.1:<port>.
+/// Rejects non-loopback hosts, spoofed `127.0.0.1.evil.com`, and ports 0 / >65535.
+fn is_valid_sidecar_url(url: str) -> bool {
+    let u = url.trim()
+    if (!u.starts_with("http://127.0.0.1:")) { return false }
+    let rest = u[17..u.len()].clone()
+    let port_end: u64 = 0u64
+    while (port_end < rest.len()) {
+        let b = rest.byte(port_end)
+        if (b >= 48u8 && b <= 57u8) { port_end = port_end + 1u64 } else { break }
+    }
+    if (port_end == 0u64) { return false }
+    let port_ds = rest[0..port_end].clone()
+    let .Some(pv) = port_value_ok(port_ds.clone()) else { return false }
+    if (pv < 1u64 || pv > 65535u64) { return false }
+    let after = rest[port_end..rest.len()].clone()
+    if (after.is_empty()) { return true }
+    let first = after.byte(0)
+    first == 47u8 || first == 63u8 || first == 35u8
+}
+
+/// Extract COSMOS_SERVER_URL=http://127.0.0.1:<port> from a sidecar log line.
+pub fn parse_sidecar_url(line: str) -> Option<str> {
+    let marker = "COSMOS_SERVER_URL="
+    let start = line.find(marker) catch { _ => return .None }
+    let url_start = start + marker.len()
+    let token = take_url_token(line, url_start)
+    if (is_valid_sidecar_url(token.clone())) { .Some(token) } else { .None }
+}
+
+@derive(Copy, Eq, Show)
+pub enum RestartDecision {
+    RestartAfterMs(u64),
+    NoRestart,
+    Exhausted,
+}
+
+/// Restart decision state machine. Healthy uptime clears the backoff counter (caller resets attempt to 0).
+pub fn sidecar_restart_decision(attempt: u32, healthy: bool) -> RestartDecision {
+    if (healthy) { return .NoRestart }
+    match (sidecar_restart_backoff_ms(attempt)) {
+        .Some(ms) => .RestartAfterMs(ms),
+        .None => .Exhausted,
+    }
+}
