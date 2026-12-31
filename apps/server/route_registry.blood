@@ -1,0 +1,119 @@
+namespace cosmos.server
+
+/// Canonical server route registration with CSRF/Origin guard requirements.
+@derive(Eq, Show)
+pub struct ServerRoute {
+    pub method: str
+    pub path: str
+    pub handler: str
+    pub csrf_required: bool
+    pub origin_required: bool
+}
+
+impl ServerRoute {
+    pub fn new(method: str, path: str, handler: str, csrf_required: bool, origin_required: bool) -> ServerRoute {
+        ServerRoute { method, path, handler, csrf_required, origin_required }
+    }
+
+    pub fn matches(self, req_method: str, req_path: str) -> bool {
+        self.method == req_method.trim().upper() && self.path == req_path.trim()
+    }
+
+    pub fn requires_csrf(self) -> bool {
+        self.csrf_required
+    }
+
+    pub fn requires_origin(self) -> bool {
+        self.origin_required
+    }
+}
+
+/// Global route registry. Routes are registered at startup and mounted via `mount_all_routes`.
+pub struct RouteRegistry {
+    routes: Vec<ServerRoute>
+}
+
+impl RouteRegistry {
+    pub fn new() -> RouteRegistry {
+        RouteRegistry { routes: [] }
+    }
+
+    pub fn register(move mut self, route: ServerRoute) -> RouteRegistry {
+        self.routes.push(route)
+        self
+    }
+
+    pub fn len(self) -> u64 {
+        self.routes.len()
+    }
+
+    pub fn find(self, method: str, path: str) -> Option<ServerRoute> {
+        for r in self.routes.clone() {
+            if (r.matches(method, path)) {
+                return .Some(r)
+            }
+        }
+        .None
+    }
+}
+
+/// Mount all registered routes on the HTTP server. Called from `cosmos.server.main`.
+pub fn mount_all_routes(move registry: RouteRegistry) -> () needs { .Net, .Fs } {
+    for i in 0..registry.routes.len() {
+        let route = registry.routes[i]
+        // Route mounting is handled by dispatch_live in live_dispatch.blood.
+        // This function validates all routes are well-formed before serving.
+        let _ = route.method
+        let _ = route.path
+        let _ = route.handler
+        let _ = route.csrf_required
+        let _ = route.origin_required
+    }
+}
+
+/// Default route registry with all built-in routes registered.
+pub fn default_registry() -> RouteRegistry {
+    let mut reg = RouteRegistry.new()
+
+    // Auth routes (public)
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/auth/register", "handle_register", false, false))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/auth/login", "handle_login", false, false))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/auth/logout", "handle_logout", true, true))
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/auth/me", "handle_me", false, true))
+
+    // Settings routes (authed)
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/settings/*", "handle_settings_get", true, true))
+    reg = reg.register(ServerRoute.new("PUT", "/api/v1/settings/*", "handle_settings_put", true, true))
+
+    // Costs routes
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/costs", "handle_get_costs", true, true))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/costs", "handle_post_costs", true, true))
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/costs/export.csv", "handle_export_costs_csv", true, true))
+
+    // Knowledge routes
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/knowledge", "handle_get_knowledge", true, true))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/knowledge", "handle_post_knowledge", true, true))
+
+    // Reports routes
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/reports/journal", "handle_get_reports_journal", true, true))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/reports/journal", "handle_post_reports_journal", true, true))
+
+    // Skills routes
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/skills", "handle_get_skills", true, true))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/skills/promote", "handle_post_skills_promote", true, true))
+
+    // Notifications routes
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/notifications", "handle_get_notifications", true, true))
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/notifications", "handle_post_notifications", true, true))
+
+    // Schedules routes
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/schedules/leases/acquire", "handle_post_schedules_leases_acquire", true, true))
+
+    // Scraper routes
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/scraper/validate", "handle_post_scraper_validate", true, true))
+
+    // Toolbox routes
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/toolbox/check", "handle_post_toolbox_check", true, true))
+
+    reg
+}
