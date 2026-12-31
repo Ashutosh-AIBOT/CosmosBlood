@@ -1,0 +1,13 @@
+namespace cosmos.mcp
+
+test "auto reviewer safety net blocks destructive commands regardless of llm" {
+    assert is_destructive_command("rm -rf /etc")
+    assert is_destructive_command("git push --force origin main")
+    assert is_destructive_command("DROP TABLE users;")
+    assert !is_destructive_command("blood test packages/mcp --engine native")
+
+    assert evaluate_auto_review("rm -rf /", true, "/tmp/a") == .BlockDestructive
+    assert evaluate_auto_review("cat file", true, "/home/u/.config/auth.json") == .RequireHuman
+    assert evaluate_auto_review("blood check", true, "/tmp/ok") == .Allow
+    assert evaluate_auto_review("blood check", false, "/tmp/ok") == .RequireHuman
+}

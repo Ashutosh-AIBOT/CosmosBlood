@@ -1,0 +1,16 @@
+namespace cosmos.api
+
+test "proxy guard strips spoofed headers collapses double prefix and validates tunnel" {
+    assert should_strip_forwarded_header("X-Forwarded-For", false)
+    assert !should_strip_forwarded_header("X-Forwarded-For", true)
+    assert !should_strip_forwarded_header("Content-Type", false)
+
+    assert collapse_double_api_prefix("/api/wp/api/v1/projects") == "/api/v1/projects"
+    assert collapse_double_api_prefix("/api/api/v1/health") == "/api/v1/health"
+    assert collapse_double_api_prefix("/api/v1/health") == "/api/v1/health"
+
+    assert is_safe_tunnel_base_path("")
+    assert is_safe_tunnel_base_path("/cosmos")
+    assert !is_safe_tunnel_base_path("https://evil.example")
+    assert !is_safe_tunnel_base_path("/cosmos/../admin")
+}

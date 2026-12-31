@@ -1,0 +1,45 @@
+namespace cosmos.mcp
+
+/// Outcome of the independent destructive-path safety net.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ReviewVerdict {
+    Allow,
+    RequireHuman,
+    BlockDestructive,
+}
+
+/// Independent non-LLM safety net that blocks destructive shell/SQL/git commands.
+/// Runs unconditionally BEFORE trusting any AI Auto-Reviewer verdict.
+pub fn is_destructive_command(cmd: str) -> bool {
+    let c = cmd.trim().lower()
+    if (c.len() == 0u64) { return false }
+    c.contains("rm -rf /")
+        || c.contains("rm -rf ~")
+        || c.contains("git push --force")
+        || c.contains("git push -f ")
+        || c.contains("git reset --hard")
+        || c.contains("drop table")
+        || c.contains("drop database")
+        || c.contains("truncate table")
+        || c.contains("chmod -r 777")
+        || c.contains("mkfs.")
+        || c.contains("dd if=")
+}
+
+/// Combine an AI reviewer hint with the independent safety floor & protected targets.
+pub fn evaluate_auto_review(
+    cmd_or_target: str,
+    llm_approved: bool,
+    target_path: str
+) -> ReviewVerdict {
+    if (is_destructive_command(cmd_or_target)) {
+        return .BlockDestructive
+    }
+    if (cosmos.mcp.approval.is_protected_target(target_path)) {
+        return .RequireHuman
+    }
+    if (llm_approved) {
+        return .Allow
+    }
+    .RequireHuman
+}
