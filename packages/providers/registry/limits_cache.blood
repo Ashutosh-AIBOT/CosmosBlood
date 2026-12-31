@@ -1,0 +1,117 @@
+namespace cosmos.providers
+
+/// Source of a cached account limit/health observation.
+@derive(Copy, Eq, Show, std.Json)
+pub enum LimitSource {
+    Probe,
+    Event,
+}
+
+/// Single quota window reported by a provider account (e.g. 5h, 7d, monthly).
+@derive(Eq, Show, std.Json)
+pub struct UsageWindow {
+    pub label: str
+    pub used_pct: u32
+    pub resets_at_ms: Option<u64> = .None
+}
+
+/// Cached quota and health snapshot for one provider account.
+@derive(Eq, Show, std.Json)
+pub struct AccountLimitsEntry {
+    pub cache_key: str
+    pub cli: CliKind
+    pub account_id: str
+    pub health: AccountHealth = .NeedsSignIn
+    pub source: LimitSource = .Probe
+    pub observed_at_ms: u64 = 0u64
+    pub windows: Vec<UsageWindow> = []
+    pub installed_version: Option<str> = .None
+    pub version_ok: bool = false
+}
+
+/// Normalize cache keys so `server-default:<p>` aliases `global:<p>`.
+pub fn canonical_limit_key(cli: CliKind, raw_account_id: str) -> str {
+    let p = cli_canonical_id(cli)
+    let aid = raw_account_id.trim()
+    let default_p = "server-default:${p}"
+    let norm = if (aid.len() == 0 || aid == "server-default" || aid == default_p) {
+        "global"
+    } else if (aid.starts_with("server-default:")) {
+        "global"
+    } else {
+        aid
+    }
+    "${p}|${norm}"
+}
+
+/// In-memory limits cache with monotonic freshness protection.
+/// A slow async `.Probe` with `observed_at_ms <= existing.observed_at_ms`
+/// never overwrites a fresher live `.Event` (such as `LimitReached`).
+pub struct LimitsCache {
+    pub entries: Vec<AccountLimitsEntry> = []
+}
+
+pub fn new_limits_cache() -> LimitsCache {
+    LimitsCache { entries: [] }
+}
+
+/// Insert or update an entry only if it is strictly fresher, or equal-time Event over Probe.
+/// Returns true when the write was accepted, false when rejected as stale.
+pub fn LimitsCache.record(mut c: LimitsCache, incoming: AccountLimitsEntry) -> bool {
+    let key = canonical_limit_key(incoming.cli, incoming.account_id)
+    let normalized = AccountLimitsEntry {
+        cache_key: key.clone(),
+        cli: incoming.cli,
+        account_id: incoming.account_id.clone(),
+        health: incoming.health,
+        source: incoming.source,
+        observed_at_ms: incoming.observed_at_ms,
+        windows: incoming.windows.clone(),
+        installed_version: incoming.installed_version.clone(),
+        version_ok: incoming.version_ok,
+    }
+    let found_idx: Option<u64> = .None
+    for i in 0..c.entries.len() {
+        if (c.entries[i].cache_key == key) {
+            found_idx = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = found_idx else {
+        c.entries.push(normalized)
+        return true
+    }
+    let existing = c.entries[idx]
+    if (incoming.observed_at_ms < existing.observed_at_ms) {
+        return false
+    }
+    if (incoming.observed_at_ms == existing.observed_at_ms
+        && incoming.source == .Probe
+        && existing.source == .Event) {
+        return false
+    }
+    c.entries[idx] = normalized
+    true
+}
+
+/// Look up cached limits entry without spawning any probe.
+pub fn LimitsCache.get(c: LimitsCache, cli: CliKind, raw_account_id: str) -> Option<AccountLimitsEntry> {
+    let key = canonical_limit_key(cli, raw_account_id)
+    for i in 0..c.entries.len() {
+        if (c.entries[i].cache_key == key) {
+            return .Some(c.entries[i].clone())
+        }
+    }
+    .None
+}
+
+/// Zero-probe summary count of accounts currently marked `NeedsSignIn`.
+pub fn LimitsCache.sign_in_needed_count(c: LimitsCache) -> u32 {
+    let count: u32 = 0
+    for i in 0..c.entries.len() {
+        if (c.entries[i].health == .NeedsSignIn) {
+            count = count + 1
+        }
+    }
+    count
+}

@@ -1,0 +1,116 @@
+namespace cosmos.providers
+
+test "all eight cli contracts and semver matrix" {
+    let contracts = all_cli_contracts()
+    assert contracts.len() == 8
+
+    let claude = contract_for_cli(.Claude)
+    assert claude.default_transport == .Sdk
+    assert version_meets_minimum("2.1.278", claude.min_version)
+    assert !version_meets_minimum("2.0.1", claude.min_version)
+    assert cli_version_remediation(.Claude, claude.min_version) == "upgrade_cli_claude_to_2.1.278"
+
+    let kilo = contract_for_cli(.Kilo)
+    assert kilo.default_transport == .Acp
+    assert version_meets_minimum("7.9.0", kilo.min_version)
+    assert !version_meets_minimum("7.7.9", kilo.min_version)
+}
+
+test "limits cache prevents stale probe overwrite and normalizes keys" {
+    let cache = new_limits_cache()
+    assert canonical_limit_key(.Claude, "server-default:claude") == "claude|global"
+    assert canonical_limit_key(.Claude, "server-default") == "claude|global"
+
+    let ev = AccountLimitsEntry {
+        cache_key: "",
+        cli: .Claude,
+        account_id: "server-default:claude",
+        health: .LimitReached,
+        source: .Event,
+        observed_at_ms: 300u64,
+        windows: [UsageWindow { label: "5h", used_pct: 100u32, resets_at_ms: .Some(900u64) }],
+        installed_version: .Some("2.1.300"),
+        version_ok: true,
+    }
+    assert cache.record(ev)
+
+    let stale_probe = AccountLimitsEntry {
+        cache_key: "",
+        cli: .Claude,
+        account_id: "global",
+        health: .Ready,
+        source: .Probe,
+        observed_at_ms: 100u64,
+        windows: [],
+        installed_version: .Some("2.1.300"),
+        version_ok: true,
+    }
+    assert !cache.record(stale_probe)
+
+    let .Some(got) = cache.get(.Claude, "global") else { assert false }
+    assert got.health == .LimitReached
+}
+
+test "failure taxonomy classifies http and stderr" {
+    let rl = classify_failure(1, "too many requests", .Some(429u16), .Some("45"))
+    assert rl.kind == .RateLimited
+    assert rl.retry_after_ms == .Some(45000u64)
+
+    let q = classify_failure(1, "Free usage limit reached", .None, .None)
+    assert q.kind == .Quota
+    assert q.permanent
+
+    let ov = classify_failure(1, "maximum context length exceeded", .Some(400u16), .None)
+    assert ov.kind == .ContextOverflow
+
+    assert parse_retry_after_ms("not-a-number") is .None
+}
+
+test "retry budget 429 wait loopback and refund saturation" {
+    let budget = new_retry_budget(128000u64)
+    let rl = ClassifiedFailure { kind: .RateLimited, retry_after_ms: .Some(45000u64), permanent: false }
+    let a1 = decide_failover(mut budget, rl, false)
+    match a1 {
+        .RetrySame { wait_ms } => assert wait_ms == 46000u64,
+        _ => assert false,
+    }
+    assert budget.turn_rounds_left == TURN_RETRY_ROUNDS
+
+    let too_long = ClassifiedFailure { kind: .RateLimited, retry_after_ms: .Some(120000u64), permanent: false }
+    match decide_failover(mut budget, too_long, false) {
+        .FailoverAccountOrModel { reason, min_context_tokens } => assert reason == .RateLimited,
+        _ => assert false,
+    }
+
+    let net_budget = new_retry_budget(32000u64)
+    let net_err = ClassifiedFailure { kind: .Network, retry_after_ms: .None, permanent: false }
+    match decide_failover(mut net_budget, net_err, true) {
+        .RetrySame { wait_ms } => assert wait_ms >= 2000u64,
+        _ => assert false,
+    }
+    match decide_failover(mut net_budget, net_err, true) {
+        .FailoverAccountOrModel { reason, min_context_tokens } => assert reason == .Network,
+        _ => assert false,
+    }
+
+    for _ in 0..16 {
+        record_response_success(mut budget)
+    }
+    assert budget.turn_rounds_left == TURN_RETRY_ROUNDS
+}
+
+test "breaker cooldown and rate limiter zero sleep" {
+    let br = new_failover_breaker()
+    assert br.allow("kilo|acct-1", 1000u64)
+    br.trip("kilo|acct-1", 1000u64, 5000u64, .Quota)
+    assert !br.allow("kilo|acct-1", 5999u64)
+    assert br.allow("kilo|acct-1", 6000u64)
+
+    let lim = new_token_rate_limiter(2u64, 1u64, 1000u64)
+    assert lim.take(1u64, 1000u64).allowed
+    assert lim.take(1u64, 1000u64).allowed
+    let denied = lim.take(1u64, 1000u64)
+    assert !denied.allowed
+    assert denied.wait_ms == 1000u64
+    assert lim.take(1u64, 2000u64).allowed
+}
