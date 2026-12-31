@@ -4,9 +4,9 @@ Package {
     caps: [.Clock, .Random]
     test_caps: [.Fs, .Env, .Random]
     ffi: Ffi {
-        symbols: ["cosmos_crypto_*"]
+        symbols: ["cosmos_crypto_*", "cosmos_tpm_*"]
         common: Link {
-            c_sources: ["cosmos_crypto_shim.c"]
+            c_sources: ["cosmos_crypto_shim.c", "cosmos_tpm_shim.c"]
             libs: ["crypto"]
         }
     }

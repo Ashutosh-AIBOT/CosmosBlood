@@ -1,0 +1,252 @@
+namespace cosmos.security
+
+/// Key rotation schedule, execution, and COSMOS_* secret rotation.
+/// Every rotation creates a new key version, seals the material to the TPM,
+/// and records an immutable history entry. Old versions are retained for
+/// decryption of ciphertext produced under them; they are never deleted here.
+@derive(Copy, Eq, Show, std.Json)
+pub enum RotationTrigger {
+    Scheduled
+    OnDemand
+    CompromiseSuspected
+}
+
+@derive(Eq, Show, std.Json)
+pub struct KeyVersionMeta {
+    pub key_id: str
+    pub version: u32
+    pub rotated_at_ms: u64
+    pub trigger: RotationTrigger
+    pub tpm_pcr_mask: u32
+}
+
+@derive(Eq, Show)
+pub struct RotationSchedule {
+    pub key_id: str
+    pub scope_id: str
+    pub interval_ms: u64
+    pub max_age_ms: u64
+    pub grace_period_ms: u64
+    pub next_due_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RotationResult {
+    pub key_id: str
+    pub scope_id: str
+    pub name: str
+    pub old_version: u32
+    pub new_version: u32
+    pub rotated_at_ms: u64
+}
+
+pub struct KeyRotationManager {
+    pub versions: std.SecureMap<str, u32>
+    pub schedules: std.SecureMap<str, RotationSchedule>
+    pub history: Vec<KeyVersionMeta>
+}
+
+pub const DEFAULT_ROTATION_INTERVAL_MS: u64 = 7u64 * 24u64 * 60u64 * 60u64 * 1000u64
+pub const MAX_KEY_AGE_MS: u64 = 30u64 * 24u64 * 60u64 * 60u64 * 1000u64
+pub const ROTATION_GRACE_PERIOD_MS: u64 = 24u64 * 60u64 * 60u64 * 1000u64
+pub const COSMOS_SECRET_PREFIX: str = "COSMOS_"
+pub const DEFAULT_KEY_VERSION: u32 = 1u32
+
+pub fn is_valid_key_id(key_id: str) -> bool {
+    is_valid_secret_name(key_id)
+}
+
+/// Build a rotation schedule whose first due point is `now_ms + interval_ms`.
+pub fn new_rotation_schedule(key_id: str, scope_id: str, now_ms: u64, interval_ms: u64) -> RotationSchedule {
+    RotationSchedule {
+        key_id: key_id.clone(),
+        scope_id: scope_id.clone(),
+        interval_ms,
+        max_age_ms: MAX_KEY_AGE_MS,
+        grace_period_ms: ROTATION_GRACE_PERIOD_MS,
+        next_due_ms: now_ms + interval_ms,
+    }
+}
+
+pub fn is_rotation_due(sched: RotationSchedule, now_ms: u64) -> bool {
+    now_ms >= sched.next_due_ms
+}
+
+/// True when the schedule is overdue but still inside its grace window.
+pub fn is_rotation_in_grace(sched: RotationSchedule, now_ms: u64) -> bool {
+    now_ms >= sched.next_due_ms && now_ms < sched.next_due_ms + sched.grace_period_ms
+}
+
+/// Advance a schedule's next due point to `now_ms + interval_ms`.
+pub fn schedule_next(sched: RotationSchedule, now_ms: u64) -> RotationSchedule {
+    RotationSchedule {
+        key_id: sched.key_id.clone(),
+        scope_id: sched.scope_id.clone(),
+        interval_ms: sched.interval_ms,
+        max_age_ms: sched.max_age_ms,
+        grace_period_ms: sched.grace_period_ms,
+        next_due_ms: now_ms + sched.interval_ms,
+    }
+}
+
+/// True when a key created at `created_at_ms` has exceeded `MAX_KEY_AGE_MS`.
+/// Future or equal timestamps are never stale (clock-skew safe).
+pub fn is_key_stale(created_at_ms: u64, now_ms: u64) -> bool {
+    if (now_ms < created_at_ms) { return false }
+    now_ms - created_at_ms > MAX_KEY_AGE_MS
+}
+
+pub fn KeyRotationManager.new() -> KeyRotationManager
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let versions: std.SecureMap<str, u32> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "rotation_index_init_failed",
+                "retry_operation",
+            )
+        }
+    }
+    let schedules: std.SecureMap<str, RotationSchedule> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "rotation_schedule_index_init_failed",
+                "retry_operation",
+            )
+        }
+    }
+    KeyRotationManager { versions, schedules, history: [] }
+}
+
+pub fn KeyRotationManager.current_version(mgr: KeyRotationManager, key_id: str) -> u32 {
+    match mgr.versions.get_cloned_str(key_id) {
+        .Some(v) => v
+        .None => DEFAULT_KEY_VERSION
+    }
+}
+
+pub fn KeyRotationManager.add_schedule(mut mgr: KeyRotationManager, sched: RotationSchedule) {
+    mgr.schedules.insert(sched.key_id.clone(), sched.clone())
+}
+
+/// Rotate a single key version: generate fresh 32-byte material, seal it to the TPM,
+/// bump the version, and append a history entry. Returns the new version.
+pub fn rotate_key(
+    mut mgr: KeyRotationManager,
+    key_id: str,
+    now_ms: u64,
+    trigger: RotationTrigger,
+    pcr_mask: u32
+) -> u32 needs { std.sys.Random, TpmStore } fails { cosmos.contracts.AppError }
+{
+    if (!is_valid_key_id(key_id)) {
+        fail cosmos.contracts.AppError.validation(
+            "invalid key id: must match ^[A-Z0-9_]{1,80}$$",
+            "use_valid_key_id",
+        )
+    }
+    let current = KeyRotationManager.current_version(mgr, key_id)
+    let next = current + 1u32
+    let material = std.sys.Random.bytes(32) catch {
+        std.os.Errno { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "rotation_material_csprng_failed",
+                "retry_rotation",
+            )
+        }
+    }
+    let _sealed_ref = TpmStore.seal_key(std.Redacted.new(key_id.clone()), material.view_of(), pcr_mask)?
+    mgr.versions.insert(key_id.clone(), next)
+    mgr.history.push(KeyVersionMeta {
+        key_id: key_id.clone(),
+        version: next,
+        rotated_at_ms: now_ms,
+        trigger,
+        tpm_pcr_mask: pcr_mask,
+    })
+    next
+}
+
+/// Rotate every vault entry whose name is a `COSMOS_*` secret. Non-COSMOS keys
+/// are left untouched. Returns one result per rotated secret.
+pub fn rotate_all_cosmos_secrets(
+    mut idx: VaultMetaIndex,
+    mut mgr: KeyRotationManager,
+    now_ms: u64,
+    trigger: RotationTrigger,
+    pcr_mask: u32
+) -> Vec<RotationResult> needs { std.sys.Random, TpmStore } fails { cosmos.contracts.AppError }
+{
+    let results: Vec<RotationResult> = []
+    let i: u64 = 0
+    while (i < idx.entries.len()) {
+        if (is_cosmos_secret_name(idx.entries[i].name)) {
+            let name = idx.entries[i].name.clone()
+            let scope_id = idx.entries[i].scope_id.clone()
+            let masked = idx.entries[i].masked_hint.clone()
+            let old_version = KeyRotationManager.current_version(mgr, name)
+            let new_version = rotate_key(mut mgr, name, now_ms, trigger, pcr_mask)?
+            idx.entries[i] = VaultEntryMeta {
+                scope_id: scope_id.clone(),
+                name: name.clone(),
+                key_version: new_version,
+                masked_hint: masked,
+                updated_at_ms: now_ms,
+            }
+            results.push(RotationResult {
+                key_id: name.clone(),
+                scope_id: scope_id.clone(),
+                name: name.clone(),
+                old_version,
+                new_version,
+                rotated_at_ms: now_ms,
+            })
+        }
+        i += 1
+    }
+    results
+}
+
+/// Is `name` a `COSMOS_*` secret eligible for automatic rotation?
+pub fn is_cosmos_secret_name(name: str) -> bool {
+    name.starts_with(COSMOS_SECRET_PREFIX) && is_valid_secret_name(name)
+}
+
+/// Execute every overdue schedule in `mgr`, rotating each key and advancing its
+/// next due point. Returns one result per executed rotation.
+pub fn KeyRotationManager.execute_due_rotations(
+    mut mgr: KeyRotationManager,
+    now_ms: u64
+) -> Vec<RotationResult> needs { std.sys.Random, TpmStore } fails { cosmos.contracts.AppError }
+{
+    let results: Vec<RotationResult> = []
+    let keys = mgr.schedules.keys()
+    let i: u64 = 0
+    while (i < keys.len()) {
+        let key_id = keys[i].clone()
+        match mgr.schedules.get_cloned_str(key_id.clone()) {
+            .Some(sched) => {
+                if (is_rotation_due(sched, now_ms)) {
+                    let old_version = KeyRotationManager.current_version(mgr, key_id)
+                    let new_version = rotate_key(mut mgr, key_id, now_ms, .Scheduled, TPM_DEFAULT_PCR_MASK)?
+                    results.push(RotationResult {
+                        key_id: key_id.clone(),
+                        scope_id: sched.scope_id.clone(),
+                        name: key_id.clone(),
+                        old_version,
+                        new_version,
+                        rotated_at_ms: now_ms,
+                    })
+                    mgr.schedules.insert(key_id, move schedule_next(sched, now_ms))
+                }
+            }
+            .None => {}
+        };
+        i += 1
+    }
+    results
+}
