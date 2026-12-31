@@ -1,0 +1,69 @@
+namespace cosmos.modules.costs
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum CostSource {
+    Provider,
+    Estimated,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum BillingBasis {
+    ApiKey,
+    Subscription,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostEntry {
+    pub id: str
+    pub scope_id: str
+    pub project_label: str
+    pub owner_user_id: str
+    pub provider: str
+    pub model_id: str
+    pub total_cost_microusd: i64
+    pub source: CostSource
+    pub billing: BillingBasis
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostTotals {
+    pub metered_api_microusd: i64
+    pub shadow_subscription_microusd: i64
+}
+
+/// Compute separate cash (API key) vs shadow (subscription) totals in integer micro-USD.
+pub fn compute_cost_totals(entries: Vec<CostEntry>) -> CostTotals {
+    let metered: i64 = 0
+    let shadow: i64 = 0
+    for i in 0..entries.len() {
+        let e = entries[i]
+        if (e.billing == .ApiKey) {
+            metered = metered + e.total_cost_microusd
+        } else {
+            shadow = shadow + e.total_cost_microusd
+        }
+    }
+    CostTotals {
+        metered_api_microusd: metered,
+        shadow_subscription_microusd: shadow,
+    }
+}
+
+/// Privacy-filter project label for shared-account co-owners.
+pub fn redact_project_for_viewer(entry: CostEntry, viewer_user_id: str, viewer_is_admin: bool) -> str {
+    if (viewer_is_admin || entry.owner_user_id == viewer_user_id) {
+        return entry.project_label.clone()
+    }
+    "[Private Project]"
+}
+
+/// Escape CSV cell values against spreadsheet formula injection (`=`, `+`, `-`, `@`).
+pub fn csv_escape_safe(raw: str) -> str {
+    if (raw.len() == 0u64) { return "\"\"" }
+    let first = raw.byte(0u64)
+    let dangerous = first == 61u8 || first == 43u8 || first == 45u8 || first == 64u8
+    if (dangerous) {
+        return "\"'${raw}\""
+    }
+    "\"${raw}\""
+}

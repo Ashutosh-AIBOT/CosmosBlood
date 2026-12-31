@@ -1,0 +1,109 @@
+namespace cosmos.modules.reports
+
+pub const MAX_DAY_BYTES: u64 = 2000000u64
+pub const KEEP_DAYS: i64 = 90
+pub const FEED_CACHE_TTL_MS: i64 = 300000
+
+@derive(Eq, Show, std.Json)
+pub struct WorkEvent {
+    pub id: str
+    pub scope_id: str
+    pub card_id: str
+    pub source: str
+    pub kind: str
+    pub status: str
+    pub title: str
+    pub timestamp_ms: i64
+    pub day: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WorkDaySummary {
+    pub day: str
+    pub events: u32
+    pub tasks_done: u32
+}
+
+/// Strictly validate `YYYY-MM-DD` (10 ASCII chars) to block path traversal.
+pub fn is_valid_day(day: str) -> bool {
+    if (day.len() != 10u64) { return false }
+    for i in 0..10u64 {
+        let b = day.byte(i)
+        if (i == 4u64 || i == 7u64) {
+            if (b != 45u8) { return false }
+        } else {
+            if (b < 48u8 || b > 57u8) { return false }
+        }
+    }
+    true
+}
+
+/// Estimate serialized byte footprint of one `WorkEvent`.
+pub fn estimate_event_bytes(ev: WorkEvent) -> u64 {
+    64u64 + ev.id.len() + ev.scope_id.len() + ev.card_id.len() + ev.title.len() + ev.day.len()
+}
+
+pub struct WorkJournal {
+    pub events: Vec<WorkEvent> = []
+    pub summaries: Vec<WorkDaySummary> = []
+    pub day_bytes: u64 = 0u64
+}
+
+pub fn new_work_journal() -> WorkJournal {
+    WorkJournal { events: [], summaries: [], day_bytes: 0u64 }
+}
+
+/// Append a validated event respecting the 2 MB daily cap.
+pub fn WorkJournal.record(mut j: WorkJournal, ev: WorkEvent) -> bool {
+    if (!is_valid_day(ev.day)) { return false }
+    let size = estimate_event_bytes(ev)
+    if (j.day_bytes + size > MAX_DAY_BYTES) {
+        return false
+    }
+    j.day_bytes = j.day_bytes + size
+    j.events.push(ev.clone())
+    true
+}
+
+/// Summarize one day and remove its raw events atomically.
+pub fn WorkJournal.fold_day(mut j: WorkJournal, day: str) -> WorkDaySummary {
+    let ev_count: u32 = 0
+    let done_count: u32 = 0
+    let kept: Vec<WorkEvent> = []
+    for i in 0..j.events.len() {
+        let e = j.events[i]
+        if (e.day == day) {
+            ev_count = ev_count + 1
+            if (e.status == "done") { done_count = done_count + 1 }
+        } else {
+            kept.push(e.clone())
+        }
+    }
+    let summary = WorkDaySummary { day: day.clone(), events: ev_count, tasks_done: done_count }
+    j.summaries.push(summary.clone())
+    j.events = kept
+    summary
+}
+
+/// Count non-empty, well-formed JSONL lines while skipping torn tail lines safely.
+pub fn count_valid_jsonl_lines(raw: str) -> u32 {
+    let count: u32 = 0
+    let start: u64 = 0u64
+    let n = raw.len()
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) {
+            let line = raw[start..i].trim()
+            if (line.len() >= 2u64 && line.starts_with("{") && line.ends_with("}")) {
+                count = count + 1
+            }
+            start = i + 1u64
+        }
+    }
+    if (start < n) {
+        let tail = raw[start..n].trim()
+        if (tail.len() >= 2u64 && tail.starts_with("{") && tail.ends_with("}")) {
+            count = count + 1
+        }
+    }
+    count
+}
