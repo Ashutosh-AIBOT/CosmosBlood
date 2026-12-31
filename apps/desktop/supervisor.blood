@@ -1,0 +1,61 @@
+namespace cosmos.desktop
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum WindowAction {
+    Minimize,
+    ToggleMaximize,
+    Close,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DesktopWindowState {
+    pub width: u32 = 1280u32
+    pub height: u32 = 720u32
+    pub maximized: bool = false
+    pub minimized: bool = false
+    pub closed: bool = false
+}
+
+pub fn apply_window_action(mut s: DesktopWindowState, action: WindowAction) {
+    match action {
+        .Minimize => s.minimized = true,
+        .ToggleMaximize => {
+            s.minimized = false
+            s.maximized = !s.maximized
+        },
+        .Close => s.closed = true,
+    }
+}
+
+/// Enforce minimum readable desktop bounds (never clips below 1024x640).
+pub fn clamp_window_size(w: u32, h: u32) -> (u32, u32) {
+    let cw = if (w < 1024u32) { 1024u32 } else { w }
+    let ch = if (h < 640u32) { 640u32 } else { h }
+    (cw, ch)
+}
+
+/// Sidecar supervisor restart backoff: capped exponential (500ms -> 8s), max 5 restarts.
+pub fn sidecar_restart_backoff_ms(attempt: u32) -> Option<u64> {
+    if (attempt >= 5u32) { return .None }
+    if (attempt == 0u32) { return .Some(500u64) }
+    if (attempt == 1u32) { return .Some(1000u64) }
+    if (attempt == 2u32) { return .Some(2000u64) }
+    if (attempt == 3u32) { return .Some(4000u64) }
+    .Some(8000u64)
+}
+
+/// Merge login-shell PATH entries without duplicating or inserting empty segments.
+pub fn merge_path_entry(existing_path: str, candidate: str) -> str {
+    let c = candidate.trim()
+    if (c.len() == 0u64) { return existing_path.clone() }
+    if (existing_path.len() == 0u64) { return c.clone() }
+    if (existing_path.contains(c)) { return existing_path.clone() }
+    "${c}:${existing_path}"
+}
+
+/// Validate OS keychain service/account key reference (no whitespace or slashes).
+pub fn is_valid_keychain_ref(key_ref: str) -> bool {
+    let k = key_ref.trim()
+    if (k.len() == 0u64 || k.len() > 80u64) { return false }
+    !k.contains(" ") && !k.contains("/") && !k.contains("..")
+}

@@ -1,0 +1,21 @@
+namespace cosmos.server
+
+/// Validate production TLS/proxy deployment configuration.
+@derive(Eq, Show, std.Json)
+pub struct DeployConfig {
+    pub public_origin: str
+    pub tls_enabled: bool = true
+    pub proxy_trusted: bool = false
+    pub max_body_bytes: u64 = 10485760u64
+}
+
+pub fn is_valid_deploy_config(cfg: DeployConfig) -> bool {
+    let o = cfg.public_origin.trim().lower()
+    if (cfg.max_body_bytes == 0u64 || cfg.max_body_bytes > 52428800u64) {
+        return false
+    }
+    if (cfg.tls_enabled) {
+        return o.starts_with("https://")
+    }
+    o.starts_with("http://127.0.0.1") || o.starts_with("http://localhost")
+}

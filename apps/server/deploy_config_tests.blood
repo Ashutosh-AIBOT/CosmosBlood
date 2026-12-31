@@ -1,0 +1,10 @@
+namespace cosmos.server
+
+test "deploy config requires https when tls enabled and loopback otherwise" {
+    let prod = DeployConfig { public_origin: "https://cosmos.example.com", tls_enabled: true, proxy_trusted: true, max_body_bytes: 10485760u64 }
+    assert is_valid_deploy_config(prod)
+    let bad_prod = DeployConfig { public_origin: "http://cosmos.example.com", tls_enabled: true, proxy_trusted: true, max_body_bytes: 10485760u64 }
+    assert !is_valid_deploy_config(bad_prod)
+    let local = DeployConfig { public_origin: "http://127.0.0.1:8080", tls_enabled: false, proxy_trusted: false, max_body_bytes: 10485760u64 }
+    assert is_valid_deploy_config(local)
+}
