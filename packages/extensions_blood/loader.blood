@@ -1,0 +1,23 @@
+namespace cosmos.extensions_blood
+
+/// Extension loader — Loads and initializes extensions.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionLoader {
+    pub id: str
+    pub load_timeout_ms: u64
+    pub max_extensions: u64
+    pub auto_load: bool
+}
+
+pub fn extension_loader() -> ExtensionLoader {
+    ExtensionLoader {
+        id: "default-loader".clone(),
+        load_timeout_ms: 10000u64,
+        max_extensions: 100u64,
+        auto_load: false,
+    }
+}
+
+pub fn extension_loader_description() -> str {
+    "Extension loader: Loads and initializes extensions."
+}

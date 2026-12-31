@@ -1,0 +1,34 @@
+namespace cosmos.extensions_blood
+
+/// Extensions registry — Combined manifests, sandboxes, and loaders.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionsRegistry {
+    pub manifests: Vec<ExtensionManifest>
+    pub sandboxes: Vec<ExtensionSandbox>
+    pub loaders: Vec<ExtensionLoader>
+    pub total_extensions: u64
+}
+
+pub fn extensions_registry() -> ExtensionsRegistry {
+    ExtensionsRegistry {
+        manifests: [],
+        sandboxes: [],
+        loaders: [extension_loader()],
+        total_extensions: 0u64,
+    }
+}
+
+pub fn extensions_registry_description() -> str {
+    "Extensions registry: Combined manifests, sandboxes, and loaders."
+}
+
+pub fn register_extension(reg: ExtensionsRegistry, manifest: ExtensionManifest) -> ExtensionsRegistry {
+    let manifests = reg.manifests
+    manifests.push(manifest)
+    ExtensionsRegistry {
+        manifests: manifests,
+        sandboxes: reg.sandboxes,
+        loaders: reg.loaders,
+        total_extensions: reg.total_extensions + 1u64,
+    }
+}
