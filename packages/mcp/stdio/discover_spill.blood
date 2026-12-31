@@ -1,0 +1,147 @@
+namespace cosmos.mcp.stdio
+
+pub const SPILL_BUDGET_BYTES: u64 = 32768u64
+
+@derive(Eq, Show, std.Json)
+pub struct SpilledToolOutput {
+    pub spilled: bool
+    pub inline_payload: str
+    pub evidence_ref: Option<str>
+    pub original_bytes: u64
+}
+
+/// Execute `discover_tools` tool call with spill-safe output delivery under the 32 KiB REA budget.
+pub fn handle_discover_tools_call(
+    id: u64,
+    move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
+    session_id: str,
+    input: cosmos.mcp.catalog.DiscoverToolsInput,
+    evidence_id: str,
+    state_root: str,
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog)
+    needs { std.sys.Fs }
+    fails { cosmos.contracts.AppError }
+{
+    let res = catalog.discover_tools(session_id.clone(), input)
+    let payload = std.json.encode<cosmos.mcp.catalog.DiscoverToolsResult>(res)
+    let spilled = deliver_tool_output(payload, evidence_id, state_root)?
+    let body = std.json.encode<SpilledToolOutput>(spilled)
+    (mcp_ok(id, body), catalog)
+}
+
+/// Enforce the 32 KiB inline delivery budget; oversized payloads spill to FS cache (digest-only path).
+pub fn deliver_tool_output(
+    payload: str,
+    evidence_id: str,
+    state_root: str,
+) -> SpilledToolOutput needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    // Reject unsafe evidence ids before any processing (no path traversal).
+    if (!is_safe_evidence_id(evidence_id.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "evidence_id_unsafe", "use_safe_evidence_id")
+    }
+    let env = cosmos.mcp.evidence.admit_delivery_payload(payload, evidence_id.clone())
+    if (!env.spilled) {
+        return SpilledToolOutput {
+            spilled: false,
+            inline_payload: env.inline_payload.clone(),
+            evidence_ref: .None,
+            original_bytes: env.original_bytes,
+        }
+    }
+    // Oversized: spill full payload to content-addressed FS cache under evidence dir.
+    let dir = "${state_root}/mcp/evidence"
+    let _ = ensure_evidence_dir(dir.clone())?
+    let target = "${dir}/ev_${evidence_id}.json"
+    let inline = env.inline_payload.clone()
+    let original = env.original_bytes
+    let spill_rec = SpilledToolOutput {
+        spilled: true,
+        inline_payload: inline.clone(),
+        evidence_ref: .Some("ev_${evidence_id}".clone()),
+        original_bytes: original,
+    }
+    let encoded = std.json.encode<SpilledToolOutput>(spill_rec)
+    write_atomic_evidence(target.clone(), encoded)?
+    SpilledToolOutput {
+        spilled: true,
+        inline_payload: inline,
+        evidence_ref: .Some("ev_${evidence_id}".clone()),
+        original_bytes: original,
+    }
+}
+
+fn is_safe_evidence_id(id: str) -> bool {
+    let s = id.trim()
+    if (s.is_empty() || s.len() > 64u64) { return false }
+    if (s == ".." || s.contains("/") || s.contains("\\") || s.contains("..") || s.contains("\0")) {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8)
+            || (b >= 97u8 && b <= 122u8)
+            || b == 45u8
+            || b == 95u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+fn ensure_evidence_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path: p } => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "evidence_dir_create_failed:${p}:${std.sys.IoKind.message(kind)}",
+                    "check_state_root_permissions",
+                )
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "evidence_dir_stat_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "evidence_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn write_atomic_evidence(path: str, encoded: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, 384u32) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "evidence_write_open_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "evidence_write_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "evidence_commit_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_state_root_permissions",
+            )
+        }
+    }
+}

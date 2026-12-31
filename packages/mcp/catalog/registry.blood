@@ -167,11 +167,11 @@ pub fn ProgressiveCatalog.discover_tools(
 ) -> DiscoverToolsResult {
     let q_low = match input.query {
         .Some(q) => q.trim().lower(),
-        .None => "".clone(),
+        .None => "",
     }
     let cat_low = match input.category {
         .Some(c) => c.trim().lower(),
-        .None => "".clone(),
+        .None => "",
     }
     let cap = if (input.load && input.limit > MAX_LOAD_BATCH) {
         MAX_LOAD_BATCH
