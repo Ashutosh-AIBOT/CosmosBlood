@@ -1,0 +1,80 @@
+namespace cosmos.agent_blood
+
+test "agent_profile has correct defaults" {
+    let p = agent_profile()
+    assert p.id == ""
+    assert p.name == ""
+    assert p.role == "worker"
+    assert p.capabilities.len() == 0u64
+    assert p.is_active == true
+    assert p.created_at_ms == 0u64
+    assert agent_profile_description() == "Agent profile: Configuration for an autonomous agent with role, capabilities, and activation state."
+}
+
+test "agent_workspace has correct defaults" {
+    let w = agent_workspace()
+    assert w.id == ""
+    assert w.agent_id == ""
+    assert w.name == "default"
+    assert w.path == "/workspace"
+    assert w.is_readonly == false
+    assert agent_workspace_description() == "Agent workspace: Isolated workspace for an agent with read-only option."
+}
+
+test "agent_tool has correct defaults" {
+    let t = agent_tool()
+    assert t.id == ""
+    assert t.name == ""
+    assert t.tool_type == "read"
+    assert t.is_enabled == true
+    assert t.requires_approval == false
+    assert agent_tool_description() == "Agent tool: A tool available to an agent with type, enablement, and approval requirements."
+}
+
+test "agent_crew has correct defaults" {
+    let c = agent_crew()
+    assert c.id == ""
+    assert c.name == "default"
+    assert c.agent_ids.len() == 0u64
+    assert c.is_active == true
+    assert agent_crew_description() == "Agent crew: A team of agents collaborating on a task."
+}
+
+test "agent_llm_provider has correct defaults" {
+    let l = agent_llm_provider()
+    assert l.id == ""
+    assert l.provider_name == "default"
+    assert l.model == "default"
+    assert l.api_key_configured == false
+    assert l.max_tokens == 4096u64
+    assert agent_llm_provider_description() == "Agent LLM provider: LLM configuration for an agent with model, API key, and token limits."
+}
+
+test "agent_registry has correct defaults" {
+    let r = agent_registry()
+    assert r.profiles.len() == 0u64
+    assert r.workspaces.len() == 0u64
+    assert r.tools.len() == 0u64
+    assert r.crews.len() == 0u64
+    assert r.llm_providers.len() == 0u64
+    assert r.total_agents == 0u64
+    assert agent_registry_description() == "Agent registry: Combined agent profiles, workspaces, tools, crews, and LLM providers."
+}
+
+test "register_profile adds a profile and increments count" {
+    let reg = agent_registry()
+    let profile = AgentProfile {
+        id: "agent-1".clone(),
+        name: "Test Agent".clone(),
+        role: "coder".clone(),
+        capabilities: ["code".clone(), "debug".clone()],
+        is_active: true,
+        created_at_ms: 1000u64,
+    }
+    let reg2 = register_profile(reg, profile)
+    assert reg2.profiles.len() == 1u64
+    assert reg2.total_agents == 1u64
+    assert reg2.profiles[0].name == "Test Agent"
+    assert reg2.profiles[0].role == "coder"
+    assert reg2.profiles[0].capabilities.len() == 2u64
+}
