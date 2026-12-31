@@ -1,0 +1,84 @@
+namespace cosmos.modules.reports
+
+fn ev(day: str, provider: str, model: str, card: str, calls: u64, unpriced: u64, spend: u64) -> UsageEvent {
+    UsageEvent { day_iso: day.clone(), provider: provider.clone(), model_id: model.clone(), card_id: card.clone(), calls: calls, unpriced_calls: unpriced, spend_micro_usd: spend }
+}
+
+test "record_event validates required fields" {
+    let l = empty_ledger()
+    let bad_day = match (try { record_event(l.clone(), ev("", "p", "m", "c", 1, 0, 10))? }) {
+        .Ok(_) => false,
+        .Err(e) => e.code == .ValidationFailed,
+    }
+    assert bad_day
+    let bad_provider = match (try { record_event(l, ev("2026-12-01", "", "m", "c", 1, 0, 10))? }) {
+        .Ok(_) => false,
+        .Err(e) => e.code == .ValidationFailed,
+    }
+    assert bad_provider
+}
+
+test "aggregates by model provider and card within window" {
+    let l = empty_ledger()
+    let l = record_event(l, ev("2026-12-01", "openai", "gpt-x", "card-a", 2, 0, 100))?
+    let l = record_event(l, ev("2026-12-02", "openai", "gpt-x", "card-b", 1, 1, 50))?
+    let l = record_event(l, ev("2026-12-10", "anthropic", "claude-y", "card-a", 3, 0, 200))?
+    let l = record_event(l, ev("2026-11-01", "openai", "gpt-x", "card-a", 9, 0, 999))?
+
+    let by_provider = aggregate_by_provider(l.clone(), "2026-12-01", "2026-12-31")
+    assert by_provider.len() == 2
+    assert by_provider[0].key == "openai"
+    assert by_provider[0].calls == 3
+    assert by_provider[0].spend_micro_usd == 150
+
+    let by_model = aggregate_by_model(l.clone(), "2026-12-01", "2026-12-31")
+    assert by_model.len() == 2
+    let by_card = aggregate_by_card(l, "2026-12-01", "2026-12-31")
+    assert by_card.len() == 2
+    assert by_card[0].key == "card-a"
+    assert by_card[0].calls == 5
+    assert by_card[0].spend_micro_usd == 300
+}
+
+test "budget cap alert triggers when spend exceeds cap" {
+    let l = with_budget(100)
+    let l = record_event(l, ev("2026-12-01", "p", "m", "c", 1, 0, 60))?
+    assert !is_over_budget(l.clone())
+    assert budget_alert_message(l.clone()) is .None
+
+    let l2 = record_event(l, ev("2026-12-02", "p", "m", "c", 1, 0, 50))?
+    assert is_over_budget(l2.clone())
+    let msg = budget_alert_message(l2)
+    match msg {
+        .Some(m) => { assert m.contains("budget_exceeded"); assert m.contains("110") }
+        .None => { assert false }
+    }
+}
+
+test "window mapping and in_window boundaries" {
+    assert window_days("7d") == 7u32
+    assert window_days("30d") == 30u32
+    assert window_days("90d") == 90u32
+    assert window_days("unknown") == 30u32
+
+    assert in_window("2026-12-15", "2026-12-01", "2026-12-31")
+    assert in_window("2026-12-01", "2026-12-01", "2026-12-31")
+    assert !in_window("2026-11-30", "2026-12-01", "2026-12-31")
+    assert !in_window("", "2026-12-01", "2026-12-31")
+}
+
+test "csv export escapes formula injection and quoting" {
+    let rows: Vec<AggregateRow> = []
+    rows.push(AggregateRow { key: "=SUM(A1:A9)", calls: 1, unpriced_calls: 0, spend_micro_usd: 10 })
+    rows.push(AggregateRow { key: "+HYPERLINK(\"x\")", calls: 2, unpriced_calls: 0, spend_micro_usd: 20 })
+    rows.push(AggregateRow { key: "normal,with,comma", calls: 3, unpriced_calls: 1, spend_micro_usd: 30 })
+    rows.push(AggregateRow { key: "-1+2", calls: 4, unpriced_calls: 0, spend_micro_usd: 40 })
+    rows.push(AggregateRow { key: "@cmd", calls: 5, unpriced_calls: 0, spend_micro_usd: 50 })
+    let csv = to_csv(rows)
+    assert csv.contains("'=SUM(A1:A9)")
+    assert csv.contains("'+HYPERLINK")
+    assert csv.contains("\"normal,with,comma\"")
+    assert csv.contains("'-1+2")
+    assert csv.contains("'@cmd")
+    assert !csv.starts_with("=SUM")
+}

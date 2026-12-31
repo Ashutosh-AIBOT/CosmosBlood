@@ -3,6 +3,8 @@ namespace cosmos.modules.system_mode
 /// System Mode scheduler (L8-first boot/wake scan -> L9 -> L11 + 2h-2h30m jitter).
 pub const MIN_JITTER_MS: u64 = 7_200_000
 pub const MAX_JITTER_MS: u64 = 9_000_000
+pub const MAX_LOG_BYTES: u64 = 2_097_152
+pub const MAX_HEALTH_COMPONENTS: u32 = 64
 
 @derive(Copy, Eq, Show, std.Json)
 pub enum SystemRunOrder {
@@ -12,6 +14,123 @@ pub enum SystemRunOrder {
     ProjectCardL12,
 }
 
+@derive(Copy, Eq, Show, std.Json)
+pub enum HealthState {
+    Ok,
+    Degraded,
+    Failed,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HealthCheck {
+    pub component: str
+    pub state: HealthState
+    pub detail: str = ""
+    pub checked_at_ms: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct HealthSummary {
+    pub overall: HealthState
+    pub total: u32 = 0
+    pub ok: u32 = 0
+    pub degraded: u32 = 0
+    pub failed: u32 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DiagnosticEntry {
+    pub at_ms: u64
+    pub level: str
+    pub message: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DiagnosticLog {
+    pub entries: Vec<DiagnosticEntry> = []
+    pub bytes_used: u64 = 0
+}
+
 pub fn is_valid_jitter(jitter_ms: u64) -> bool {
     jitter_ms >= MIN_JITTER_MS && jitter_ms <= MAX_JITTER_MS
+}
+
+pub fn clamp_jitter(jitter_ms: u64) -> u64 {
+    if (jitter_ms < MIN_JITTER_MS) { MIN_JITTER_MS } else if (jitter_ms > MAX_JITTER_MS) { MAX_JITTER_MS } else { jitter_ms }
+}
+
+/// Deterministic L8-first ordering for one boot/wake cycle.
+pub fn boot_order() -> Vec<SystemRunOrder> {
+    [.IdentityL8First, .WorkspaceL9Relay, .ProfileHomeL11, .ProjectCardL12]
+}
+
+pub fn is_l8_first(order: Vec<SystemRunOrder>) -> bool {
+    if (order.len() == 0) { return false }
+    match order[0] {
+        .IdentityL8First => true,
+        _ => false,
+    }
+}
+
+pub fn next_due_at_ms(last_run_ms: u64, jitter_ms: u64) -> u64 {
+    last_run_ms + clamp_jitter(jitter_ms)
+}
+
+pub fn is_due(now_ms: u64, last_run_ms: u64, jitter_ms: u64) -> bool {
+    now_ms >= next_due_at_ms(last_run_ms, jitter_ms)
+}
+
+fn entry_size(e: DiagnosticEntry) -> u64 {
+    e.level.len() + e.message.len() + 24u64
+}
+
+pub fn empty_log() -> DiagnosticLog { DiagnosticLog { entries: [], bytes_used: 0 } }
+
+pub fn append_log(log: DiagnosticLog, entry: DiagnosticEntry) -> DiagnosticLog {
+    let next = log.clone()
+    let sz = entry_size(entry.clone())
+    next.entries.push(entry.clone())
+    next.bytes_used = next.bytes_used + sz
+    // Ring-buffer cap: drop oldest until within MAX_LOG_BYTES.
+    while (next.bytes_used > MAX_LOG_BYTES && next.entries.len() > 0) {
+        let oldest = next.entries[0].clone()
+        let oldest_sz = entry_size(oldest)
+        let rebuilt: Vec<DiagnosticEntry> = []
+        let i: u64 = 0
+        while (i < next.entries.len()) {
+            if (i > 0) { rebuilt.push(next.entries[i].clone()) }
+            i = i + 1
+        }
+        next.entries = rebuilt
+        if (next.bytes_used >= oldest_sz) { next.bytes_used = next.bytes_used - oldest_sz } else { next.bytes_used = 0 }
+    }
+    // Hard safety: if a single entry exceeds cap, keep it but clamp bytes marker.
+    if (next.entries.len() == 1 && next.bytes_used > MAX_LOG_BYTES) {
+        next.bytes_used = entry_size(next.entries[0].clone())
+    }
+    next
+}
+
+pub fn log_len(log: DiagnosticLog) -> u64 { log.entries.len() }
+
+pub fn summarize_health(checks: Vec<HealthCheck>) -> HealthSummary {
+    let total: u32 = 0u32
+    let ok: u32 = 0u32
+    let degraded: u32 = 0u32
+    let failed: u32 = 0u32
+    for c in checks {
+        if (total >= MAX_HEALTH_COMPONENTS) { break }
+        total = total + 1u32
+        match c.state {
+            .Ok => { ok = ok + 1u32 },
+            .Degraded => { degraded = degraded + 1u32 },
+            .Failed => { failed = failed + 1u32 },
+        }
+    }
+    let overall = if (failed > 0u32) { HealthState.Failed } else if (degraded > 0u32) { HealthState.Degraded } else { HealthState.Ok }
+    HealthSummary { overall, total, ok, degraded, failed }
+}
+
+pub fn is_healthy(summary: HealthSummary) -> bool {
+    match summary.overall { .Ok => true, _ => false }
 }

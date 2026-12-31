@@ -1,0 +1,60 @@
+namespace cosmos.modules.notifications
+
+test "volume clamps to 0..100 and disabled sound returns zero" {
+    let p = NotificationPrefs { sound_enabled: true, sound_volume: 255u8, os_notifications: true, phone_delivery: .Instant, quiet_start_minute: 0, quiet_end_minute: 0 }
+    let n = normalize_volume(p)
+    assert n.sound_volume == 100u8
+    assert effective_sound_volume(n) == 100u8
+
+    let muted = NotificationPrefs { sound_enabled: false, sound_volume: 90u8, os_notifications: true, phone_delivery: .Instant, quiet_start_minute: 0, quiet_end_minute: 0 }
+    assert effective_sound_volume(muted) == 0u8
+}
+
+test "quiet hours window handles normal and overnight ranges" {
+    assert is_in_quiet_hours(23u16 * 60u16, 22u16 * 60u16, 6u16 * 60u16)
+    assert is_in_quiet_hours(2u16 * 60u16, 22u16 * 60u16, 6u16 * 60u16)
+    assert !is_in_quiet_hours(12u16 * 60u16, 22u16 * 60u16, 6u16 * 60u16)
+
+    assert is_in_quiet_hours(10u16 * 60u16, 9u16 * 60u16, 17u16 * 60u16)
+    assert !is_in_quiet_hours(18u16 * 60u16, 9u16 * 60u16, 17u16 * 60u16)
+    // equal start/end disables quiet hours
+    assert !is_in_quiet_hours(10u16 * 60u16, 600u16, 600u16)
+}
+
+test "phone delivery respects mode and quiet hours" {
+    let instant = NotificationPrefs { sound_enabled: true, sound_volume: 50u8, os_notifications: true, phone_delivery: .Instant, quiet_start_minute: 1320u16, quiet_end_minute: 420u16 }
+    let off = NotificationPrefs { sound_enabled: true, sound_volume: 50u8, os_notifications: true, phone_delivery: .Off, quiet_start_minute: 1320u16, quiet_end_minute: 420u16 }
+    let quiet = NotificationPrefs { sound_enabled: true, sound_volume: 50u8, os_notifications: true, phone_delivery: .QuietHours, quiet_start_minute: 1320u16, quiet_end_minute: 420u16 }
+
+    let noon_ms: u64 = 12u64 * 60u64 * 60000u64
+    let midnight_ms: u64 = 30u64 * 60000u64
+    assert should_deliver_to_phone(instant, noon_ms)
+    assert !should_deliver_to_phone(off, noon_ms)
+    assert should_deliver_to_phone(quiet, noon_ms)
+    assert !should_deliver_to_phone(quiet, midnight_ms)
+}
+
+test "device registry add remove and active filter" {
+    let devices: Vec<DeviceEntry> = []
+    let devices = upsert_device(devices, DeviceEntry { device_id: "d1", label: "Phone", enabled: true, last_seen_ms: 1 })?
+    let devices = upsert_device(devices, DeviceEntry { device_id: "d2", label: "Tablet", enabled: false, last_seen_ms: 2 })?
+    let devices = upsert_device(devices, DeviceEntry { device_id: "d1", label: "Phone New", enabled: true, last_seen_ms: 3 })?
+
+    assert devices.len() == 2
+    assert devices[0].label == "Phone New"
+    let active = active_device_ids(devices.clone())
+    assert active.len() == 1
+    assert active[0] == "d1"
+
+    let removed = remove_device(devices, "d1")
+    assert removed.len() == 1
+    assert removed[0].device_id == "d2"
+}
+
+test "device id is required" {
+    let bad = match (try { upsert_device([], DeviceEntry { device_id: "   ", label: "x", enabled: true, last_seen_ms: 0 })? }) {
+        .Ok(_) => false,
+        .Err(e) => e.code == .ValidationFailed,
+    }
+    assert bad
+}
