@@ -1,0 +1,27 @@
+namespace cosmos.mcp_agent_blood
+
+/// Agent — Core agent entity in the MCP agent system.
+@derive(Eq, Show, std.Json)
+pub struct Agent {
+    pub id: str
+    pub name: str
+    pub agent_type: str
+    pub status: str
+    pub capabilities: Vec<str>
+    pub created_at_ms: u64
+}
+
+pub fn agent() -> Agent {
+    Agent {
+        id: "".clone(),
+        name: "".clone(),
+        agent_type: "worker".clone(),
+        status: "idle".clone(),
+        capabilities: [],
+        created_at_ms: 0u64,
+    }
+}
+
+pub fn agent_description() -> str {
+    "Agent: Core agent entity in the MCP agent system with type and status."
+}

@@ -1,0 +1,27 @@
+namespace cosmos.llm_provider_blood
+
+/// Coding agent certification — Certification state for a coding agent.
+@derive(Eq, Show, std.Json)
+pub struct CodingAgentCertification {
+    pub agent_id: str
+    pub certification_level: str
+    pub certified_at_ms: u64
+    pub expires_at_ms: u64
+    pub skills: Vec<str>
+    pub is_certified: bool
+}
+
+pub fn coding_agent_certification() -> CodingAgentCertification {
+    CodingAgentCertification {
+        agent_id: "".clone(),
+        certification_level: "none".clone(),
+        certified_at_ms: 0u64,
+        expires_at_ms: 0u64,
+        skills: [],
+        is_certified: false,
+    }
+}
+
+pub fn coding_agent_certification_description() -> str {
+    "Coding agent certification: Certification state for a coding agent with level and expiry."
+}

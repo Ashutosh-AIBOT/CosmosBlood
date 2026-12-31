@@ -1,0 +1,29 @@
+namespace cosmos.mcp_agent_blood
+
+/// Executor — Task executor for agent runs.
+@derive(Eq, Show, std.Json)
+pub struct Executor {
+    pub id: str
+    pub agent_id: str
+    pub task_id: str
+    pub status: str
+    pub result: Option<str>
+    pub started_at_ms: u64
+    pub completed_at_ms: u64
+}
+
+pub fn executor() -> Executor {
+    Executor {
+        id: "".clone(),
+        agent_id: "".clone(),
+        task_id: "".clone(),
+        status: "pending".clone(),
+        result: .None,
+        started_at_ms: 0u64,
+        completed_at_ms: 0u64,
+    }
+}
+
+pub fn executor_description() -> str {
+    "Executor: Task executor for agent runs with status and result."
+}

@@ -1,0 +1,65 @@
+namespace cosmos.llm_provider_blood
+
+test "account_usage has correct defaults" {
+    let a = account_usage()
+    assert a.account_id == ""
+    assert a.provider == ""
+    assert a.total_tokens == 0u64
+    assert a.total_cost_usd == 0.0
+    assert a.last_used_ms == 0u64
+    assert a.is_active == true
+    assert account_usage_description() == "Account usage: Track LLM provider account usage and billing metrics."
+}
+
+test "coding_agent_certification has correct defaults" {
+    let c = coding_agent_certification()
+    assert c.agent_id == ""
+    assert c.certification_level == "none"
+    assert c.certified_at_ms == 0u64
+    assert c.expires_at_ms == 0u64
+    assert c.skills.len() == 0u64
+    assert c.is_certified == false
+    assert coding_agent_certification_description() == "Coding agent certification: Certification state for a coding agent with level and expiry."
+}
+
+test "coding_agent_contract has correct defaults" {
+    let c = coding_agent_contract()
+    assert c.contract_id == ""
+    assert c.agent_id == ""
+    assert c.provider == ""
+    assert c.terms == ""
+    assert c.accepted_at_ms == 0u64
+    assert c.is_active == false
+    assert coding_agent_contract_description() == "Coding agent contract: Contract between agent and LLM provider with terms and acceptance."
+}
+
+test "coding_agent_security has correct defaults" {
+    let s = coding_agent_security()
+    assert s.agent_id == ""
+    assert s.encryption_enabled == false
+    assert s.access_control_level == "standard"
+    assert s.allowed_domains.len() == 0u64
+    assert s.last_security_audit_ms == 0u64
+    assert coding_agent_security_description() == "Coding agent security: Security settings for a coding agent with encryption and access control."
+}
+
+test "coding_agent_token_usage_registry has correct defaults" {
+    let t = coding_agent_token_usage_registry()
+    assert t.agent_id == ""
+    assert t.input_tokens == 0u64
+    assert t.output_tokens == 0u64
+    assert t.total_tokens == 0u64
+    assert t.last_updated_ms == 0u64
+    assert coding_agent_token_usage_registry_description() == "Coding agent token usage registry: Track token usage per agent for billing and quotas."
+}
+
+test "llm_provider_registry has correct defaults" {
+    let r = llm_provider_registry()
+    assert r.accounts.len() == 0u64
+    assert r.certifications.len() == 0u64
+    assert r.contracts.len() == 0u64
+    assert r.security.len() == 0u64
+    assert r.token_usage.len() == 0u64
+    assert r.total_providers == 0u64
+    assert llm_provider_registry_description() == "LLM provider registry: Combined account usage, certifications, contracts, security, and token usage."
+}

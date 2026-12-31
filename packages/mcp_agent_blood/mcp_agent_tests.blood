@@ -1,0 +1,55 @@
+namespace cosmos.mcp_agent_blood
+
+test "agent has correct defaults" {
+    let a = agent()
+    assert a.id == ""
+    assert a.name == ""
+    assert a.agent_type == "worker"
+    assert a.status == "idle"
+    assert a.capabilities.len() == 0u64
+    assert a.created_at_ms == 0u64
+    assert agent_description() == "Agent: Core agent entity in the MCP agent system with type and status."
+}
+
+test "executor has correct defaults" {
+    let e = executor()
+    assert e.id == ""
+    assert e.agent_id == ""
+    assert e.task_id == ""
+    assert e.status == "pending"
+    assert e.result == .None
+    assert e.started_at_ms == 0u64
+    assert e.completed_at_ms == 0u64
+    assert executor_description() == "Executor: Task executor for agent runs with status and result."
+}
+
+test "llm has correct defaults" {
+    let l = llm()
+    assert l.id == ""
+    assert l.provider == ""
+    assert l.model == ""
+    assert l.endpoint == ""
+    assert l.api_key_configured == false
+    assert l.max_tokens == 4096u64
+    assert llm_description() == "Llm: LLM provider configuration for agents with model and endpoint."
+}
+
+test "mcpclient has correct defaults" {
+    let c = mcpclient()
+    assert c.id == ""
+    assert c.server_name == ""
+    assert c.endpoint == ""
+    assert c.connected == false
+    assert c.capabilities.len() == 0u64
+    assert mcpclient_description() == "McpClient: MCP client connection configuration with server endpoint and capabilities."
+}
+
+test "mcp_agent_registry has correct defaults" {
+    let r = mcp_agent_registry()
+    assert r.agents.len() == 0u64
+    assert r.executors.len() == 0u64
+    assert r.llms.len() == 0u64
+    assert r.mcp_clients.len() == 0u64
+    assert r.total_agents == 0u64
+    assert mcp_agent_registry_description() == "MCP agent registry: Combined agents, executors, LLMs, and MCP clients."
+}
