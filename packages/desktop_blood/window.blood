@@ -1,0 +1,31 @@
+namespace cosmos.desktop_blood
+
+/// Desktop window — Native desktop window configuration.
+@derive(Eq, Show, std.Json)
+pub struct DesktopWindow {
+    pub id: str
+    pub title: str
+    pub width: u32
+    pub height: u32
+    pub x: i32
+    pub y: i32
+    pub maximized: bool
+    pub is_visible: bool
+}
+
+pub fn desktop_window() -> DesktopWindow {
+    DesktopWindow {
+        id: "".clone(),
+        title: "Cosmos Desktop".clone(),
+        width: 1200u32,
+        height: 800u32,
+        x: 100i32,
+        y: 100i32,
+        maximized: false,
+        is_visible: true,
+    }
+}
+
+pub fn desktop_window_description() -> str {
+    "Desktop window: Native desktop window configuration with size, position, and visibility."
+}

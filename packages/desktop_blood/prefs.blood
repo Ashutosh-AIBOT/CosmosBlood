@@ -1,0 +1,25 @@
+namespace cosmos.desktop_blood
+
+/// Desktop preferences — User preferences for the desktop application.
+@derive(Eq, Show, std.Json)
+pub struct DesktopPrefs {
+    pub theme: str
+    pub language: str
+    pub auto_start: bool
+    pub check_updates: bool
+    pub show_tray_icon: bool
+}
+
+pub fn desktop_prefs() -> DesktopPrefs {
+    DesktopPrefs {
+        theme: "system".clone(),
+        language: "en".clone(),
+        auto_start: false,
+        check_updates: true,
+        show_tray_icon: true,
+    }
+}
+
+pub fn desktop_prefs_description() -> str {
+    "Desktop preferences: User preferences for theme, language, auto-start, and updates."
+}

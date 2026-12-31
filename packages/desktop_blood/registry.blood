@@ -1,0 +1,23 @@
+namespace cosmos.desktop_blood
+
+/// Desktop registry — Combined windows, preferences, and sidecars.
+@derive(Eq, Show, std.Json)
+pub struct DesktopRegistry {
+    pub windows: Vec<DesktopWindow>
+    pub prefs: DesktopPrefs
+    pub sidecars: Vec<DesktopSidecar>
+    pub total_windows: u64
+}
+
+pub fn desktop_registry() -> DesktopRegistry {
+    DesktopRegistry {
+        windows: [],
+        prefs: desktop_prefs(),
+        sidecars: [],
+        total_windows: 0u64,
+    }
+}
+
+pub fn desktop_registry_description() -> str {
+    "Desktop registry: Combined windows, preferences, and sidecars for desktop integration."
+}

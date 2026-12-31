@@ -1,0 +1,43 @@
+namespace cosmos.mcp_gateway_blood
+
+test "gateway has correct defaults" {
+    let g = gateway()
+    assert g.id == ""
+    assert g.name == "default"
+    assert g.endpoint == "ws://localhost:8080/mcp"
+    assert g.connected == false
+    assert g.capabilities.len() == 0u64
+    assert g.last_heartbeat_ms == 0u64
+    assert gateway_description() == "MCP Gateway: Central gateway for MCP server connections with heartbeat monitoring."
+}
+
+test "mcp_server has correct defaults" {
+    let s = mcp_server()
+    assert s.id == ""
+    assert s.name == ""
+    assert s.command == ""
+    assert s.args.len() == 0u64
+    assert s.env.len() == 0u64
+    assert s.is_enabled == true
+    assert mcp_server_description() == "MCP Server: Registered MCP server in the gateway with command, args, and environment."
+}
+
+test "mcp_oauth has correct defaults" {
+    let o = mcp_oauth()
+    assert o.provider == ""
+    assert o.client_id == ""
+    assert o.client_secret == ""
+    assert o.redirect_uri == ""
+    assert o.scopes.len() == 0u64
+    assert o.is_configured == false
+    assert mcp_oauth_description() == "MCP OAuth: OAuth configuration for MCP server authentication with provider and scopes."
+}
+
+test "mcp_gateway_registry has correct defaults" {
+    let r = mcp_gateway_registry()
+    assert r.gateways.len() == 0u64
+    assert r.servers.len() == 0u64
+    assert r.oauth_configs.len() == 0u64
+    assert r.total_gateways == 0u64
+    assert mcp_gateway_registry_description() == "MCP Gateway registry: Combined gateways, servers, and OAuth configurations."
+}
