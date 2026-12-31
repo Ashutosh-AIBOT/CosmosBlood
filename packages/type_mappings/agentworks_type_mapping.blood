@@ -1,0 +1,25 @@
+namespace cosmos.type_mappings
+
+/// Agentworks type mapping — agentworks type mappings.
+@derive(Eq, Show, std.Json)
+pub struct AgentworksTypeMapping {
+    pub id: str
+    pub agentworks_type: str
+    pub unified_type: str
+    pub component: str
+    pub confidence: u64
+}
+
+pub fn agentworks_type_mapping() -> AgentworksTypeMapping {
+    AgentworksTypeMapping {
+        id: "".clone(),
+        agentworks_type: "".clone(),
+        unified_type: "".clone(),
+        component: "".clone(),
+        confidence: 0u64,
+    }
+}
+
+pub fn agentworks_type_mapping_description() -> str {
+    "Agentworks type mapping: agentworks type mappings to unified types."
+}
