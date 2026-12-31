@@ -1,0 +1,104 @@
+namespace cosmos.voice
+
+/// Safe probing of the voice helper binary and bounded voice session lifecycle.
+pub const MAX_AUDIO_CHUNK_BYTES: u64 = 1048576u64   // 1 MiB
+pub const MAX_SESSION_DURATION_MS: u64 = 300000u64  // 5 minutes
+pub const HELPER_ENV_VAR: str = "COSMOS_VOICE_HELPER_BIN"
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum VoiceSessionState {
+    Idle,
+    Listening,
+    Processing,
+    Stopped,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceSession {
+    pub session_id: str
+    pub state: VoiceSessionState
+    pub started_at_ms: u64
+    pub max_duration_ms: u64
+}
+
+/// Probe the voice helper binary: absolute path only, reject relative/`..`, must exist.
+pub fn probe_voice_helper(env_bin: Option<str>) -> Option<str> needs { std.sys.Fs } {
+    match env_bin {
+        .Some(path) => {
+            if (!is_safe_helper_path(path.clone())) { return .None }
+            let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+            if (exists) { .Some(path.clone()) } else { .None }
+        }
+        .None => .None,
+    }
+}
+
+/// Resolve helper binary from the `COSMOS_VOICE_HELPER_BIN` environment variable.
+pub fn probe_voice_helper_from_env() -> Option<str> needs { std.sys.Fs, std.sys.Env } {
+    probe_voice_helper(std.sys.Env.var(HELPER_ENV_VAR))
+}
+
+fn is_safe_helper_path(path: str) -> bool {
+    let p = path.trim()
+    if (p.is_empty() || !p.starts_with("/") || p.contains("..") || p.contains("\0")) {
+        return false
+    }
+    true
+}
+
+pub fn audio_chunk_ok(size: u64) -> bool {
+    size <= MAX_AUDIO_CHUNK_BYTES
+}
+
+pub fn session_within_duration(session: VoiceSession, now_ms: u64) -> bool {
+    now_ms >= session.started_at_ms
+        && (now_ms - session.started_at_ms) <= session.max_duration_ms
+}
+
+pub fn voice_transition_valid(from: VoiceSessionState, to: VoiceSessionState) -> bool {
+    match (from, to) {
+        (.Idle, .Listening) => true,
+        (.Listening, .Processing) => true,
+        (.Processing, .Stopped) => true,
+        (.Idle, .Stopped) => true,
+        (.Stopped, .Idle) => true,
+        (_, .Stopped) => true,
+        _ => false,
+    }
+}
+
+pub fn new_voice_session(session_id: str, now_ms: u64, max_duration_ms: u64) -> VoiceSession {
+    VoiceSession {
+        session_id: session_id.clone(),
+        state: .Idle,
+        started_at_ms: now_ms,
+        max_duration_ms,
+    }
+}
+
+/// Advance a voice session, rejecting illegal transitions and sessions past max duration.
+pub fn session_transition(
+    session: VoiceSession,
+    to: VoiceSessionState,
+    now_ms: u64,
+) -> VoiceSession fails { cosmos.contracts.AppError } {
+    if (!voice_transition_valid(session.state, to)) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "voice_illegal_transition",
+            "use_valid_voice_state_transition",
+        )
+    }
+    if (!session_within_duration(session.clone(), now_ms)) {
+        fail cosmos.contracts.AppError.new(
+            .ResourceLimitExceeded,
+            "voice_session_expired",
+            "start_new_voice_session",
+        )
+    }
+    VoiceSession {
+        state: to,
+        started_at_ms: if (to == .Idle) { now_ms } else { session.started_at_ms },
+        ..session.clone()
+    }
+}

@@ -1,0 +1,107 @@
+namespace cosmos.extensions
+
+/// Confined loader for extension manifests on disk.
+pub const EXTENSION_MAX_BYTES: u64 = 65536u64
+
+pub fn extension_dir(state_root: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/extensions"
+}
+
+fn is_safe_extension_filename(name: str) -> bool {
+    let n = name.trim()
+    if (n.is_empty() || n == "." || n == ".." || n.contains("..") || n.contains("/") || n.contains("\\") || n.contains("\0")) {
+        return false
+    }
+    true
+}
+
+fn is_manifest_file(name: str) -> bool {
+    let n = name.trim()
+    n.len() > 5u64 && n.ends_with(".json")
+}
+
+/// Load and validate all extension manifests from a confined directory.
+/// Rejects path traversal, symlink escapes, unknown/excessive capabilities, and duplicate ids.
+pub fn load_extension_manifests(state_root: str) -> Vec<ExtensionManifest> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = extension_dir(state_root.clone())?
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "extension_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_extension_dir_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "extension_dir_unsafe", "replace_with_real_dir")
+    }
+    let entries = std.sys.Fs.list(dir) catch {
+        io_err => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "failed to list extension dir:${io_err}",
+                "check_extension_dir_permissions",
+            )
+        }
+    }
+    let collected: Vec<ExtensionManifest> = []
+    let seen_names: Vec<str> = []
+    for e in entries {
+        let name = e.name.clone()
+        if (!is_safe_extension_filename(name.clone())) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "extension_path_traversal", "use_safe_relative_path")
+        }
+        if (!is_manifest_file(name.clone())) { continue }
+        let full = std.path.join(dir, name.clone())
+        let est = std.sys.Fs.lstat(full) catch {
+            std.sys.IoError { .. } => { continue }
+        }
+        if (est.kind == .Symlink) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "extension_symlink_escape", "remove_symlink")
+        }
+        if (est.kind != .File) { continue }
+        let raw = std.sys.Fs.read_text(full) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "extension_read_failed:${path}:${std.sys.IoKind.message(kind)}",
+                    "check_extension_dir_permissions",
+                )
+            }
+            std.Malformed { .. } => {
+                fail cosmos.contracts.AppError.new(
+                    .ValidationFailed,
+                    "extension_manifest_invalid_json:${full}",
+                    "provide_valid_json_manifest",
+                )
+            }
+        }
+        let m: ExtensionManifest = std.json.decode<ExtensionManifest>(raw) catch {
+            std.json.Bad { .. } => {
+                fail cosmos.contracts.AppError.new(
+                    .ValidationFailed,
+                    "extension_manifest_invalid_json:${full}",
+                    "provide_valid_json_manifest",
+                )
+            }
+        }
+        validate_manifest(m.clone())?
+        let id = m.name.clone()
+        let dup = false
+        for j in 0..seen_names.len() {
+            if (seen_names[j] == id) { dup = true }
+        }
+        if (dup) {
+            fail cosmos.contracts.AppError.new(.Conflict, "extension_duplicate_id", "remove_duplicate_extension")
+        }
+        seen_names.push(id.clone())
+        collected.push(m.clone())
+    }
+    collected
+}

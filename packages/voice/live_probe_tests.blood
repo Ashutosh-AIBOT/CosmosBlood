@@ -1,0 +1,71 @@
+namespace cosmos.voice
+
+test "voice helper probe accepts absolute existing binary and rejects unsafe paths" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-voice-probe-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let bin = std.path.join(root, "voice_helper")
+        std.sys.write_text(bin, "#!/bin/sh\nexit 0\n")?
+
+        assert probe_voice_helper(.Some(bin.clone())) == .Some(bin)
+        assert probe_voice_helper(.Some("voice_helper")) is .None
+        assert probe_voice_helper(.Some("../voice_helper")) is .None
+        assert probe_voice_helper(.Some("/tmp/does_not_exist_voice_helper")) is .None
+        assert probe_voice_helper(.None) is .None
+    }
+}
+
+test "voice audio chunk size is bounded" {
+    assert audio_chunk_ok(0u64)
+    assert audio_chunk_ok(MAX_AUDIO_CHUNK_BYTES)
+    assert audio_chunk_ok(MAX_AUDIO_CHUNK_BYTES - 1u64)
+    assert !audio_chunk_ok(MAX_AUDIO_CHUNK_BYTES + 1u64)
+    assert !audio_chunk_ok(10u64 * MAX_AUDIO_CHUNK_BYTES)
+}
+
+test "voice session transitions are clean and illegal ones are rejected" {
+    assert voice_transition_valid(.Idle, .Listening)
+    assert voice_transition_valid(.Listening, .Processing)
+    assert voice_transition_valid(.Processing, .Stopped)
+    assert voice_transition_valid(.Idle, .Stopped)
+    assert voice_transition_valid(.Stopped, .Idle)
+    assert voice_transition_valid(.Listening, .Stopped)
+
+    assert !voice_transition_valid(.Idle, .Processing)
+    assert !voice_transition_valid(.Processing, .Listening)
+    assert !voice_transition_valid(.Stopped, .Listening)
+    assert !voice_transition_valid(.Processing, .Processing)
+}
+
+test "voice session enforces max duration and advances state" {
+    let now = 1700000000000u64
+    let max_dur = 300000u64
+    let s = new_voice_session("sess-1", now, max_dur)
+
+    assert s.state == .Idle
+    assert session_within_duration(s.clone(), now)
+
+    let listening = session_transition(s.clone(), .Listening, now + 1000u64)?
+    assert listening.state == .Listening
+
+    let processing = session_transition(listening.clone(), .Processing, now + 2000u64)?
+    assert processing.state == .Processing
+
+    let stopped = session_transition(processing.clone(), .Stopped, now + 3000u64)?
+    assert stopped.state == .Stopped
+
+    // session past max duration is rejected
+    let expired = match (try { session_transition(stopped.clone(), .Idle, now + max_dur + 60000u64)? }) {
+        .Ok(_) => false
+        .Err(_) => true,
+    };
+    assert expired
+
+    // illegal transition is rejected
+    let bad = match (try { session_transition(stopped.clone(), .Processing, now + 1000u64)? }) {
+        .Ok(_) => false
+        .Err(_) => true,
+    };
+    assert bad
+}

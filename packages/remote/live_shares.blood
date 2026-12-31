@@ -1,0 +1,251 @@
+namespace cosmos.remote
+
+pub const SHARE_MAX_BYTES: u64 = 65536u64
+pub const SHARE_FILE_MODE: u32 = 384u32
+
+@derive(Eq, Show, std.Json)
+pub struct PairingRecord {
+    pub id: str
+    pub scope_id: str
+    pub peer_id: str
+    pub peer_secret_prefix: str
+    pub peer_secret_digest: str
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub revoked: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ShareEntry {
+    pub id: str
+    pub scope_id: str
+    pub target: str
+    pub token_digest: str
+    pub token_prefix: str
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub revoked: bool = false
+}
+
+pub fn share_entry_valid(entry: ShareEntry, now_ms: u64) -> bool {
+    !entry.revoked && now_ms < entry.expires_at_ms
+}
+
+pub fn pairing_record_valid(rec: PairingRecord, now_ms: u64) -> bool {
+    !rec.revoked && now_ms < rec.expires_at_ms
+}
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64 || s == "." || s == ".." || s.contains("/") || s.contains("\\")) {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn remote_state_dir(state_root: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/remote"
+}
+
+pub fn scope_journal_path(state_root: str, scope_id: str, kind: str) -> str fails { cosmos.contracts.AppError } {
+    if (!is_safe_segment(scope_id.clone()) || !is_safe_segment(kind.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_or_kind_invalid", "use_safe_scope_and_kind")
+    }
+    "${remote_state_dir(state_root.clone())?}/${kind}_${scope_id}.jsonl"
+}
+
+fn ensure_scope_dir(state_root: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = remote_state_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "dir_create:${p}", "perms") }
+    }
+    let st = std.sys.Fs.lstat(dir) catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "dir_stat:${p}", "perms") }
+    if (st.kind == .Symlink || st.kind != .Dir) { fail cosmos.contracts.AppError.new(.Forbidden, "dir_unsafe", "perms") }
+    dir
+}
+
+fn read_journal_text(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "stat:${p}", "perms") }
+    if (st.kind == .Symlink || st.kind != .File) { fail cosmos.contracts.AppError.new(.Forbidden, "file_unsafe", "perms") }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, SHARE_MAX_BYTES) catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "read:${p}", "perms") }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn write_journal_atomic(path: str, encoded: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, SHARE_FILE_MODE) catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "open:${p}", "perms") }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch { std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "write:${p}", "perms") } }
+    af.commit() catch { std.sys.IoError { kind, path: p } => fail cosmos.contracts.AppError.new(.InternalError, "commit:${p}", "perms") }
+}
+
+fn try_decode_json<T: std.Json>(line: str) -> Option<T> {
+    match (try { std.json.decode<T>(line)? }) { .Ok(r) => .Some(r), .Err(_) => .None }
+}
+
+fn decode_journal_records<T: std.Json>(path: str) -> Vec<T> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let raw = read_journal_text(path.clone())?
+    let out: Vec<T> = []
+    let start: u64 = 0u64
+    let n = raw.len()
+    for i in 0..n {
+        if (raw.byte(i) == 10u8) {
+            let line = raw[start..i].trim()
+            start = i + 1u64
+            match (try_decode_json<T>(line)) { .Some(rec) => out.push(rec), .None => () }
+        }
+    }
+    if (start < n) {
+        let line = raw[start..n].trim()
+        match (try_decode_json<T>(line)) { .Some(rec) => out.push(rec), .None => () }
+    }
+    out
+}
+
+/// Persist a share entry atomically into its scope-scoped journal (latest id wins).
+pub fn persist_share(state_root: str, scope_id: str, entry: ShareEntry) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "share")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let existing = decode_journal_records<ShareEntry>(path.clone())?
+    let kept: Vec<ShareEntry> = []
+    for r in existing { if (r.id != entry.id) { kept.push(r.clone()) } }
+    let text = ""
+    for r in kept { text = "${text}${std.json.encode<ShareEntry>(r)}\n" }
+    text = "${text}${std.json.encode<ShareEntry>(entry.clone())}\n"
+    write_journal_atomic(path, text)?
+}
+
+/// Load a share entry by id for a scope. Returns .None when missing, expired, or revoked.
+pub fn load_share(state_root: str, scope_id: str, id: str, now_ms: u64) -> Option<ShareEntry> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "share")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return .None }
+    let records = decode_journal_records<ShareEntry>(path.clone())?
+    let latest: Option<ShareEntry> = .None
+    for r in records { if (r.id == id) { latest = .Some(r.clone()) } }
+    match latest {
+        .Some(e) => if (share_entry_valid(e.clone(), now_ms)) { .Some(e.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Revoke a share entry for a scope (appends a revoked record for the same id).
+pub fn revoke_share(state_root: str, scope_id: str, id: str) -> bool needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "share")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return false }
+    let records = decode_journal_records<ShareEntry>(path.clone())?
+    let any = false
+    let kept: Vec<ShareEntry> = []
+    for r in records {
+        if (r.id == id) { kept.push(ShareEntry { revoked: true, ..r.clone() }); any = true }
+        else { kept.push(r.clone()) }
+    }
+    if (!any) { return false }
+    let text = ""
+    for r in kept { text = "${text}${std.json.encode<ShareEntry>(r)}\n" }
+    write_journal_atomic(path, text)?
+    true
+}
+
+/// List all active shares for a scope (scope isolation).
+pub fn list_active_shares(state_root: str, scope_id: str, now_ms: u64) -> Vec<ShareEntry> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "share")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let records = decode_journal_records<ShareEntry>(path.clone())?
+    let out: Vec<ShareEntry> = []
+    let seen_ids: Vec<str> = []
+    for i in 0..records.len() {
+        let r = records[i]
+        let dup = false
+        for j in 0..seen_ids.len() { if (seen_ids[j] == r.id) { dup = true } }
+        if (dup) { continue }
+        seen_ids.push(r.id.clone())
+        if (share_entry_valid(r.clone(), now_ms)) { out.push(r.clone()) }
+    }
+    out
+}
+
+/// Persist a pairing record atomically into its scope-scoped journal (latest id wins).
+pub fn persist_pairing(state_root: str, scope_id: str, rec: PairingRecord) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "pairing")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let existing = decode_journal_records<PairingRecord>(path.clone())?
+    let kept: Vec<PairingRecord> = []
+    for r in existing { if (r.id != rec.id) { kept.push(r.clone()) } }
+    let text = ""
+    for r in kept { text = "${text}${std.json.encode<PairingRecord>(r)}\n" }
+    text = "${text}${std.json.encode<PairingRecord>(rec.clone())}\n"
+    write_journal_atomic(path, text)?
+}
+
+/// Load a pairing record by id for a scope. Returns .None when missing, expired, or revoked.
+pub fn load_pairing(state_root: str, scope_id: str, id: str, now_ms: u64) -> Option<PairingRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "pairing")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return .None }
+    let records = decode_journal_records<PairingRecord>(path.clone())?
+    let latest: Option<PairingRecord> = .None
+    for r in records { if (r.id == id) { latest = .Some(r.clone()) } }
+    match latest {
+        .Some(e) => if (pairing_record_valid(e.clone(), now_ms)) { .Some(e.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+/// Revoke a pairing record for a scope (appends a revoked record for the same id).
+pub fn revoke_pairing(state_root: str, scope_id: str, id: str) -> bool needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "pairing")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return false }
+    let records = decode_journal_records<PairingRecord>(path.clone())?
+    let any = false
+    let kept: Vec<PairingRecord> = []
+    for r in records {
+        if (r.id == id) { kept.push(PairingRecord { revoked: true, ..r.clone() }); any = true }
+        else { kept.push(r.clone()) }
+    }
+    if (!any) { return false }
+    let text = ""
+    for r in kept { text = "${text}${std.json.encode<PairingRecord>(r)}\n" }
+    write_journal_atomic(path, text)?
+    true
+}
+
+/// List all active pairings for a scope (scope isolation).
+pub fn list_active_pairings(state_root: str, scope_id: str, now_ms: u64) -> Vec<PairingRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_journal_path(state_root.clone(), scope_id.clone(), "pairing")?
+    let _ = ensure_scope_dir(state_root.clone())?
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let records = decode_journal_records<PairingRecord>(path.clone())?
+    let out: Vec<PairingRecord> = []
+    let seen_ids: Vec<str> = []
+    for i in 0..records.len() {
+        let r = records[i]
+        let dup = false
+        for j in 0..seen_ids.len() { if (seen_ids[j] == r.id) { dup = true } }
+        if (dup) { continue }
+        seen_ids.push(r.id.clone())
+        if (pairing_record_valid(r.clone(), now_ms)) { out.push(r.clone()) }
+    }
+    out
+}

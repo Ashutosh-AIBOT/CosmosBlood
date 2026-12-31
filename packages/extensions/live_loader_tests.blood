@@ -1,0 +1,77 @@
+namespace cosmos.extensions
+
+fn manifest_json(name: str, perms: str) -> str {
+    "{\"name\":\"${name}\",\"version\":\"1.0.0\",\"manifest_version\":3,\"permissions\":${perms}}"
+}
+
+test "extension loader loads valid manifests from a confined directory" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-loader-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("${root}/extensions")?
+        std.sys.write_text("${root}/extensions/manifest.json", manifest_json("ext-a", "[\"tabs\", \"activeTab\"]"))?
+
+        let loaded = load_extension_manifests(root)?
+        assert loaded.len() == 1u64
+        assert loaded[0].name == "ext-a"
+        assert loaded[0].manifest_version == 3u8
+    }
+}
+
+test "extension loader rejects path traversal in filenames" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-trav-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("${root}/extensions")?
+        std.sys.write_text("${root}/extensions/manifest.json", manifest_json("ext-a", "[\"tabs\"]"))?
+        std.sys.write_text("${root}/extensions/a..b.json", manifest_json("ext-b", "[\"tabs\"]"))?
+
+        let result = try { load_extension_manifests(root)? };
+        assert result is .Err(_)
+    }
+}
+
+test "extension loader rejects symlink escapes" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-symlink-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("${root}/extensions")?
+        std.sys.write_text("${root}/extensions/manifest.json", manifest_json("ext-a", "[\"tabs\"]"))?
+        let target = std.path.join(tmp.path(), "outside.txt")
+        std.sys.write_text(target, "secret")?
+        let _ = std.sys.Fs.symlink(target, "${root}/extensions/link.json")?
+
+        let result = try { load_extension_manifests(root)? };
+        assert result is .Err(_)
+    }
+}
+
+test "extension loader rejects disallowed/excessive capabilities" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-cap-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("${root}/extensions")?
+        std.sys.write_text("${root}/extensions/manifest.json", manifest_json("ext-a", "[\"<all_urls>\"]"))?
+
+        let result = try { load_extension_manifests(root)? };
+        assert result is .Err(_)
+    }
+}
+
+test "extension loader rejects duplicate ids" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-dup-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.Fs.make_dir_all("${root}/extensions")?
+        std.sys.write_text("${root}/extensions/a.json", manifest_json("ext-dup", "[\"tabs\"]"))?
+        std.sys.write_text("${root}/extensions/b.json", manifest_json("ext-dup", "[\"storage\"]"))?
+
+        let result = try { load_extension_manifests(root)? };
+        assert result is .Err(_)
+    }
+}
