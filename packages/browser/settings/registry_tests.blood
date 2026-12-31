@@ -1,0 +1,124 @@
+namespace cosmos.browser.settings
+
+test "settings_registry returns 17 sections" {
+    let reg = settings_registry()
+    assert reg.sections.len() == 17u64
+    assert settings_count() == 17u64
+}
+
+test "is_valid_section accepts all 17 sections" {
+    assert is_valid_section("profile") == true
+    assert is_valid_section("services") == true
+    assert is_valid_section("ai-accounts") == true
+    assert is_valid_section("browser") == true
+    assert is_valid_section("mcp-servers") == true
+    assert is_valid_section("plugins-skills") == true
+    assert is_valid_section("secrets") == true
+    assert is_valid_section("users-access") == true
+    assert is_valid_section("connected-servers") == true
+    assert is_valid_section("remote-control") == true
+    assert is_valid_section("costs") == true
+    assert is_valid_section("notifications") == true
+    assert is_valid_section("chat") == true
+    assert is_valid_section("voice") == true
+    assert is_valid_section("appearance") == true
+    assert is_valid_section("about") == true
+    assert is_valid_section("system-maintenance") == true
+    assert is_valid_section("invalid") == false
+}
+
+test "profile_settings has correct section id" {
+    let s = profile_settings()
+    assert s.section == "profile"
+    assert profile_section_id() == "profile"
+}
+
+test "services_settings has correct section id" {
+    let s = services_settings()
+    assert s.section == "services"
+    assert services_section_id() == "services"
+}
+
+test "browser_settings has correct section id" {
+    let s = browser_settings()
+    assert s.section == "browser"
+    assert browser_section_id() == "browser"
+}
+
+test "mcp_servers_settings has correct section id" {
+    let s = mcp_servers_settings()
+    assert s.section == "mcp-servers"
+    assert mcp_servers_section_id() == "mcp-servers"
+}
+
+test "plugins_skills_settings has correct section id" {
+    let s = plugins_skills_settings()
+    assert s.section == "plugins-skills"
+    assert plugins_skills_section_id() == "plugins-skills"
+}
+
+test "secrets_settings has correct section id" {
+    let s = secrets_settings()
+    assert s.section == "secrets"
+    assert secrets_section_id() == "secrets"
+}
+
+test "users_access_settings has correct section id" {
+    let s = users_access_settings()
+    assert s.section == "users-access"
+    assert users_access_section_id() == "users-access"
+}
+
+test "connected_servers_settings has correct section id" {
+    let s = connected_servers_settings()
+    assert s.section == "connected-servers"
+    assert connected_servers_section_id() == "connected-servers"
+}
+
+test "remote_control_settings has correct section id" {
+    let s = remote_control_settings()
+    assert s.section == "remote-control"
+    assert remote_control_section_id() == "remote-control"
+}
+
+test "costs_settings has correct section id" {
+    let s = costs_settings()
+    assert s.section == "costs"
+    assert costs_section_id() == "costs"
+}
+
+test "notifications_settings has correct section id" {
+    let s = notifications_settings()
+    assert s.section == "notifications"
+    assert notifications_section_id() == "notifications"
+}
+
+test "chat_settings has correct section id" {
+    let s = chat_settings()
+    assert s.section == "chat"
+    assert chat_section_id() == "chat"
+}
+
+test "voice_settings has correct section id" {
+    let s = voice_settings()
+    assert s.section == "voice"
+    assert voice_section_id() == "voice"
+}
+
+test "appearance_settings has correct section id" {
+    let s = appearance_settings()
+    assert s.section == "appearance"
+    assert appearance_section_id() == "appearance"
+}
+
+test "about_settings has correct section id" {
+    let s = about_settings()
+    assert s.section == "about"
+    assert about_section_id() == "about"
+}
+
+test "system_maintenance_settings has correct section id" {
+    let s = system_maintenance_settings()
+    assert s.section == "system-maintenance"
+    assert system_maintenance_section_id() == "system-maintenance"
+}

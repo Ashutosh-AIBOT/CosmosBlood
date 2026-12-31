@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Appearance settings section.
+@derive(Eq, Show, std.Json)
+pub struct AppearanceSettings {
+    pub section: str
+    pub theme: str
+    pub accent_color: str
+}
+
+pub fn appearance_settings() -> AppearanceSettings {
+    AppearanceSettings {
+        section: "appearance".clone(),
+        theme: "system".clone(),
+        accent_color: "#3b82f6".clone(),
+    }
+}
+
+pub fn appearance_section_id() -> str {
+    "appearance".clone()
+}
