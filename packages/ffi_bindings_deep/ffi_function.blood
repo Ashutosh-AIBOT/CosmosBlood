@@ -1,0 +1,33 @@
+namespace cosmos.ffi_bindings_deep
+
+/// FFI function — Deep FFI function definition for cross-repo calls.
+@derive(Eq, Show, std.Json)
+pub struct FfiFunction {
+    pub id: str
+    pub function_name: str
+    pub source_repo: str
+    pub target_repo: str
+    pub return_type: str
+    pub parameter_types: Vec<str>
+    pub calling_convention: str
+    pub is_async: bool
+    pub is_safe: bool
+}
+
+pub fn ffi_function() -> FfiFunction {
+    FfiFunction {
+        id: "".clone(),
+        function_name: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        return_type: "void".clone(),
+        parameter_types: [],
+        calling_convention: "c".clone(),
+        is_async: false,
+        is_safe: true,
+    }
+}
+
+pub fn ffi_function_description() -> str {
+    "FFI function: Deep FFI function definition for cross-repo calls."
+}

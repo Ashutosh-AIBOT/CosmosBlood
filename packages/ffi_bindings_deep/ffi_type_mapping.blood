@@ -1,0 +1,29 @@
+namespace cosmos.ffi_bindings_deep
+
+/// FFI type mapping — Mapping between FFI types across repos.
+@derive(Eq, Show, std.Json)
+pub struct FfiTypeMapping {
+    pub id: str
+    pub source_type: str
+    pub target_type: str
+    pub source_repo: str
+    pub target_repo: str
+    pub size_bytes: u64
+    pub alignment: u64
+}
+
+pub fn ffi_type_mapping() -> FfiTypeMapping {
+    FfiTypeMapping {
+        id: "".clone(),
+        source_type: "".clone(),
+        target_type: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        size_bytes: 0u64,
+        alignment: 0u64,
+    }
+}
+
+pub fn ffi_type_mapping_description() -> str {
+    "FFI type mapping: Mapping between FFI types across repos."
+}
