@@ -1,0 +1,32 @@
+namespace cosmos.mcp.evidence
+
+pub const INLINE_DELIVERY_BUDGET_BYTES: u64 = 32768u64
+
+@derive(Eq, Show, std.Json)
+pub struct DeliveryEnvelope {
+    pub spilled: bool
+    pub inline_payload: str
+    pub evidence_ref: Option<str>
+    pub original_bytes: u64
+}
+
+/// Apply REA's 32 KiB inline delivery budget: payloads exceeding the cap spill
+/// to a content-addressed `ev_<id>` reference and return a safe preview.
+pub fn admit_delivery_payload(payload: str, evidence_id: str) -> DeliveryEnvelope {
+    let n = payload.len()
+    if (n <= INLINE_DELIVERY_BUDGET_BYTES) {
+        return DeliveryEnvelope {
+            spilled: false,
+            inline_payload: payload.clone(),
+            evidence_ref: .None,
+            original_bytes: n,
+        }
+    }
+    let preview = payload[0..256u64].clone()
+    DeliveryEnvelope {
+        spilled: true,
+        inline_payload: "${preview}...",
+        evidence_ref: .Some("ev_${evidence_id}"),
+        original_bytes: n,
+    }
+}
