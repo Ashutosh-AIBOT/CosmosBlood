@@ -39,7 +39,7 @@ fn cli_registry_json() -> str {
 }
 
 fn settings_sections_json() -> str {
-    "{\"sections\":[\"profile\",\"services\",\"ai-accounts\",\"browser\",\"mcp-servers\",\"plugins-skills\",\"secrets-vault\",\"users-access\",\"connected-servers\",\"remote-control\",\"costs-usage\",\"notifications\",\"chat\",\"voice\",\"appearance\",\"about\",\"system-maintenance\"],\"count\":17}"
+    "{\"sections\":[\"profile\",\"services\",\"ai-accounts\",\"browser\",\"mcp-servers\",\"plugins-skills\",\"secrets\",\"users-access\",\"connected-servers\",\"remote-control\",\"costs\",\"notifications\",\"chat\",\"voice\",\"appearance\",\"about\",\"system-maintenance\"],\"count\":17}"
 }
 
 fn validate_sse_cursor(req: HttpRequest) -> bool {
