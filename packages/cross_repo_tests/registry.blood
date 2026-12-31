@@ -1,0 +1,56 @@
+namespace cosmos.cross_repo_tests
+
+/// Cross-repo tests registry — Combined test cases, scenarios, and runners.
+@derive(Eq, Show, std.Json)
+pub struct CrossRepoTestsRegistry {
+    pub test_cases: Vec<CrossRepoTestCase>
+    pub scenarios: Vec<TestScenario>
+    pub runners: Vec<TestRunner>
+    pub total_tests: u64
+}
+
+pub fn cross_repo_tests_registry() -> CrossRepoTestsRegistry {
+    CrossRepoTestsRegistry {
+        test_cases: [],
+        scenarios: [],
+        runners: [],
+        total_tests: 0u64,
+    }
+}
+
+pub fn cross_repo_tests_registry_description() -> str {
+    "Cross-repo tests registry: Combined test cases, scenarios, and runners."
+}
+
+pub fn register_test_case(reg: CrossRepoTestsRegistry, test_case: CrossRepoTestCase) -> CrossRepoTestsRegistry {
+    let cases = reg.test_cases
+    cases.push(test_case)
+    CrossRepoTestsRegistry {
+        test_cases: cases,
+        scenarios: reg.scenarios,
+        runners: reg.runners,
+        total_tests: reg.total_tests + 1u64,
+    }
+}
+
+pub fn register_scenario(reg: CrossRepoTestsRegistry, scenario: TestScenario) -> CrossRepoTestsRegistry {
+    let scenarios = reg.scenarios
+    scenarios.push(scenario)
+    CrossRepoTestsRegistry {
+        test_cases: reg.test_cases,
+        scenarios: scenarios,
+        runners: reg.runners,
+        total_tests: reg.total_tests + 1u64,
+    }
+}
+
+pub fn register_runner(reg: CrossRepoTestsRegistry, runner: TestRunner) -> CrossRepoTestsRegistry {
+    let runners = reg.runners
+    runners.push(runner)
+    CrossRepoTestsRegistry {
+        test_cases: reg.test_cases,
+        scenarios: reg.scenarios,
+        runners: runners,
+        total_tests: reg.total_tests + 1u64,
+    }
+}

@@ -1,0 +1,27 @@
+namespace cosmos.cross_repo_tests
+
+/// Test runner — Test runner configuration for cross-repo tests.
+@derive(Eq, Show, std.Json)
+pub struct TestRunner {
+    pub id: str
+    pub name: str
+    pub runner_type: str
+    pub supported_repos: Vec<str>
+    pub max_concurrent_tests: u64
+    pub default_timeout_ms: u64
+}
+
+pub fn test_runner() -> TestRunner {
+    TestRunner {
+        id: "".clone(),
+        name: "".clone(),
+        runner_type: "native".clone(),
+        supported_repos: [],
+        max_concurrent_tests: 4u64,
+        default_timeout_ms: 30000u64,
+    }
+}
+
+pub fn test_runner_description() -> str {
+    "Test runner: Test runner configuration for cross-repo tests."
+}
