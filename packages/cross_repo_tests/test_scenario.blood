@@ -1,0 +1,29 @@
+namespace cosmos.cross_repo_tests
+
+/// Test scenario — Scenario containing multiple test cases.
+@derive(Eq, Show, std.Json)
+pub struct TestScenario {
+    pub id: str
+    pub name: str
+    pub description: str
+    pub test_case_ids: Vec<str>
+    pub setup_script: str
+    pub teardown_script: str
+    pub is_critical: bool
+}
+
+pub fn test_scenario() -> TestScenario {
+    TestScenario {
+        id: "".clone(),
+        name: "".clone(),
+        description: "".clone(),
+        test_case_ids: [],
+        setup_script: "".clone(),
+        teardown_script: "".clone(),
+        is_critical: false,
+    }
+}
+
+pub fn test_scenario_description() -> str {
+    "Test scenario: Scenario containing multiple test cases."
+}
