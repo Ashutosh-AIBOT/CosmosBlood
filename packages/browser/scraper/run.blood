@@ -1,0 +1,40 @@
+namespace cosmos.browser.scraper
+
+/// Scraper run — Single scraper execution result.
+@derive(Eq, Show, std.Json)
+pub struct ScraperRun {
+    pub id: str
+    pub url: str
+    pub status: str
+    pub pages_scraped: u64
+    pub completed_ms: u64
+}
+
+pub fn scraper_run() -> ScraperRun {
+    ScraperRun {
+        id: "".clone(),
+        url: "".clone(),
+        status: "pending".clone(),
+        pages_scraped: 0u64,
+        completed_ms: 0u64,
+    }
+}
+
+pub fn scraper_run_description() -> str {
+    "Scraper run: Single scraper execution result with status and metrics."
+}
+
+pub fn is_ssrf_blocked(url: str) -> bool {
+    let blocked_prefixes = ["http://127.0.0.1", "http://localhost", "http://169.254", "http://10.", "http://172.16.", "http://192.168."]
+    let i: u64 = 0
+    while (i < blocked_prefixes.len()) {
+        if (url.starts_with(blocked_prefixes[i])) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn is_ssrf_blocked_description() -> str {
+    "SSRF blocked: Check if a URL matches blocked private/internal address patterns."
+}

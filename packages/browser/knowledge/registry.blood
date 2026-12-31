@@ -1,0 +1,19 @@
+namespace cosmos.browser.knowledge
+
+/// Knowledge registry — Combined knowledge base and search.
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeRegistry {
+    pub base: KnowledgeBase
+    pub total_searches: u64
+}
+
+pub fn knowledge_registry() -> KnowledgeRegistry {
+    KnowledgeRegistry {
+        base: knowledge_base(),
+        total_searches: 0u64,
+    }
+}
+
+pub fn knowledge_registry_description() -> str {
+    "Knowledge registry: Combined knowledge base and search tracking."
+}

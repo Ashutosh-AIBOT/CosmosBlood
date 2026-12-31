@@ -1,0 +1,36 @@
+namespace cosmos.browser.scraper
+
+test "scraper_config has correct defaults" {
+    let c = scraper_config()
+    assert c.enabled == false
+    assert c.max_pages == 10u64
+    assert c.timeout_ms == 30000u64
+    assert c.allow_ssrf == false
+    assert c.allowed_domains.len() == 0u64
+    assert scraper_config_description() == "Scraper configuration: Scraper settings and limits with SSRF protection."
+}
+
+test "scraper_run has correct defaults" {
+    let r = scraper_run()
+    assert r.id == ""
+    assert r.url == ""
+    assert r.status == "pending"
+    assert r.pages_scraped == 0u64
+    assert r.completed_ms == 0u64
+    assert scraper_run_description() == "Scraper run: Single scraper execution result with status and metrics."
+}
+
+test "is_ssrf_blocked blocks private addresses" {
+    assert is_ssrf_blocked("http://127.0.0.1:8080/") == true
+    assert is_ssrf_blocked("http://localhost:3000/") == true
+    assert is_ssrf_blocked("http://169.254.169.254/") == true
+    assert is_ssrf_blocked("http://10.0.0.1/") == true
+    assert is_ssrf_blocked("http://172.16.0.1/") == true
+    assert is_ssrf_blocked("http://192.168.1.1/") == true
+}
+
+test "is_ssrf_blocked allows public addresses" {
+    assert is_ssrf_blocked("https://example.com/") == false
+    assert is_ssrf_blocked("https://cosmos.app/") == false
+    assert is_ssrf_blocked("https://api.github.com/") == false
+}
