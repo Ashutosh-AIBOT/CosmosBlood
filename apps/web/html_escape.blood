@@ -1,0 +1,61 @@
+namespace cosmos.web
+
+/// Byte-safe UTF-8 HTML escaper for text and attribute contexts.
+pub fn escape_html(raw: str) -> str {
+    if (raw.len() == 0u64) { return "" }
+    let buf = std.bytes.Bytes.with_capacity(raw.len())
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b == 38u8) {
+            buf.push_byte(38u8)
+            buf.push_byte(97u8)
+            buf.push_byte(109u8)
+            buf.push_byte(112u8)
+            buf.push_byte(59u8)
+        } else if (b == 60u8) {
+            buf.push_byte(38u8)
+            buf.push_byte(108u8)
+            buf.push_byte(116u8)
+            buf.push_byte(59u8)
+        } else if (b == 62u8) {
+            buf.push_byte(38u8)
+            buf.push_byte(103u8)
+            buf.push_byte(116u8)
+            buf.push_byte(59u8)
+        } else if (b == 34u8) {
+            buf.push_byte(38u8)
+            buf.push_byte(113u8)
+            buf.push_byte(117u8)
+            buf.push_byte(111u8)
+            buf.push_byte(116u8)
+            buf.push_byte(59u8)
+        } else if (b == 39u8) {
+            buf.push_byte(38u8)
+            buf.push_byte(35u8)
+            buf.push_byte(51u8)
+            buf.push_byte(57u8)
+            buf.push_byte(59u8)
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+/// Normalize a top-level mode slug; unknown input falls back to workspace.
+pub fn sanitize_mode_slug(raw: str) -> str {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "profile" => "profile",
+        "ai" => "ai",
+        "settings" => "settings",
+        _ => "workspace",
+    }
+}
+
+/// Normalize a canonical Global Settings Hub slug; unknown input falls back to profile.
+pub fn sanitize_settings_slug(raw: str) -> str {
+    match cosmos.ui_core.settings.settings_section_from_id(raw) {
+        .Some(section) => cosmos.ui_core.settings.settings_section_id(section),
+        .None => "profile",
+    }
+}

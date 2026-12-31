@@ -1,28 +1,106 @@
 namespace cosmos.web
 
-/// Render the unified Cosmos pure-Blood HTML shell for Web & Desktop views.
-/// Uses CSS custom properties for dark/light themes, zero inline color styles,
-/// and surfaces the always-ready launch composer plus External Agent MCP badge.
-pub fn render_cosmos_html(active_mode: str, pending_approvals: u32, read_only_mcp: bool) -> str {
-    let mode_label = if (active_mode == "profile") {
-        "Profile"
-    } else if (active_mode == "ai") {
-        "AI Workspace"
-    } else if (active_mode == "settings") {
-        "Global Settings (17)"
-    } else {
-        "Workspace"
+fn mode_display_label(mode: str) -> str {
+    match mode {
+        "profile" => "Profile",
+        "ai" => "AI Workspace",
+        "settings" => "Global Settings (17)",
+        _ => "Workspace",
     }
-    let mcp_mode = if (read_only_mcp) { "view" } else { "use" }
-    let badge_text = "MCP: ${mcp_mode} (${pending_approvals} pending)"
-    let head = "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Cosmos - ${mode_label}</title></head>"
-    let nav = "<header><nav aria-label=\"Cosmos modes\"><a href=\"/?mode=workspace\">Workspace</a> <a href=\"/?mode=profile\">Profile</a> <a href=\"/?mode=ai\">AI</a> <a href=\"/?mode=settings\">Settings</a> <span>${badge_text}</span></nav></header>"
-    let main = "<main><h1>${mode_label}</h1><section aria-label=\"Launch composer\"><label for=\"composer\">What should we work on?</label><textarea id=\"composer\" placeholder=\"Describe a task or ask a question...\"></textarea><button type=\"submit\">Send</button></section></main>"
-    "${head}<body>${nav}${main}</body></html>"
 }
 
-/// Render the 17 Global Settings Hub sections index in pure Blood HTML.
+fn mode_nav_link_html(mode: str, label: str, active: str) -> str {
+    let current = if (mode == active) { " aria-current=\"page\"" } else { "" }
+    let safe_mode = escape_html(mode)
+    let safe_label = escape_html(label)
+    "<a class=\"cosmos-mode-link\" href=\"/?mode=${safe_mode}\" data-cosmos-mode=\"${safe_mode}\"${current}>${safe_label}</a>"
+}
+
+fn render_document_start(mode: str, theme: str, mcp_badge: str) -> str {
+    let title_label = escape_html(mode_display_label(mode))
+    let html = "<!DOCTYPE html>\n"
+    html.push("<html lang=\"en\" data-theme=\"${theme}\">\n")
+    html.push("<head>\n")
+    html.push("<meta charset=\"utf-8\">\n")
+    html.push("<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n")
+    html.push("<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'self'\">\n")
+    html.push("<title>Cosmos - ${title_label}</title>\n")
+    html.push("<style>\n")
+    html.push(render_token_base_css())
+    html.push("</style>\n")
+    html.push("</head>\n")
+    html.push("<body>\n")
+    html.push("<div class=\"cosmos-shell\">\n")
+    html.push("<header class=\"cosmos-header\"><nav class=\"cosmos-nav\" aria-label=\"Cosmos modes\">")
+    html.push(mode_nav_link_html("workspace", "Workspace", mode))
+    html.push(mode_nav_link_html("profile", "Profile", mode))
+    html.push(mode_nav_link_html("ai", "AI", mode))
+    html.push(mode_nav_link_html("settings", "Settings", mode))
+    html.push("</nav>")
+    html.push(mcp_badge)
+    html.push("</header>\n")
+    html.push("<div class=\"cosmos-layout\">\n")
+    html.push("<aside class=\"cosmos-sidebar\" aria-label=\"Global Settings Hub\">")
+    html
+}
+
+fn render_document_end(mode: str, card_mode: str) -> str {
+    let title_label = escape_html(mode_display_label(mode))
+    let html = "</aside>\n"
+    html.push("<main class=\"cosmos-main\" aria-label=\"Cosmos workspace\">\n")
+    html.push("<section class=\"cosmos-panel\" aria-label=\"Card workspace\"><h1>${title_label}</h1>")
+    html.push(render_card_mode_bar_html(card_mode))
+    html.push("<p class=\"cosmos-muted\">Card mode applies per card; layout controls stay separate.</p></section>\n")
+    html.push("<section class=\"composer\" aria-label=\"Launch composer\"><label for=\"composer\">What should we work on?</label><textarea id=\"composer\" placeholder=\"Describe a task or ask a question...\"></textarea><button type=\"submit\">Send</button></section>\n")
+    html.push("</main>\n")
+    html.push("</div>\n")
+    html.push("</div>\n")
+    html.push("</body>\n")
+    html.push("</html>")
+    html
+}
+
+/// Render the full accessible XSS-safe Cosmos SSR page.
+pub fn render_cosmos_page(
+    active_mode: str,
+    active_settings_slug: str,
+    active_card_mode: str,
+    pending_approvals: u32,
+    read_only_mcp: bool,
+    dark_boot: bool,
+) -> str {
+    let mode = sanitize_mode_slug(active_mode)
+    let settings_slug = sanitize_settings_slug(active_settings_slug)
+    let theme = if dark_boot { "dark" } else { "light" }
+    let badge = render_mcp_badge_html(0u32, pending_approvals, read_only_mcp)
+    let hub = render_settings_hub_html(settings_slug)
+    let sidebar = "<h2 class=\"settings-hub-title\">Settings</h2>${hub}"
+    let page = render_document_start(mode, theme, badge)
+    page.push(sidebar)
+    page.push(render_document_end(mode, active_card_mode))
+    page
+}
+
+/// Backward-compatible shell renderer used by apps/server.
+/// On /settings, apps/server appends render_settings_index_html() after this document,
+/// so the embedded hub is omitted in settings mode to avoid duplicate section entries.
+pub fn render_cosmos_html(active_mode: str, pending_approvals: u32, read_only_mcp: bool) -> str {
+    let mode = sanitize_mode_slug(active_mode)
+    let badge = render_mcp_badge_html(0u32, pending_approvals, read_only_mcp)
+    let embedded = render_settings_hub_html("profile")
+    let sidebar = if (mode == "settings") {
+        "<h2 class=\"settings-hub-title\">Settings</h2><p class=\"cosmos-muted\">17 Global Settings sections</p>"
+    } else {
+        "<h2 class=\"settings-hub-title\">Settings</h2>${embedded}"
+    }
+    let page = render_document_start(mode, "dark", badge)
+    page.push(sidebar)
+    page.push(render_document_end(mode, "normal"))
+    page
+}
+
+/// Backward-compatible 17 Global Settings Hub index fragment used by apps/server.
 pub fn render_settings_index_html() -> str {
-    let items = "<ol><li>Profile</li><li>Services</li><li>AI Accounts</li><li>Browser</li><li>MCP Servers</li><li>Plugins &amp; Skills</li><li>Secrets &amp; Vault</li><li>Users &amp; Access</li><li>Connected Servers</li><li>Remote Control</li><li>Costs &amp; Usage</li><li>Notifications</li><li>Chat</li><li>Voice</li><li>Appearance</li><li>About</li><li>System &amp; Maintenance</li></ol>"
-    "<section aria-label=\"Global Settings Hub\"><h2>Global Settings (17 Sections)</h2>${items}</section>"
+    let hub = render_settings_hub_html("profile")
+    "<section aria-label=\"Global Settings Hub\"><h2>Global Settings (17 Sections)</h2>${hub}</section>"
 }
