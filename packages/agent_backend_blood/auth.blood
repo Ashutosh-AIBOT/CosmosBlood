@@ -1,0 +1,23 @@
+namespace cosmos.agent_backend_blood
+
+/// Auth — Backend authentication configuration.
+@derive(Eq, Show, std.Json)
+pub struct Auth {
+    pub enabled: bool
+    pub provider: str
+    pub token_ttl_seconds: u64
+    pub refresh_ttl_seconds: u64
+}
+
+pub fn auth() -> Auth {
+    Auth {
+        enabled: true,
+        provider: "jwt".clone(),
+        token_ttl_seconds: 3600u64,
+        refresh_ttl_seconds: 604800u64,
+    }
+}
+
+pub fn auth_description() -> str {
+    "Auth: Backend authentication configuration."
+}

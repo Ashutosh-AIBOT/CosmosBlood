@@ -1,0 +1,27 @@
+namespace cosmos.agent_backend_blood
+
+/// Agent backend registry — All backend components combined.
+@derive(Eq, Show, std.Json)
+pub struct AgentBackendRegistry {
+    pub http_server: HttpServer
+    pub db_connection: DbConnection
+    pub cache: Cache
+    pub auth: Auth
+    pub logger: Logger
+    pub total_components: u64
+}
+
+pub fn agent_backend_registry() -> AgentBackendRegistry {
+    AgentBackendRegistry {
+        http_server: http_server(),
+        db_connection: db_connection(),
+        cache: cache(),
+        auth: auth(),
+        logger: logger(),
+        total_components: 5u64,
+    }
+}
+
+pub fn agent_backend_registry_description() -> str {
+    "Agent backend registry: All backend components combined."
+}

@@ -1,0 +1,54 @@
+namespace cosmos.agent_backend_blood
+
+test "http_server has correct defaults" {
+    let s = http_server()
+    assert s.host == "0.0.0.0"
+    assert s.port == 8080u16
+    assert s.read_timeout_ms == 30000u64
+    assert s.write_timeout_ms == 30000u64
+    assert s.idle_timeout_ms == 120000u64
+    assert http_server_description() == "HTTP server: Backend HTTP server configuration."
+}
+
+test "db_connection has correct defaults" {
+    let c = db_connection()
+    assert c.driver == "postgres"
+    assert c.host == "localhost"
+    assert c.port == 5432u16
+    assert c.database == "agentworks"
+    assert c.pool_size == 10u64
+    assert db_connection_description() == "DB connection: Database connection configuration."
+}
+
+test "cache has correct defaults" {
+    let c = cache()
+    assert c.enabled == true
+    assert c.driver == "redis"
+    assert c.ttl_seconds == 3600u64
+    assert c.max_size_mb == 512u64
+    assert cache_description() == "Cache: Cache configuration for backend."
+}
+
+test "auth has correct defaults" {
+    let a = auth()
+    assert a.enabled == true
+    assert a.provider == "jwt"
+    assert a.token_ttl_seconds == 3600u64
+    assert a.refresh_ttl_seconds == 604800u64
+    assert auth_description() == "Auth: Backend authentication configuration."
+}
+
+test "logger has correct defaults" {
+    let l = logger()
+    assert l.level == "info"
+    assert l.output == "stdout"
+    assert l.enable_rotation == true
+    assert l.max_file_size_mb == 100u64
+    assert logger_description() == "Logger: Backend logging configuration."
+}
+
+test "agent_backend_registry has correct defaults" {
+    let r = agent_backend_registry()
+    assert r.total_components == 5u64
+    assert agent_backend_registry_description() == "Agent backend registry: All backend components combined."
+}
