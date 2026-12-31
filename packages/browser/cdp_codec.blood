@@ -52,7 +52,12 @@ fn cdp_decode_event(method: str, cur: std.json.Cursor) -> CdpEvent fails { cosmo
         }
         "Page.loadEventFired" => {
             let params = cdp_obj_field(cur, "params")?
-            let timestamp = params.as_f64() catch {
+            let timestamp = try {
+                match params.get_field("timestamp")? {
+                    .Some(c) => c.as_f64()?,
+                    .None => 0.0,
+                }
+            } catch {
                 std.json.Bad { .. } => 0.0
             }
             CdpEvent.PageLoadEventFired { timestamp }
@@ -78,7 +83,11 @@ fn cdp_decode_event(method: str, cur: std.json.Cursor) -> CdpEvent fails { cosmo
                         let raw = c.as_str_raw() catch {
                             std.json.Bad { .. } => []
                         }
-                        std.text.from_utf8_lossy(raw)
+                        if raw.is_empty() {
+                            "{}"
+                        } else {
+                            std.text.from_utf8_lossy(raw)
+                        }
                     }
                     .None => "{}",
                 }

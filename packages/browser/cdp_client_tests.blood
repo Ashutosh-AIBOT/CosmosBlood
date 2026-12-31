@@ -41,17 +41,14 @@ test "cdp_decode_message splits responses from events and parses frame navigatio
 
     let other = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":\"frame-data-123\"}")?
     match other {
-        .Event(CdpEvent.Other { method, params_json }) => {
-            assert method == "Page.screencastFrame"
-            assert params_json == "frame-data-123"
-        }
-        .Response(r) => assert false,
+        .Event(inner) => assert inner == CdpEvent.Other { method: "Page.screencastFrame", params_json: "frame-data-123" }
+        _ => assert false,
     }
 
     let object_params = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"abc\"}}")?
     match object_params {
-        .Event(CdpEvent.Other { params_json, .. }) => assert params_json == "{}"
-        .Response(r) => assert false,
+        .Event(inner) => assert inner == CdpEvent.Other { params_json: "{}", method: "Page.screencastFrame" }
+        _ => assert false,
     }
 
     let malformed = try {
@@ -66,8 +63,7 @@ test "cdp_decode_message splits responses from events and parses frame navigatio
         | cosmos.contracts.BrowserError.NavigationFailed { .. }
         | cosmos.contracts.BrowserError.ElementNotFound { .. }
         | cosmos.contracts.BrowserError.Timeout { .. }
-        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
-        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => false
     }
     assert malformed
 }
@@ -98,7 +94,7 @@ test "CdpClient matches responses to pending requests and stashes events" {
 
     let taken = CdpClient.take_event(mut client, "Page.loadEventFired")
     match taken {
-        .Some(CdpEvent.PageLoadEventFired { timestamp }) => assert timestamp == 1.0
+        .Some(inner) => assert inner == CdpEvent.PageLoadEventFired { timestamp: 1.0 }
         .None => assert false,
     }
     assert client.events.is_empty()
@@ -120,7 +116,7 @@ test "cdp client round-trips a CDP response over a real process pipe" {
         }
         let child = spawn_chromium(move plan)?
         let client = CdpClient.new()
-        let frame = "{\"id\":42,\"result_json\":{},\"error_message\":null}"
+        let frame = "{\"id\":42,\"result_json\":\"{}\",\"error_message\":null}"
         let _ = cdp_send_frame(mut child, frame) ?? ()
         let line = cdp_read_line(mut child, mut client, DEFAULT_CDP_TIMEOUT_MS * 1_000_000u64) ?? .None
         let _ = std.sys.IoChild.close_stdin(mut child)
@@ -128,7 +124,8 @@ test "cdp client round-trips a CDP response over a real process pipe" {
         cdp_dispose_child(move child)
         match line {
             .Some(l) => {
-                let msg = cdp_decode_message(l) ?? CdpMessage.Event(CdpEvent.Other { method: "".clone(), params_json: "" })
+                assert l == "{\"id\":42,\"result_json\":\"{}\",\"error_message\":null}"
+                let msg = cdp_decode_message(l) ?? CdpMessage.Event(CdpEvent.Other { method: "", params_json: "" })
                 match msg {
                     .Response(r) => assert r.id == 42u64
                     .Event(_e) => assert false,
