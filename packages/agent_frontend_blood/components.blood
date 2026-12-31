@@ -1,0 +1,23 @@
+namespace cosmos.agent_frontend_blood
+
+/// Component — Reusable UI component definition.
+@derive(Eq, Show, std.Json)
+pub struct Component {
+    pub id: str
+    pub name: str
+    pub props: Vec<(str, str)>
+    pub is_exported: bool
+}
+
+pub fn component() -> Component {
+    Component {
+        id: "btn-primary".clone(),
+        name: "PrimaryButton".clone(),
+        props: [("onClick".clone(), "() => void".clone())],
+        is_exported: true,
+    }
+}
+
+pub fn component_description() -> str {
+    "Component: Reusable UI component definition."
+}
