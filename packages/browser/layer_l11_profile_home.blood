@@ -1,0 +1,27 @@
+namespace cosmos.browser.layers
+
+/// L11 — Profile Home: Whole-day schedule init + Earth→Workspace handoff + MyGoals Today-first UI.
+/// Browser Use allowed.
+/// MCP Scope: Full tools (president) + browser_use_*
+@derive(Eq, Show, std.Json)
+pub struct LayerL11ProfileHome {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+    pub browser_use_allowed: bool
+}
+
+pub fn layer_l11_profile_home() -> LayerL11ProfileHome {
+    LayerL11ProfileHome {
+        level: 11u8,
+        blueprint: "Profile Home".clone(),
+        system_schedules: ["whole_day_schedule_init", "earth_to_workspace_handoff", "my_goals_today_first_ui"],
+        mcp_scope: "president + browser_use_*".clone(),
+        browser_use_allowed: true,
+    }
+}
+
+pub fn layer_l11_description() -> str {
+    "L11 — Profile Home: Whole-day schedule init + Earth→Workspace handoff + MyGoals Today-first UI. Browser Use allowed. MCP Scope: Full tools (president) + browser_use_*."
+}

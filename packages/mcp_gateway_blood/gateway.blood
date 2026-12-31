@@ -1,0 +1,27 @@
+namespace cosmos.mcp_gateway_blood
+
+/// MCP Gateway — Central gateway for MCP server connections.
+@derive(Eq, Show, std.Json)
+pub struct Gateway {
+    pub id: str
+    pub name: str
+    pub endpoint: str
+    pub connected: bool
+    pub capabilities: Vec<str>
+    pub last_heartbeat_ms: u64
+}
+
+pub fn gateway() -> Gateway {
+    Gateway {
+        id: "".clone(),
+        name: "default".clone(),
+        endpoint: "ws://localhost:8080/mcp".clone(),
+        connected: false,
+        capabilities: [],
+        last_heartbeat_ms: 0u64,
+    }
+}
+
+pub fn gateway_description() -> str {
+    "MCP Gateway: Central gateway for MCP server connections with heartbeat monitoring."
+}

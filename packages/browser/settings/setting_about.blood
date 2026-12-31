@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// About settings section.
+@derive(Eq, Show, std.Json)
+pub struct AboutSettings {
+    pub section: str
+    pub version: str
+    pub build_date: str
+}
+
+pub fn about_settings() -> AboutSettings {
+    AboutSettings {
+        section: "about".clone(),
+        version: "0.2.0".clone(),
+        build_date: "2027-01-01".clone(),
+    }
+}
+
+pub fn about_section_id() -> str {
+    "about".clone()
+}

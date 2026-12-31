@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// System maintenance settings section.
+@derive(Eq, Show, std.Json)
+pub struct SystemMaintenanceSettings {
+    pub section: str
+    pub auto_updates: bool
+    pub crash_reporting: bool
+}
+
+pub fn system_maintenance_settings() -> SystemMaintenanceSettings {
+    SystemMaintenanceSettings {
+        section: "system-maintenance".clone(),
+        auto_updates: true,
+        crash_reporting: false,
+    }
+}
+
+pub fn system_maintenance_section_id() -> str {
+    "system-maintenance".clone()
+}

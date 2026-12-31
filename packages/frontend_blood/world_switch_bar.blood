@@ -1,0 +1,23 @@
+namespace cosmos.frontend_blood
+
+/// World switch bar — World/hierarchy navigation switcher.
+@derive(Eq, Show, std.Json)
+pub struct WorldSwitchBar {
+    pub id: str
+    pub current_world: str
+    pub available_worlds: Vec<str>
+    pub show_switcher: bool
+}
+
+pub fn world_switch_bar() -> WorldSwitchBar {
+    WorldSwitchBar {
+        id: "world-switch-bar".clone(),
+        current_world: "earth".clone(),
+        available_worlds: ["earth".clone(), "mars".clone(), "venus".clone()],
+        show_switcher: true,
+    }
+}
+
+pub fn world_switch_bar_description() -> str {
+    "World switch bar: World/hierarchy navigation switcher component."
+}

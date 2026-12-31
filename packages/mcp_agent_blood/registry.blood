@@ -1,0 +1,25 @@
+namespace cosmos.mcp_agent_blood
+
+/// MCP agent registry — Combined agents, executors, LLMs, and MCP clients.
+@derive(Eq, Show, std.Json)
+pub struct McpAgentRegistry {
+    pub agents: Vec<Agent>
+    pub executors: Vec<Executor>
+    pub llms: Vec<Llm>
+    pub mcp_clients: Vec<McpClient>
+    pub total_agents: u64
+}
+
+pub fn mcp_agent_registry() -> McpAgentRegistry {
+    McpAgentRegistry {
+        agents: [],
+        executors: [],
+        llms: [],
+        mcp_clients: [],
+        total_agents: 0u64,
+    }
+}
+
+pub fn mcp_agent_registry_description() -> str {
+    "MCP agent registry: Combined agents, executors, LLMs, and MCP clients."
+}

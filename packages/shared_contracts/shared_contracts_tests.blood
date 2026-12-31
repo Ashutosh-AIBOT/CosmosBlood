@@ -1,0 +1,108 @@
+namespace cosmos.shared_contracts
+
+test "envelope has correct defaults" {
+    let e = envelope()
+    assert e.id == ""
+    assert e.source_repo == ""
+    assert e.message_type == ""
+    assert e.payload == ""
+    assert e.timestamp_ms == 0u64
+    assert e.correlation_id == .None
+    assert envelope_description() == "IPC envelope: Standard message envelope shared across repos."
+}
+
+test "envelope_status variants" {
+    assert EnvelopeStatus.Pending as str == "Pending"
+    assert EnvelopeStatus.Delivered as str == "Delivered"
+    assert EnvelopeStatus.Failed as str == "Failed"
+    assert EnvelopeStatus.Expired as str == "Expired"
+    assert envelope_status_description() == "Envelope status: Status codes for IPC envelopes."
+}
+
+test "error_taxonomy has correct defaults" {
+    let e = error_taxonomy()
+    assert e.code == ""
+    assert e.category == "general"
+    assert e.message == ""
+    assert e.http_status == 500u16
+    assert e.is_retryable == false
+    assert error_taxonomy_description() == "Error taxonomy: Unified error types shared across repos."
+}
+
+test "error_category variants" {
+    assert ErrorCategory.Validation as str == "Validation"
+    assert ErrorCategory.Authentication as str == "Authentication"
+    assert ErrorCategory.Authorization as str == "Authorization"
+    assert ErrorCategory.NotFound as str == "NotFound"
+    assert ErrorCategory.Conflict as str == "Conflict"
+    assert ErrorCategory.Internal as str == "Internal"
+    assert ErrorCategory.Unavailable as str == "Unavailable"
+    assert error_category_description() == "Error categories: Canonical error categories for shared contracts."
+}
+
+test "session has correct defaults" {
+    let s = session()
+    assert s.id == ""
+    assert s.user_id == ""
+    assert s.repo_source == ""
+    assert s.created_at_ms == 0u64
+    assert s.expires_at_ms == 0u64
+    assert s.is_active == true
+    assert session_description() == "Session: Shared session type across repos."
+}
+
+test "shared_contracts_registry has correct defaults" {
+    let r = shared_contracts_registry()
+    assert r.envelopes.len() == 0u64
+    assert r.errors.len() == 0u64
+    assert r.sessions.len() == 0u64
+    assert r.total_items == 0u64
+    assert shared_contracts_registry_description() == "Shared contracts registry: Combined envelopes, errors, and sessions."
+}
+
+test "register_envelope adds envelope and increments count" {
+    let reg = shared_contracts_registry()
+    let envelope = Envelope {
+        id: "env-1".clone(),
+        source_repo: "cosmic-browser".clone(),
+        message_type: "request".clone(),
+        payload: "{}".clone(),
+        timestamp_ms: 1000u64,
+        correlation_id: .Some("corr-1".clone()),
+    }
+    let reg2 = register_envelope(reg, envelope)
+    assert reg2.envelopes.len() == 1u64
+    assert reg2.total_items == 1u64
+    assert reg2.envelopes[0].source_repo == "cosmic-browser"
+}
+
+test "register_error adds error and increments count" {
+    let reg = shared_contracts_registry()
+    let error = ErrorTaxonomy {
+        code: "ERR-001".clone(),
+        category: "Validation".clone(),
+        message: "Invalid input".clone(),
+        http_status: 400u16,
+        is_retryable: false,
+    }
+    let reg2 = register_error(reg, error)
+    assert reg2.errors.len() == 1u64
+    assert reg2.total_items == 1u64
+    assert reg2.errors[0].code == "ERR-001"
+}
+
+test "register_session adds session and increments count" {
+    let reg = shared_contracts_registry()
+    let session = Session {
+        id: "sess-1".clone(),
+        user_id: "user-1".clone(),
+        repo_source: "agentworks".clone(),
+        created_at_ms: 1000u64,
+        expires_at_ms: 5000u64,
+        is_active: true,
+    }
+    let reg2 = register_session(reg, session)
+    assert reg2.sessions.len() == 1u64
+    assert reg2.total_items == 1u64
+    assert reg2.sessions[0].user_id == "user-1"
+}

@@ -1,0 +1,25 @@
+namespace cosmos.llm_provider_blood
+
+/// Coding agent token usage registry — Track token usage per agent.
+@derive(Eq, Show, std.Json)
+pub struct CodingAgentTokenUsageRegistry {
+    pub agent_id: str
+    pub input_tokens: u64
+    pub output_tokens: u64
+    pub total_tokens: u64
+    pub last_updated_ms: u64
+}
+
+pub fn coding_agent_token_usage_registry() -> CodingAgentTokenUsageRegistry {
+    CodingAgentTokenUsageRegistry {
+        agent_id: "".clone(),
+        input_tokens: 0u64,
+        output_tokens: 0u64,
+        total_tokens: 0u64,
+        last_updated_ms: 0u64,
+    }
+}
+
+pub fn coding_agent_token_usage_registry_description() -> str {
+    "Coding agent token usage registry: Track token usage per agent for billing and quotas."
+}

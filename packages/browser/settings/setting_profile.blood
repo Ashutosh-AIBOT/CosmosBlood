@@ -1,0 +1,25 @@
+namespace cosmos.browser.settings
+
+/// Profile settings section.
+@derive(Eq, Show, std.Json)
+pub struct ProfileSettings {
+    pub section: str
+    pub display_name: str
+    pub email: str
+    pub avatar_url: Option<str>
+    pub theme: str
+}
+
+pub fn profile_settings() -> ProfileSettings {
+    ProfileSettings {
+        section: "profile".clone(),
+        display_name: "".clone(),
+        email: "".clone(),
+        avatar_url: .None,
+        theme: "system".clone(),
+    }
+}
+
+pub fn profile_section_id() -> str {
+    "profile".clone()
+}

@@ -1,0 +1,33 @@
+namespace cosmos.final_audit
+
+/// Cross-repo audit result — Audit result spanning multiple repositories.
+@derive(Eq, Show, std.Json)
+pub struct CrossRepoAuditResult {
+    pub id: str
+    pub source_repo: str
+    pub target_repo: str
+    pub integration_score: u64
+    pub ffi_bindings_score: u64
+    pub type_mapping_score: u64
+    pub combined_integration_score: u64
+    pub issues: Vec<str>
+    pub recommendations: Vec<str>
+}
+
+pub fn cross_repo_audit_result() -> CrossRepoAuditResult {
+    CrossRepoAuditResult {
+        id: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        integration_score: 0u64,
+        ffi_bindings_score: 0u64,
+        type_mapping_score: 0u64,
+        combined_integration_score: 0u64,
+        issues: [],
+        recommendations: [],
+    }
+}
+
+pub fn cross_repo_audit_result_description() -> str {
+    "Cross-repo audit result: Audit result spanning multiple repositories."
+}

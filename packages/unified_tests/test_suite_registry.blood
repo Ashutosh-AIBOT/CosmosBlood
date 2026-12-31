@@ -1,0 +1,56 @@
+namespace cosmos.unified_tests
+
+/// Test suite registry — Combined test cases, results, and cross-repo tests.
+@derive(Eq, Show, std.Json)
+pub struct TestSuiteRegistry {
+    pub test_cases: Vec<TestCase>
+    pub test_results: Vec<TestResult>
+    pub cross_repo_tests: Vec<CrossRepoTest>
+    pub total_tests: u64
+}
+
+pub fn test_suite_registry() -> TestSuiteRegistry {
+    TestSuiteRegistry {
+        test_cases: [],
+        test_results: [],
+        cross_repo_tests: [],
+        total_tests: 0u64,
+    }
+}
+
+pub fn test_suite_registry_description() -> str {
+    "Test suite registry: Combined test cases, results, and cross-repo tests."
+}
+
+pub fn register_test_case(reg: TestSuiteRegistry, test_case: TestCase) -> TestSuiteRegistry {
+    let cases = reg.test_cases
+    cases.push(test_case)
+    TestSuiteRegistry {
+        test_cases: cases,
+        test_results: reg.test_results,
+        cross_repo_tests: reg.cross_repo_tests,
+        total_tests: reg.total_tests + 1u64,
+    }
+}
+
+pub fn register_test_result(reg: TestSuiteRegistry, result: TestResult) -> TestSuiteRegistry {
+    let results = reg.test_results
+    results.push(result)
+    TestSuiteRegistry {
+        test_cases: reg.test_cases,
+        test_results: results,
+        cross_repo_tests: reg.cross_repo_tests,
+        total_tests: reg.total_tests + 1u64,
+    }
+}
+
+pub fn register_cross_repo_test(reg: TestSuiteRegistry, test: CrossRepoTest) -> TestSuiteRegistry {
+    let tests = reg.cross_repo_tests
+    tests.push(test)
+    TestSuiteRegistry {
+        test_cases: reg.test_cases,
+        test_results: reg.test_results,
+        cross_repo_tests: tests,
+        total_tests: reg.total_tests + 1u64,
+    }
+}

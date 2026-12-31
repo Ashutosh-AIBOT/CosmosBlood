@@ -1,0 +1,25 @@
+namespace cosmos.type_mappings
+
+/// Browser type mapping — Cosmic-Browser type mappings.
+@derive(Eq, Show, std.Json)
+pub struct BrowserTypeMapping {
+    pub id: str
+    pub browser_type: str
+    pub unified_type: str
+    pub layer: u8
+    pub confidence: u64
+}
+
+pub fn browser_type_mapping() -> BrowserTypeMapping {
+    BrowserTypeMapping {
+        id: "".clone(),
+        browser_type: "".clone(),
+        unified_type: "".clone(),
+        layer: 0u8,
+        confidence: 0u64,
+    }
+}
+
+pub fn browser_type_mapping_description() -> str {
+    "Browser type mapping: Cosmic-Browser type mappings to unified types."
+}

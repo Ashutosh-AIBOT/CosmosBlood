@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Connected servers settings section.
+@derive(Eq, Show, std.Json)
+pub struct ConnectedServersSettings {
+    pub section: str
+    pub server_count: u64
+    pub sync_enabled: bool
+}
+
+pub fn connected_servers_settings() -> ConnectedServersSettings {
+    ConnectedServersSettings {
+        section: "connected-servers".clone(),
+        server_count: 0u64,
+        sync_enabled: false,
+    }
+}
+
+pub fn connected_servers_section_id() -> str {
+    "connected-servers".clone()
+}

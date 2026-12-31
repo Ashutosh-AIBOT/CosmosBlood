@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// MCP servers settings section.
+@derive(Eq, Show, std.Json)
+pub struct McpServersSettings {
+    pub section: str
+    pub configured_servers: Vec<str>
+    pub auto_connect: bool
+}
+
+pub fn mcp_servers_settings() -> McpServersSettings {
+    McpServersSettings {
+        section: "mcp-servers".clone(),
+        configured_servers: [],
+        auto_connect: false,
+    }
+}
+
+pub fn mcp_servers_section_id() -> str {
+    "mcp-servers".clone()
+}

@@ -1,0 +1,25 @@
+namespace cosmos.frontend_blood
+
+/// App topbar — Top navigation bar component.
+@derive(Eq, Show, std.Json)
+pub struct AppTopbar {
+    pub id: str
+    pub title: str
+    pub user_avatar: Option<str>
+    pub notifications_count: u64
+    pub is_sticky: bool
+}
+
+pub fn app_topbar() -> AppTopbar {
+    AppTopbar {
+        id: "app-topbar".clone(),
+        title: "Cosmos".clone(),
+        user_avatar: .None,
+        notifications_count: 0u64,
+        is_sticky: true,
+    }
+}
+
+pub fn app_topbar_description() -> str {
+    "App topbar: Top navigation bar component with title, user avatar, and notifications."
+}

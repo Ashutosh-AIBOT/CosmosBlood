@@ -1,0 +1,73 @@
+namespace cosmos.ffi_bindings
+
+/// FFI registry — Combined shared libs, symbols, foreign calls, and cross-repo calls.
+@derive(Eq, Show, std.Json)
+pub struct FfiRegistry {
+    pub libs: Vec<SharedLibBinding>
+    pub symbols: Vec<FfiSymbol>
+    pub foreign_calls: Vec<ForeignCall>
+    pub cross_repo_calls: Vec<CrossRepoCall>
+    pub total_bindings: u64
+}
+
+pub fn ffi_registry() -> FfiRegistry {
+    FfiRegistry {
+        libs: [],
+        symbols: [],
+        foreign_calls: [],
+        cross_repo_calls: [],
+        total_bindings: 0u64,
+    }
+}
+
+pub fn ffi_registry_description() -> str {
+    "FFI registry: Combined shared libs, symbols, foreign calls, and cross-repo calls."
+}
+
+pub fn register_lib(reg: FfiRegistry, lib: SharedLibBinding) -> FfiRegistry {
+    let libs = reg.libs
+    libs.push(lib)
+    FfiRegistry {
+        libs: libs,
+        symbols: reg.symbols,
+        foreign_calls: reg.foreign_calls,
+        cross_repo_calls: reg.cross_repo_calls,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
+
+pub fn register_symbol(reg: FfiRegistry, symbol: FfiSymbol) -> FfiRegistry {
+    let symbols = reg.symbols
+    symbols.push(symbol)
+    FfiRegistry {
+        libs: reg.libs,
+        symbols: symbols,
+        foreign_calls: reg.foreign_calls,
+        cross_repo_calls: reg.cross_repo_calls,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
+
+pub fn register_foreign_call(reg: FfiRegistry, call: ForeignCall) -> FfiRegistry {
+    let calls = reg.foreign_calls
+    calls.push(call)
+    FfiRegistry {
+        libs: reg.libs,
+        symbols: reg.symbols,
+        foreign_calls: calls,
+        cross_repo_calls: reg.cross_repo_calls,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
+
+pub fn register_cross_repo_call(reg: FfiRegistry, call: CrossRepoCall) -> FfiRegistry {
+    let calls = reg.cross_repo_calls
+    calls.push(call)
+    FfiRegistry {
+        libs: reg.libs,
+        symbols: reg.symbols,
+        foreign_calls: reg.foreign_calls,
+        cross_repo_calls: calls,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}

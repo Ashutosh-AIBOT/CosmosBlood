@@ -1,0 +1,27 @@
+namespace cosmos.mcp_gateway_blood
+
+/// MCP Server — Registered MCP server in the gateway.
+@derive(Eq, Show, std.Json)
+pub struct McpServer {
+    pub id: str
+    pub name: str
+    pub command: str
+    pub args: Vec<str>
+    pub env: Vec<(str, str)>
+    pub is_enabled: bool
+}
+
+pub fn mcp_server() -> McpServer {
+    McpServer {
+        id: "".clone(),
+        name: "".clone(),
+        command: "".clone(),
+        args: [],
+        env: [],
+        is_enabled: true,
+    }
+}
+
+pub fn mcp_server_description() -> str {
+    "MCP Server: Registered MCP server in the gateway with command, args, and environment."
+}

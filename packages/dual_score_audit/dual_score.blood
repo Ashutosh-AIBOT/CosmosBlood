@@ -1,0 +1,45 @@
+namespace cosmos.dual_score_audit
+
+/// Dual score — Combined contract and live score for a module.
+@derive(Eq, Show, std.Json)
+pub struct DualScore {
+    pub module_id: str
+    pub contract_score: u64
+    pub live_score: u64
+    pub combined_score: u64
+    pub grade: str
+}
+
+pub fn dual_score() -> DualScore {
+    DualScore {
+        module_id: "".clone(),
+        contract_score: 0u64,
+        live_score: 0u64,
+        combined_score: 0u64,
+        grade: "F".clone(),
+    }
+}
+
+pub fn dual_score_description() -> str {
+    "Dual score: Combined contract and live score for a module."
+}
+
+/// Compute combined score as average of contract and live scores.
+pub fn compute_combined_score(contract: u64, live: u64) -> u64 {
+    (contract + live) / 2u64
+}
+
+/// Compute grade from combined score.
+pub fn compute_grade(score: u64) -> str {
+    if score >= 90u64 {
+        "A".clone()
+    } else if score >= 80u64 {
+        "B".clone()
+    } else if score >= 70u64 {
+        "C".clone()
+    } else if score >= 60u64 {
+        "D".clone()
+    } else {
+        "F".clone()
+    }
+}

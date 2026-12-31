@@ -1,0 +1,25 @@
+namespace cosmos.haarness_core_blood
+
+/// Core event — Haarness core event definition.
+@derive(Eq, Show, std.Json)
+pub struct CoreEvent {
+    pub id: str
+    pub event_type: str
+    pub payload: str
+    pub timestamp_ms: u64
+    pub source: str
+}
+
+pub fn core_event() -> CoreEvent {
+    CoreEvent {
+        id: "".clone(),
+        event_type: "".clone(),
+        payload: "".clone(),
+        timestamp_ms: 0u64,
+        source: "".clone(),
+    }
+}
+
+pub fn core_event_description() -> str {
+    "Core event: Haarness core event definition."
+}

@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Users & access settings section.
+@derive(Eq, Show, std.Json)
+pub struct UsersAccessSettings {
+    pub section: str
+    pub user_count: u64
+    pub guest_access: bool
+}
+
+pub fn users_access_settings() -> UsersAccessSettings {
+    UsersAccessSettings {
+        section: "users-access".clone(),
+        user_count: 1u64,
+        guest_access: false,
+    }
+}
+
+pub fn users_access_section_id() -> str {
+    "users-access".clone()
+}

@@ -1,0 +1,25 @@
+namespace cosmos.agent_blood
+
+/// Agent workspace — Isolated workspace for an agent.
+@derive(Eq, Show, std.Json)
+pub struct AgentWorkspace {
+    pub id: str
+    pub agent_id: str
+    pub name: str
+    pub path: str
+    pub is_readonly: bool
+}
+
+pub fn agent_workspace() -> AgentWorkspace {
+    AgentWorkspace {
+        id: "".clone(),
+        agent_id: "".clone(),
+        name: "default".clone(),
+        path: "/workspace".clone(),
+        is_readonly: false,
+    }
+}
+
+pub fn agent_workspace_description() -> str {
+    "Agent workspace: Isolated workspace for an agent with read-only option."
+}

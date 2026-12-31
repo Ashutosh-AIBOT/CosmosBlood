@@ -1,0 +1,27 @@
+namespace cosmos.agent_blood
+
+/// Agent profile — Configuration for an autonomous agent.
+@derive(Eq, Show, std.Json)
+pub struct AgentProfile {
+    pub id: str
+    pub name: str
+    pub role: str
+    pub capabilities: Vec<str>
+    pub is_active: bool
+    pub created_at_ms: u64
+}
+
+pub fn agent_profile() -> AgentProfile {
+    AgentProfile {
+        id: "".clone(),
+        name: "".clone(),
+        role: "worker".clone(),
+        capabilities: [],
+        is_active: true,
+        created_at_ms: 0u64,
+    }
+}
+
+pub fn agent_profile_description() -> str {
+    "Agent profile: Configuration for an autonomous agent with role, capabilities, and activation state."
+}

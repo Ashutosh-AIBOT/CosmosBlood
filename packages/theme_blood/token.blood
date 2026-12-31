@@ -1,0 +1,25 @@
+namespace cosmos.theme_blood
+
+/// Design token — Individual design token value.
+@derive(Eq, Show, std.Json)
+pub struct DesignToken {
+    pub id: str
+    pub name: str
+    pub value: str
+    pub token_type: str
+    pub category: str
+}
+
+pub fn design_token() -> DesignToken {
+    DesignToken {
+        id: "".clone(),
+        name: "".clone(),
+        value: "".clone(),
+        token_type: "color".clone(),
+        category: "base".clone(),
+    }
+}
+
+pub fn design_token_description() -> str {
+    "Design token: Individual design token value with type and category."
+}

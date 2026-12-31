@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L4 — Spiral Arm (Orion Spur): Check spiral arm star sectors (Daily).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL4SpiralArm {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l4_spiral_arm() -> LayerL4SpiralArm {
+    LayerL4SpiralArm {
+        level: 4u8,
+        blueprint: "Spiral Arm (Orion Spur)".clone(),
+        system_schedules: ["check_spiral_arm_star_sectors_daily"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l4_description() -> str {
+    "L4 — Spiral Arm (Orion Spur): Check spiral arm star sectors (Daily). MCP Scope: cardPack: true."
+}

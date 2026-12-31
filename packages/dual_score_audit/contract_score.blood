@@ -1,0 +1,23 @@
+namespace cosmos.dual_score_audit
+
+/// Contract score — Contract completeness score for a module.
+@derive(Eq, Show, std.Json)
+pub struct ContractScore {
+    pub module_id: str
+    pub total_contracts: u64
+    pub implemented_contracts: u64
+    pub score_percentage: u64
+}
+
+pub fn contract_score() -> ContractScore {
+    ContractScore {
+        module_id: "".clone(),
+        total_contracts: 0u64,
+        implemented_contracts: 0u64,
+        score_percentage: 0u64,
+    }
+}
+
+pub fn contract_score_description() -> str {
+    "Contract score: Contract completeness score for a module."
+}

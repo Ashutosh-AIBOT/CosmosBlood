@@ -1,0 +1,104 @@
+namespace cosmos.ffi_bindings_deep
+
+test "ffi_function has correct defaults" {
+    let f = ffi_function()
+    assert f.id == ""
+    assert f.function_name == ""
+    assert f.source_repo == ""
+    assert f.target_repo == ""
+    assert f.return_type == "void"
+    assert f.parameter_types.len() == 0u64
+    assert f.calling_convention == "c"
+    assert f.is_async == false
+    assert f.is_safe == true
+    assert ffi_function_description() == "FFI function: Deep FFI function definition for cross-repo calls."
+}
+
+test "ffi_call_site has correct defaults" {
+    let s = ffi_call_site()
+    assert s.id == ""
+    assert s.function_id == ""
+    assert s.file_path == ""
+    assert s.line_number == 0u64
+    assert s.column_number == 0u64
+    assert s.call_count == 0u64
+    assert s.last_called_ms == 0u64
+    assert ffi_call_site_description() == "FFI call site: Location where an FFI function is called."
+}
+
+test "ffi_type_mapping has correct defaults" {
+    let m = ffi_type_mapping()
+    assert m.id == ""
+    assert m.source_type == ""
+    assert m.target_type == ""
+    assert m.source_repo == ""
+    assert m.target_repo == ""
+    assert m.size_bytes == 0u64
+    assert m.alignment == 0u64
+    assert ffi_type_mapping_description() == "FFI type mapping: Mapping between FFI types across repos."
+}
+
+test "ffi_bindings_deep_registry has correct defaults" {
+    let reg = ffi_bindings_deep_registry()
+    assert reg.functions.len() == 0u64
+    assert reg.call_sites.len() == 0u64
+    assert reg.type_mappings.len() == 0u64
+    assert reg.total_bindings == 0u64
+    assert ffi_bindings_deep_registry_description() == "FFI bindings deep registry: Combined functions, call sites, and type mappings."
+}
+
+test "register_function adds function and increments count" {
+    let reg = ffi_bindings_deep_registry()
+    let func = FfiFunction {
+        id: "func-1".clone(),
+        function_name: "cosmos_process".clone(),
+        source_repo: "cosmic-browser".clone(),
+        target_repo: "agentworks".clone(),
+        return_type: "u64".clone(),
+        parameter_types: ["str".clone(), "u64".clone()],
+        calling_convention: "c".clone(),
+        is_async: true,
+        is_safe: true,
+    }
+    let reg2 = register_function(reg, func)
+    assert reg2.functions.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.functions[0].function_name == "cosmos_process"
+    assert reg2.functions[0].is_async == true
+}
+
+test "register_call_site adds call site and increments count" {
+    let reg = ffi_bindings_deep_registry()
+    let site = FfiCallSite {
+        id: "site-1".clone(),
+        function_id: "func-1".clone(),
+        file_path: "/src/main.rs".clone(),
+        line_number: 42u64,
+        column_number: 10u64,
+        call_count: 100u64,
+        last_called_ms: 5000u64,
+    }
+    let reg2 = register_call_site(reg, site)
+    assert reg2.call_sites.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.call_sites[0].line_number == 42u64
+    assert reg2.call_sites[0].call_count == 100u64
+}
+
+test "register_type_mapping adds mapping and increments count" {
+    let reg = ffi_bindings_deep_registry()
+    let mapping = FfiTypeMapping {
+        id: "tm-1".clone(),
+        source_type: "i32".clone(),
+        target_type: "i32".clone(),
+        source_repo: "agentworks".clone(),
+        target_repo: "haarness".clone(),
+        size_bytes: 4u64,
+        alignment: 4u64,
+    }
+    let reg2 = register_type_mapping(reg, mapping)
+    assert reg2.type_mappings.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.type_mappings[0].size_bytes == 4u64
+    assert reg2.type_mappings[0].alignment == 4u64
+}

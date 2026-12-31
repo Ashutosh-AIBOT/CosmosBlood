@@ -1,0 +1,27 @@
+namespace cosmos.browser.modes
+
+/// Admin mode — Full access: read + write + delete + execute.
+@derive(Eq, Show, std.Json)
+pub struct AdminMode {
+    pub mode: str
+    pub can_read: bool
+    pub can_write: bool
+    pub can_delete: bool
+    pub can_execute: bool
+    pub description: str
+}
+
+pub fn admin_mode() -> AdminMode {
+    AdminMode {
+        mode: "admin".clone(),
+        can_read: true,
+        can_write: true,
+        can_delete: true,
+        can_execute: true,
+        description: "Full access: read + write + delete + execute.".clone(),
+    }
+}
+
+pub fn admin_mode_description() -> str {
+    "Admin mode: full access - read + write + delete + execute permissions."
+}

@@ -1,0 +1,27 @@
+namespace cosmos.browser.modes
+
+/// Read mode — Read-only access to browser content, no mutations allowed.
+@derive(Eq, Show, std.Json)
+pub struct ReadMode {
+    pub mode: str
+    pub can_read: bool
+    pub can_write: bool
+    pub can_delete: bool
+    pub can_execute: bool
+    pub description: str
+}
+
+pub fn read_mode() -> ReadMode {
+    ReadMode {
+        mode: "read".clone(),
+        can_read: true,
+        can_write: false,
+        can_delete: false,
+        can_execute: false,
+        description: "Read-only access to browser content, no mutations allowed.".clone(),
+    }
+}
+
+pub fn read_mode_description() -> str {
+    "Read mode: read-only browser access, no write/delete/execute permissions."
+}

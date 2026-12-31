@@ -1,0 +1,69 @@
+namespace cosmos.browser.layers
+
+test "layer_l6_celestial_body has correct fields" {
+    let layer = layer_l6_celestial_body()
+    assert layer.level == 6u8
+    assert layer.blueprint == "Celestial Body (Earth)"
+    assert layer.system_schedules.len() == 2u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l6_description() == "L6 — Celestial Body (Earth): Check Earth observer & regional pulse (2h–2h30m jitter). MCP Scope: cardPack: true."
+}
+
+test "layer_l7_observatory has controller MCP" {
+    let layer = layer_l7_observatory()
+    assert layer.level == 7u8
+    assert layer.blueprint == "Observatory (WorldEScrapers)"
+    assert layer.system_schedules.len() == 2u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer.controller_mcp == "cosmic-observer-controller"
+    assert layer_l7_description() == "L7 — Observatory (WorldEScrapers): Distinct per-scraper schedules. MCP Scope: cardPack: true or Observer Whole-Hierarchy Controller MCP."
+}
+
+test "layer_l8_identity runs first on launch" {
+    let layer = layer_l8_identity()
+    assert layer.level == 8u8
+    assert layer.blueprint == "Identity (Earthly Identity)"
+    assert layer.runs_first_on_launch == true
+    assert layer.controller_mcp == "cosmic-identity-controller"
+    assert layer_l8_description() == "L8 — Identity (Earthly Identity): Runs FIRST on launch & powerMonitor wake. Centralized whole-laptop scan → Workspace."
+}
+
+test "layer_l9_workspace has correct fields" {
+    let layer = layer_l9_workspace()
+    assert layer.level == 9u8
+    assert layer.blueprint == "Workspace / Company"
+    assert layer.system_schedules.len() == 1u64
+    assert layer.mcp_scope == "cardPack"
+    assert layer_l9_description() == "L9 — Workspace / Company: Relays Earthly Identity scan verdict to Profile Home (startup). MCP Scope: cardPack: true."
+}
+
+test "layer_l10_profile_account allows browser use" {
+    let layer = layer_l10_profile_account()
+    assert layer.level == 10u8
+    assert layer.blueprint == "Profile / Account"
+    assert layer.browser_use_allowed == true
+    assert layer.mcp_scope == "cardPack + browser_use_*"
+    assert layer_l10_description() == "L10 — Profile / Account: 2h–2h30m profile-wide progress delta; Browser Use allowed. MCP Scope: cardPack: true + browser_use_*."
+}
+
+test "layer_l11_profile_home allows browser use and president scope" {
+    let layer = layer_l11_profile_home()
+    assert layer.level == 11u8
+    assert layer.blueprint == "Profile Home"
+    assert layer.browser_use_allowed == true
+    assert layer.mcp_scope == "president + browser_use_*"
+    assert layer.system_schedules.len() == 3u64
+    assert layer_l11_description() == "L11 — Profile Home: Whole-day schedule init + Earth→Workspace handoff + MyGoals Today-first UI. Browser Use allowed. MCP Scope: Full tools (president) + browser_use_*."
+}
+
+test "layer_l12_project_card has strict scoping" {
+    let layer = layer_l12_project_card()
+    assert layer.level == 12u8
+    assert layer.blueprint == "Project Card"
+    assert layer.can_read_world == true
+    assert layer.can_read_sibling_cards == false
+    assert layer.can_use_browser == false
+    assert layer.can_use_computer_use == false
+    assert layer.mcp_scope == "card-roles.ts"
+    assert layer_l12_description() == "L12 — Project Card: Domain execution check (2h–2h30m jitter). MCP Scope: Strictly scoped by card-roles.ts."
+}

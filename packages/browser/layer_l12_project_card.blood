@@ -1,0 +1,32 @@
+namespace cosmos.browser.layers
+
+/// L12 — Project Card: Domain execution check (2h–2h30m jitter).
+/// MCP Scope: Strictly scoped by card-roles.ts
+@derive(Eq, Show, std.Json)
+pub struct LayerL12ProjectCard {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+    pub can_read_world: bool
+    pub can_read_sibling_cards: bool
+    pub can_use_browser: bool
+    pub can_use_computer_use: bool
+}
+
+pub fn layer_l12_project_card() -> LayerL12ProjectCard {
+    LayerL12ProjectCard {
+        level: 12u8,
+        blueprint: "Project Card".clone(),
+        system_schedules: ["domain_execution_check_2h_2h30m_jitter"],
+        mcp_scope: "card-roles.ts".clone(),
+        can_read_world: true,
+        can_read_sibling_cards: false,
+        can_use_browser: false,
+        can_use_computer_use: false,
+    }
+}
+
+pub fn layer_l12_description() -> str {
+    "L12 — Project Card: Domain execution check (2h–2h30m jitter). MCP Scope: Strictly scoped by card-roles.ts."
+}

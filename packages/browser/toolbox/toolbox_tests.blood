@@ -1,0 +1,29 @@
+namespace cosmos.browser.toolbox
+
+test "toolbox has correct defaults" {
+    let t = toolbox()
+    assert t.enabled == false
+    assert t.available_tools.len() == 2u64
+    assert t.max_tool_runs == 10u64
+    assert toolbox_description() == "Toolbox: Browser toolbox operations and tools for automation."
+}
+
+test "screenshot_tool is enabled" {
+    let t = screenshot_tool()
+    assert t.name == "screenshot"
+    assert t.enabled == true
+    assert t.description == "Capture browser screenshot."
+}
+
+test "inspect_tool is enabled" {
+    let t = inspect_tool()
+    assert t.name == "inspect"
+    assert t.enabled == true
+    assert t.description == "Inspect browser DOM elements."
+}
+
+test "toolbox_tools returns 2 tools" {
+    let tools = toolbox_tools()
+    assert tools.len() == 2u64
+    assert toolbox_tools_description() == "Toolbox tools: Individual tool definitions for browser automation."
+}

@@ -1,0 +1,31 @@
+namespace cosmos.skills_blood
+
+/// Skills registry — Combined skill definitions and executions.
+@derive(Eq, Show, std.Json)
+pub struct SkillsRegistry {
+    pub definitions: Vec<SkillDefinition>
+    pub executions: Vec<SkillExecution>
+    pub total_skills: u64
+}
+
+pub fn skills_registry() -> SkillsRegistry {
+    SkillsRegistry {
+        definitions: [],
+        executions: [],
+        total_skills: 0u64,
+    }
+}
+
+pub fn skills_registry_description() -> str {
+    "Skills registry: Combined skill definitions and executions."
+}
+
+pub fn register_skill(reg: SkillsRegistry, definition: SkillDefinition) -> SkillsRegistry {
+    let definitions = reg.definitions
+    definitions.push(definition)
+    SkillsRegistry {
+        definitions: definitions,
+        executions: reg.executions,
+        total_skills: reg.total_skills + 1u64,
+    }
+}

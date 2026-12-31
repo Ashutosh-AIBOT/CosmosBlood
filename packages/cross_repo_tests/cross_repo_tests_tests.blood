@@ -1,0 +1,102 @@
+namespace cosmos.cross_repo_tests
+
+test "cross_repo_test_case has correct defaults" {
+    let tc = cross_repo_test_case()
+    assert tc.id == ""
+    assert tc.name == ""
+    assert tc.source_repo == ""
+    assert tc.target_repo == ""
+    assert tc.test_category == "integration"
+    assert tc.preconditions.len() == 0u64
+    assert tc.test_steps.len() == 0u64
+    assert tc.expected_outcome == "pass"
+    assert tc.timeout_ms == 30000u64
+    assert cross_repo_test_case_description() == "Cross-repo test case: Test case spanning multiple repositories."
+}
+
+test "test_scenario has correct defaults" {
+    let s = test_scenario()
+    assert s.id == ""
+    assert s.name == ""
+    assert s.description == ""
+    assert s.test_case_ids.len() == 0u64
+    assert s.setup_script == ""
+    assert s.teardown_script == ""
+    assert s.is_critical == false
+    assert test_scenario_description() == "Test scenario: Scenario containing multiple test cases."
+}
+
+test "test_runner has correct defaults" {
+    let r = test_runner()
+    assert r.id == ""
+    assert r.name == ""
+    assert r.runner_type == "native"
+    assert r.supported_repos.len() == 0u64
+    assert r.max_concurrent_tests == 4u64
+    assert r.default_timeout_ms == 30000u64
+    assert test_runner_description() == "Test runner: Test runner configuration for cross-repo tests."
+}
+
+test "cross_repo_tests_registry has correct defaults" {
+    let reg = cross_repo_tests_registry()
+    assert reg.test_cases.len() == 0u64
+    assert reg.scenarios.len() == 0u64
+    assert reg.runners.len() == 0u64
+    assert reg.total_tests == 0u64
+    assert cross_repo_tests_registry_description() == "Cross-repo tests registry: Combined test cases, scenarios, and runners."
+}
+
+test "register_test_case adds case and increments count" {
+    let reg = cross_repo_tests_registry()
+    let tc = CrossRepoTestCase {
+        id: "tc-1".clone(),
+        name: "Cross-repo FFI test".clone(),
+        source_repo: "cosmic-browser".clone(),
+        target_repo: "agentworks".clone(),
+        test_category: "ffi".clone(),
+        preconditions: ["both_repos_loaded".clone()],
+        test_steps: ["init_ffi".clone(), "call_function".clone(), "verify_result".clone()],
+        expected_outcome: "success".clone(),
+        timeout_ms: 60000u64,
+    }
+    let reg2 = register_test_case(reg, tc)
+    assert reg2.test_cases.len() == 1u64
+    assert reg2.total_tests == 1u64
+    assert reg2.test_cases[0].name == "Cross-repo FFI test"
+    assert reg2.test_cases[0].timeout_ms == 60000u64
+}
+
+test "register_scenario adds scenario and increments count" {
+    let reg = cross_repo_tests_registry()
+    let s = TestScenario {
+        id: "sc-1".clone(),
+        name: "Full integration scenario".clone(),
+        description: "Test full integration between all three repos".clone(),
+        test_case_ids: ["tc-1".clone(), "tc-2".clone()],
+        setup_script: "setup.sh".clone(),
+        teardown_script: "teardown.sh".clone(),
+        is_critical: true,
+    }
+    let reg2 = register_scenario(reg, s)
+    assert reg2.scenarios.len() == 1u64
+    assert reg2.total_tests == 1u64
+    assert reg2.scenarios[0].name == "Full integration scenario"
+    assert reg2.scenarios[0].is_critical == true
+}
+
+test "register_runner adds runner and increments count" {
+    let reg = cross_repo_tests_registry()
+    let r = TestRunner {
+        id: "runner-1".clone(),
+        name: "Native runner".clone(),
+        runner_type: "native".clone(),
+        supported_repos: ["cosmic-browser".clone(), "agentworks".clone(), "haarness".clone()],
+        max_concurrent_tests: 8u64,
+        default_timeout_ms: 60000u64,
+    }
+    let reg2 = register_runner(reg, r)
+    assert reg2.runners.len() == 1u64
+    assert reg2.total_tests == 1u64
+    assert reg2.runners[0].name == "Native runner"
+    assert reg2.runners[0].max_concurrent_tests == 8u64
+}

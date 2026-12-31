@@ -1,0 +1,17 @@
+namespace cosmos.browser.reports
+
+test "report_centre has correct defaults" {
+    let r = report_centre()
+    assert r.journal_entries.len() == 0u64
+    assert r.total_entries == 0u64
+    assert report_centre_description() == "Report Centre: Journal and activity reports for browser usage."
+}
+
+test "report_entry has correct defaults" {
+    let e = report_entry()
+    assert e.id == ""
+    assert e.timestamp == 0u64
+    assert e.event_type == ""
+    assert e.details == ""
+    assert report_entry_description() == "Report entry: Single journal entry in the Report Centre."
+}

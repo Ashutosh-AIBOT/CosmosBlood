@@ -1,0 +1,58 @@
+namespace cosmos.browser.settings
+
+/// Registry of all 17 settings sections.
+@derive(Eq, Show, std.Json)
+pub struct SettingsRegistry {
+    pub sections: Vec<str>
+}
+
+pub fn settings_registry() -> SettingsRegistry {
+    SettingsRegistry {
+        sections: [
+            "profile".clone(),
+            "services".clone(),
+            "ai-accounts".clone(),
+            "browser".clone(),
+            "mcp-servers".clone(),
+            "plugins-skills".clone(),
+            "secrets".clone(),
+            "users-access".clone(),
+            "connected-servers".clone(),
+            "remote-control".clone(),
+            "costs".clone(),
+            "notifications".clone(),
+            "chat".clone(),
+            "voice".clone(),
+            "appearance".clone(),
+            "about".clone(),
+            "system-maintenance".clone(),
+        ],
+    }
+}
+
+pub fn settings_count() -> u64 {
+    17u64
+}
+
+pub fn is_valid_section(section: str) -> bool {
+    match (section) {
+        "profile" => true
+        "services" => true
+        "ai-accounts" => true
+        "browser" => true
+        "mcp-servers" => true
+        "plugins-skills" => true
+        "secrets" => true
+        "users-access" => true
+        "connected-servers" => true
+        "remote-control" => true
+        "costs" => true
+        "notifications" => true
+        "chat" => true
+        "voice" => true
+        "appearance" => true
+        "about" => true
+        "system-maintenance" => true
+        _ => false,
+    }
+}

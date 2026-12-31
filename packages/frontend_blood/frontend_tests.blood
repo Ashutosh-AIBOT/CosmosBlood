@@ -1,0 +1,71 @@
+namespace cosmos.frontend_blood
+
+test "app_state has correct defaults" {
+    let s = app_state()
+    assert s.mode == "normal"
+    assert s.is_loading == false
+    assert s.user_id == .None
+    assert s.theme == "system"
+    assert s.sidebar_open == true
+    assert app_state_description() == "App state: React application state container with mode, loading, user, theme, and sidebar state."
+}
+
+test "app_body has correct defaults" {
+    let b = app_body()
+    assert b.id == "app-body"
+    assert b.children.len() == 0u64
+    assert b.class_name == "min-h-screen bg-background"
+    assert b.is_mounted == false
+    assert app_body_description() == "App body: Main application body layout component."
+}
+
+test "app_topbar has correct defaults" {
+    let t = app_topbar()
+    assert t.id == "app-topbar"
+    assert t.title == "Cosmos"
+    assert t.user_avatar == .None
+    assert t.notifications_count == 0u64
+    assert t.is_sticky == true
+    assert app_topbar_description() == "App topbar: Top navigation bar component with title, user avatar, and notifications."
+}
+
+test "app_modals has correct defaults" {
+    let m = app_modals()
+    assert m.id == "app-modals"
+    assert m.active_modals.len() == 0u64
+    assert m.is_backdrop_visible == false
+    assert app_modals_description() == "App modals: Modal dialog container for overlay windows."
+}
+
+test "sidebar_container has correct defaults" {
+    let s = sidebar_container()
+    assert s.id == "sidebar-container"
+    assert s.is_collapsed == false
+    assert s.sections.len() == 3u64
+    assert s.width_px == 280u32
+    assert sidebar_container_description() == "Sidebar container: Left sidebar navigation component with collapsible sections."
+}
+
+test "world_switch_bar has correct defaults" {
+    let w = world_switch_bar()
+    assert w.id == "world-switch-bar"
+    assert w.current_world == "earth"
+    assert w.available_worlds.len() == 3u64
+    assert w.show_switcher == true
+    assert world_switch_bar_description() == "World switch bar: World/hierarchy navigation switcher component."
+}
+
+test "hub_modals has correct defaults" {
+    let h = hub_modals()
+    assert h.id == "hub-modals"
+    assert h.modal_type == "none"
+    assert h.is_open == false
+    assert h.data == .None
+    assert hub_modals_description() == "Hub modals: Xomni workspace hub modal components."
+}
+
+test "frontend_registry has correct defaults" {
+    let r = frontend_registry()
+    assert r.total_components == 7u64
+    assert frontend_registry_description() == "Frontend registry: All frontend components combined."
+}

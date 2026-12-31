@@ -1,0 +1,131 @@
+namespace cosmos.dual_score_audit
+
+test "contract_score has correct defaults" {
+    let s = contract_score()
+    assert s.module_id == ""
+    assert s.total_contracts == 0u64
+    assert s.implemented_contracts == 0u64
+    assert s.score_percentage == 0u64
+    assert contract_score_description() == "Contract score: Contract completeness score for a module."
+}
+
+test "live_score has correct defaults" {
+    let s = live_score()
+    assert s.module_id == ""
+    assert s.total_io_ops == 0u64
+    assert s.implemented_io_ops == 0u64
+    assert s.score_percentage == 0u64
+    assert live_score_description() == "Live score: Live runtime completeness score for a module."
+}
+
+test "dual_score has correct defaults" {
+    let s = dual_score()
+    assert s.module_id == ""
+    assert s.contract_score == 0u64
+    assert s.live_score == 0u64
+    assert s.combined_score == 0u64
+    assert s.grade == "F"
+    assert dual_score_description() == "Dual score: Combined contract and live score for a module."
+}
+
+test "compute_combined_score averages contract and live" {
+    assert compute_combined_score(80u64, 60u64) == 70u64
+    assert compute_combined_score(100u64, 100u64) == 100u64
+    assert compute_combined_score(0u64, 0u64) == 0u64
+}
+
+test "compute_grade returns correct letter" {
+    assert compute_grade(95u64) == "A"
+    assert compute_grade(90u64) == "A"
+    assert compute_grade(85u64) == "B"
+    assert compute_grade(80u64) == "B"
+    assert compute_grade(75u64) == "C"
+    assert compute_grade(70u64) == "C"
+    assert compute_grade(65u64) == "D"
+    assert compute_grade(60u64) == "D"
+    assert compute_grade(50u64) == "F"
+    assert compute_grade(0u64) == "F"
+}
+
+test "audit_result has correct defaults" {
+    let r = audit_result()
+    assert r.module_id == ""
+    assert r.contract_score.module_id == ""
+    assert r.live_score.module_id == ""
+    assert r.dual_score.module_id == ""
+    assert r.audited_at_ms == 0u64
+    assert r.auditor == "cosmos-audit"
+    assert audit_result_description() == "Audit result: Complete audit result for a module."
+}
+
+test "dual_score_audit_registry has correct defaults" {
+    let reg = dual_score_audit_registry()
+    assert reg.contract_scores.len() == 0u64
+    assert reg.live_scores.len() == 0u64
+    assert reg.dual_scores.len() == 0u64
+    assert reg.audit_results.len() == 0u64
+    assert reg.total_modules_audited == 0u64
+    assert dual_score_audit_registry_description() == "Dual score audit registry: Combined contract scores, live scores, dual scores, and audit results."
+}
+
+test "register_contract_score adds score and increments count" {
+    let reg = dual_score_audit_registry()
+    let score = ContractScore {
+        module_id: "module-1".clone(),
+        total_contracts: 10u64,
+        implemented_contracts: 8u64,
+        score_percentage: 80u64,
+    }
+    let reg2 = register_contract_score(reg, score)
+    assert reg2.contract_scores.len() == 1u64
+    assert reg2.total_modules_audited == 1u64
+    assert reg2.contract_scores[0].module_id == "module-1"
+    assert reg2.contract_scores[0].score_percentage == 80u64
+}
+
+test "register_live_score adds score and increments count" {
+    let reg = dual_score_audit_registry()
+    let score = LiveScore {
+        module_id: "module-1".clone(),
+        total_io_ops: 5u64,
+        implemented_io_ops: 4u64,
+        score_percentage: 80u64,
+    }
+    let reg2 = register_live_score(reg, score)
+    assert reg2.live_scores.len() == 1u64
+    assert reg2.total_modules_audited == 1u64
+    assert reg2.live_scores[0].score_percentage == 80u64
+}
+
+test "register_dual_score adds score and increments count" {
+    let reg = dual_score_audit_registry()
+    let score = DualScore {
+        module_id: "module-1".clone(),
+        contract_score: 80u64,
+        live_score: 60u64,
+        combined_score: 70u64,
+        grade: "C".clone(),
+    }
+    let reg2 = register_dual_score(reg, score)
+    assert reg2.dual_scores.len() == 1u64
+    assert reg2.total_modules_audited == 1u64
+    assert reg2.dual_scores[0].combined_score == 70u64
+    assert reg2.dual_scores[0].grade == "C"
+}
+
+test "register_audit_result adds result and increments count" {
+    let reg = dual_score_audit_registry()
+    let result = AuditResult {
+        module_id: "module-1".clone(),
+        contract_score: contract_score(),
+        live_score: live_score(),
+        dual_score: dual_score(),
+        audited_at_ms: 1000u64,
+        auditor: "cosmos-audit".clone(),
+    }
+    let reg2 = register_audit_result(reg, result)
+    assert reg2.audit_results.len() == 1u64
+    assert reg2.total_modules_audited == 1u64
+    assert reg2.audit_results[0].module_id == "module-1"
+    assert reg2.audit_results[0].auditor == "cosmos-audit"
+}

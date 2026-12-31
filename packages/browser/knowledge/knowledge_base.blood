@@ -1,0 +1,35 @@
+namespace cosmos.browser.knowledge
+
+/// Knowledge base — Collection of knowledge articles.
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeBase {
+    pub articles: Vec<KnowledgeArticle>
+    pub total_articles: u64
+}
+
+pub fn knowledge_base() -> KnowledgeBase {
+    KnowledgeBase {
+        articles: [],
+        total_articles: 0u64,
+    }
+}
+
+pub fn knowledge_base_description() -> str {
+    "Knowledge base: Collection of knowledge articles in the Knowledge Desk."
+}
+
+pub fn search_knowledge(move base: KnowledgeBase, query: str) -> Vec<KnowledgeArticle> {
+    let results: Vec<KnowledgeArticle> = []
+    let i: u64 = 0
+    while (i < base.articles.len()) {
+        let article = base.articles[i]
+        if (article.title.contains(query) || article.content.contains(query)) {
+            results.push(article.clone())
+        }
+    }
+    results
+}
+
+pub fn search_knowledge_description() -> str {
+    "Search knowledge: Search knowledge base articles by query string."
+}
