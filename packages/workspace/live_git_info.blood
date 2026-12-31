@@ -1,0 +1,19 @@
+namespace cosmos.workspace
+
+/// Get the current branch name of a git repo.
+pub fn git_current_branch(root_dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { cosmos.contracts.AppError } {
+    let result = run_live_git(root_dir, "rev-parse", ["--show-current"])?
+    if (result.exit_code != 0) {
+        fail cosmos.contracts.AppError.new(.InternalError, "git_branch_failed:${result.stderr_text}", "check_git_repo")
+    }
+    result.stdout_text.trim()
+}
+
+/// Get the diff stat of a git repo (working tree vs HEAD).
+pub fn git_diff_stat(root_dir: str) -> str needs { std.sys.Fs, std.sys.Process } fails { cosmos.contracts.AppError } {
+    let result = run_live_git(root_dir, "diff", ["--stat"])?
+    if (result.exit_code != 0) {
+        fail cosmos.contracts.AppError.new(.InternalError, "git_diff_stat_failed:${result.stderr_text}", "check_git_repo")
+    }
+    result.stdout_text.trim()
+}

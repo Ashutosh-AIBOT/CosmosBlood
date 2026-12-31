@@ -20,14 +20,14 @@ fn has_parent_segment(path: str) -> bool {
 fn is_safe_root_dir(root_dir: str) -> bool {
     let r = root_dir.trim()
     if (r.is_empty() || !r.starts_with("/") || r.contains("\0")) { return false }
-    if (has_parent_segment(r.clone())) { return false }
+    if (has_parent_segment(r)) { return false }
     !r.contains("\\")
 }
 
 /// Reject roots that escape via symlink.
 pub fn validate_live_git_root(root_dir: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
     let root = root_dir.trim()
-    if (!is_safe_root_dir(root.clone())) {
+    if (!is_safe_root_dir(root)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
     }
     let exists = std.sys.Fs.exists(root) catch { std.sys.IoError { .. } => false }
@@ -52,7 +52,7 @@ pub fn validate_live_git_root(root_dir: str) -> str needs { std.sys.Fs } fails {
 fn arg_is_safe(arg: str) -> bool {
     let a = arg
     if (a.is_empty() || a.contains("\0") || a.contains("\n") || a.contains("\r")) { return false }
-    if (has_parent_segment(a.clone())) { return false }
+    if (has_parent_segment(a)) { return false }
     if (a.starts_with("-")) {
         // allow common safe flags only
         return a == "--short"
@@ -60,6 +60,7 @@ fn arg_is_safe(arg: str) -> bool {
             || a == "--porcelain=v1"
             || a == "--branch"
             || a == "--show-current"
+            || a == "--stat"
             || a == "--is-inside-work-tree"
             || a == "--name-only"
             || a == "--staged"
@@ -68,7 +69,7 @@ fn arg_is_safe(arg: str) -> bool {
     }
     // relative path arg; no absolute, no traversal
     if (a.starts_with("/")) { return false }
-    is_safe_relative_path(a.clone())
+    is_safe_relative_path(a)
 }
 
 pub fn build_git_command(
@@ -77,16 +78,16 @@ pub fn build_git_command(
     args: Vec<str>,
 ) -> std.sys.Command fails { cosmos.contracts.AppError } {
     let root = root_dir.trim()
-    if (!is_safe_root_dir(root.clone())) {
+    if (!is_safe_root_dir(root)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
     }
     let sub = subcommand.trim().lower()
-    if (!is_allowed_git_subcommand(sub.clone())) {
+    if (!is_allowed_git_subcommand(sub)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "git_subcommand_blocked", "use_status_diff_or_rev_parse")
     }
     let out_args: std.Vec<str> = ["-C", root.clone(), sub.clone()]
     for a in args {
-        if (!arg_is_safe(a.clone())) {
+        if (!arg_is_safe(a)) {
             fail cosmos.contracts.AppError.new(.Forbidden, "git_arg_blocked", "remove_unsafe_git_arg")
         }
         out_args.push(a.clone())
@@ -144,7 +145,7 @@ pub fn run_live_git(
     }
 }
 
-fn exit_code_of(status: std.sys.Exit) -> i32 {
+pub fn exit_code_of(status: std.sys.Exit) -> i32 {
     match status {
         std.sys.Exit.Code(n) => n.to_i32(),
         std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
@@ -152,7 +153,7 @@ fn exit_code_of(status: std.sys.Exit) -> i32 {
     }
 }
 
-fn capture_stdout(bytes: [u8]) -> str {
+pub fn capture_stdout(bytes: [u8]) -> str {
     let limit = if (bytes.len() < 65536u64) { bytes.len() } else { 65536u64 }
     std.text.from_utf8_lossy(bytes[0..limit])
 }
