@@ -39,6 +39,7 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
     let p = req.path.trim()
     let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
     let trusted = resolve_trusted_origins(public_origin)
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
 
     if (m == "OPTIONS") { return HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None } }
     if (m == "GET") {
@@ -49,6 +50,31 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
             let r = handle_me(db, req, secure_cookie)
             return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
         }
+        if (p == "/api/v1/costs") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return handle_get_costs(state_root, scope_id)
+        }
+        if (p == "/api/v1/costs/export.csv") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return handle_export_costs_csv(state_root, scope_id)
+        }
+        if (p == "/api/v1/knowledge") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return handle_get_knowledge(state_root, scope_id)
+        }
+        if (p == "/api/v1/reports/journal") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            let day = query_param(req.query, "day") ?? ""
+            return handle_get_reports_journal(state_root, scope_id, day)
+        }
+        if (p == "/api/v1/skills") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return handle_get_skills(state_root, scope_id)
+        }
+        if (p == "/api/v1/notifications") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return handle_get_notifications(state_root, scope_id)
+        }
         if (parse_setting_section(p) is .Some(_)) {
             let session = lookup_session(db, req)
             match (session) {
@@ -58,25 +84,114 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
         }
         return HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None }
     }
-    if (m == "POST" && p == "/api/v1/auth/register") {
+    if (m == "POST") {
         if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return reply }
-        let r = handle_register(db, req.body.clone(), secure_cookie)
-        return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
-    }
-    if (m == "POST" && p == "/api/v1/auth/login") {
-        if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return reply }
-        let r = handle_login(db, req.body.clone(), secure_cookie)
-        return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
-    }
-    if (m == "POST" && p == "/api/v1/auth/logout") {
-        if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return reply }
-        let session = lookup_session(db, req)
-        match (session) {
-            .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
-            .Some(s) => {
-                if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
-                let r = handle_logout(db, req, secure_cookie)
-                return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+        if (p == "/api/v1/auth/register") {
+            let r = handle_register(db, req.body.clone(), secure_cookie)
+            return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+        }
+        if (p == "/api/v1/auth/login") {
+            let r = handle_login(db, req.body.clone(), secure_cookie)
+            return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+        }
+        if (p == "/api/v1/auth/logout") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let r = handle_logout(db, req, secure_cookie)
+                    return HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie }
+                },
+            }
+        }
+        if (p == "/api/v1/costs") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_costs(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/knowledge") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_knowledge(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/reports/journal") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_reports_journal(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/skills/promote") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_skills_promote(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/notifications") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_notifications(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/schedules/leases/acquire") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return handle_post_schedules_leases_acquire(state_root, scope_id, req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/scraper/validate") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    return handle_post_scraper_validate(req.body.clone())
+                },
+            }
+        }
+        if (p == "/api/v1/toolbox/check") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    let auth = auth_ctx_from_row(s.user.clone(), s.session.id.clone())
+                    let state = cosmos.modules.toolbox.ToolboxScopeState { tenant_id: s.user.tenant_id.clone(), scope_id, enabled: true, default_tools: [], card_overrides: [], indexed_at_ms: 0u64, catalog: [] }
+                    return handle_post_toolbox_check(auth, state, req.body.clone())
+                },
             }
         }
     }
@@ -88,7 +203,7 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
             .Some(s) => {
                 if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return reply }
                 return handle_settings_put(db, req, s.user)
-            }
+            },
         }
     }
     HttpReply { status: 405u16, content_type: "application/json", body: "{\"error\":\"method_not_allowed\"}", set_cookie: .None }
