@@ -1,0 +1,105 @@
+namespace cosmos.extensions
+
+/// A loaded, validated extension bundle with file contents materialized in memory.
+@derive(Eq, Show)
+pub struct ExtensionBundle {
+    pub manifest: ExtensionManifest
+    pub entries: Vec<ExtensionBundleEntry>
+    pub contents: Vec<(str, Vec<u8>)>
+}
+
+/// Max bytes read per bundle entry to prevent memory exhaustion (1 MiB).
+pub const MAX_BUNDLE_ENTRY_BYTES: u64 = 1048576u64
+
+/// Read a single bundle entry's bytes safely (bounded size, traversal-checked, regular file only).
+fn read_bundle_entry(bundle_dir: str, entry: ExtensionBundleEntry) -> Vec<u8>
+    needs { std.sys.Fs }
+    fails { cosmos.contracts.AppError }
+{
+    if (!is_safe_bundle_path(entry.rel_path)) {
+        fail cosmos.contracts.AppError.new(
+            .Forbidden,
+            "extension_path_traversal",
+            "use_safe_relative_path",
+        )
+    }
+    let full = std.path.join(bundle_dir, entry.rel_path)
+    let st = std.sys.Fs.lstat(full) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .NotFound,
+                "extension_entry_stat_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_bundle_entry_permissions",
+            )
+        }
+    }
+    if (st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.NotFound, "extension_entry_not_a_file", "use_regular_file")
+    }
+    if (st.len > MAX_BUNDLE_ENTRY_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "extension_entry_too_large", "reduce_entry_bytes")
+    }
+    let raw_bytes = std.sys.Fs.read_regular_bounded_nofollow(full, MAX_BUNDLE_ENTRY_BYTES) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "extension_entry_read_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_bundle_entry_permissions",
+            )
+        }
+    }
+    let raw = raw_bytes.into_vec()
+    raw
+}
+
+/// Load and validate an extension bundle from a directory on disk.
+/// Reads manifest.json, validates the manifest and every entry, then loads each entry's bytes.
+/// Path traversal, non-regular files, and oversized entries are rejected.
+pub fn load_bundle(bundle_dir: str, entries: Vec<ExtensionBundleEntry>) -> ExtensionBundle
+    needs { std.sys.Fs }
+    fails { cosmos.contracts.AppError }
+{
+    validate_bundle_entries(entries)?
+
+    let manifest_entry: Option<ExtensionBundleEntry> = .None
+    for e in entries {
+        if (e.rel_path == "manifest.json") {
+            manifest_entry = .Some(e.clone())
+        }
+    }
+    let me = match manifest_entry {
+        .Some(m) => m,
+        .None => {
+            fail cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                "extension_manifest_missing",
+                "include_manifest_json",
+            )
+        }
+    }
+
+    let manifest_bytes = read_bundle_entry(bundle_dir, me)?
+    let manifest_text = std.text.from_utf8_lossy(manifest_bytes.view_of())
+    let manifest: ExtensionManifest = std.json.decode(manifest_text) catch {
+        std.json.Bad { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                "extension_manifest_malformed_json",
+                "fix_manifest_json_syntax",
+            )
+        }
+    }
+    validate_manifest(manifest)?
+
+    let contents: Vec<(str, Vec<u8>)> = []
+    for e in entries {
+        if (e.rel_path == "manifest.json") {
+            contents.push(("manifest.json", manifest_bytes.clone()))
+        } else {
+            let bytes = read_bundle_entry(bundle_dir, e)?
+            contents.push((e.rel_path.clone(), bytes))
+        }
+    }
+
+    ExtensionBundle { manifest, entries: entries.clone(), contents }
+}

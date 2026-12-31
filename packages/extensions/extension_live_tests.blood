@@ -1,0 +1,134 @@
+namespace cosmos.extensions
+
+fn write_file(dir: str, name: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.path.join(dir, name)
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+fn make_exec(path: str, tmp_path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let base = std.sys.command("/bin/chmod")
+    let _ = std.sys.Process.run(std.sys.Command {
+        program: "/bin/chmod",
+        args: ["+x", path.clone()],
+        cwd: tmp_path.clone(),
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 5000000000u64,
+        raw_win_args: .None,
+    })?
+}
+
+test "load_bundle reads manifest and entries into a loaded bundle" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-live-ok-")?
+        defer { tmp.close() ?? () }
+        let bundle_dir = std.path.join(tmp.path(), "bundle")
+        std.sys.Fs.make_dir_all(bundle_dir)?
+        write_file(bundle_dir.clone(), "manifest.json",
+            "{ \"name\": \"Test Ext\", \"version\": \"1.0.0\", \"manifest_version\": 3, \"permissions\": [\"tabs\", \"storage\"] }")?
+        write_file(bundle_dir.clone(), "background.js", "console.log(\"hi\");")?
+        let entries: Vec<ExtensionBundleEntry> = [
+            ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 0 },
+            ExtensionBundleEntry { rel_path: "background.js", content_type: "text/javascript", size_bytes: 0 },
+        ]
+        let bundle = load_bundle(bundle_dir.clone(), entries)?
+        assert bundle.manifest.name == "Test Ext"
+        assert bundle.manifest.version == "1.0.0"
+        assert bundle.manifest.manifest_version == 3u8
+        assert bundle.entries.len() == 2u64
+        assert bundle.contents.len() == 2u64
+    }
+}
+
+test "load_bundle rejects path traversal entry" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-live-trav-")?
+        defer { tmp.close() ?? () }
+        let bundle_dir = std.path.join(tmp.path(), "bundle")
+        std.sys.Fs.make_dir_all(bundle_dir)?
+        write_file(bundle_dir.clone(), "manifest.json",
+            "{ \"name\": \"T\", \"version\": \"1.0.0\", \"manifest_version\": 3, \"permissions\": [] }")?
+        let entries: Vec<ExtensionBundleEntry> = [
+            ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 0 },
+            ExtensionBundleEntry { rel_path: "../secret.env", content_type: "text/plain", size_bytes: 16 },
+        ]
+        let blocked = match (try { load_bundle(bundle_dir.clone(), entries)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert blocked
+    }
+}
+
+test "load_bundle rejects missing manifest" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-live-noman-")?
+        defer { tmp.close() ?? () }
+        let bundle_dir = std.path.join(tmp.path(), "bundle")
+        std.sys.Fs.make_dir_all(bundle_dir)?
+        write_file(bundle_dir.clone(), "background.js", "console.log(\"x\");")?
+        let entries: Vec<ExtensionBundleEntry> = [
+            ExtensionBundleEntry { rel_path: "background.js", content_type: "text/javascript", size_bytes: 0 },
+        ]
+        let missing = match (try { load_bundle(bundle_dir.clone(), entries)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert missing
+    }
+}
+
+test "load_bundle rejects invalid manifest version" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-live-badver-")?
+        defer { tmp.close() ?? () }
+        let bundle_dir = std.path.join(tmp.path(), "bundle")
+        std.sys.Fs.make_dir_all(bundle_dir)?
+        write_file(bundle_dir.clone(), "manifest.json",
+            "{ \"name\": \"T\", \"version\": \"1.0.0\", \"manifest_version\": 2, \"permissions\": [] }")?
+        let entries: Vec<ExtensionBundleEntry> = [
+            ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 0 },
+        ]
+        let rejected = match (try { load_bundle(bundle_dir.clone(), entries)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert rejected
+    }
+}
+
+test "run_extension_entry executes a bundled script in the sandbox" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ext-sandbox-ok-")?
+        defer { tmp.close() ?? () }
+        let bundle_dir = std.path.join(tmp.path(), "bundle")
+        std.sys.Fs.make_dir_all(bundle_dir)?
+        write_file(bundle_dir.clone(), "manifest.json",
+            "{ \"name\": \"T\", \"version\": \"1.0.0\", \"manifest_version\": 3, \"permissions\": [] }")?
+        write_file(bundle_dir.clone(), "entry.sh", "#!/bin/sh\necho extension-output\nexit 0\n")?
+        make_exec(std.path.join(bundle_dir, "entry.sh"), tmp.path())?
+        let entries: Vec<ExtensionBundleEntry> = [
+            ExtensionBundleEntry { rel_path: "manifest.json", content_type: "application/json", size_bytes: 0 },
+            ExtensionBundleEntry { rel_path: "entry.sh", content_type: "text/javascript", size_bytes: 0 },
+        ]
+        let _bundle = load_bundle(bundle_dir.clone(), entries)?
+        let result = run_extension_entry_default(bundle_dir.clone(), "entry.sh", [])?
+        assert result.exit_code == 0
+        assert !result.timed_out
+        assert result.stdout_text.contains("extension-output")
+    }
+}
+
+test "run_extension_entry blocks traversal entrypoint" {
+    provide { std.sys.Host } {
+        let result = match (try { run_extension_entry_default("/tmp", "../secret.sh", [])? }) {
+            .Ok(r) => r
+            .Err(e) => {
+                assert e.code == .Forbidden
+                ExtensionExecutionResult { exit_code: -1, timed_out: false, stdout_text: "", stderr_text: "" }
+            }
+        }
+        assert result.exit_code == -1
+    }
+}
