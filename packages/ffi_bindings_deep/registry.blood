@@ -1,0 +1,56 @@
+namespace cosmos.ffi_bindings_deep
+
+/// FFI bindings deep registry — Combined functions, call sites, and type mappings.
+@derive(Eq, Show, std.Json)
+pub struct FfiBindingsDeepRegistry {
+    pub functions: Vec<FfiFunction>
+    pub call_sites: Vec<FfiCallSite>
+    pub type_mappings: Vec<FfiTypeMapping>
+    pub total_bindings: u64
+}
+
+pub fn ffi_bindings_deep_registry() -> FfiBindingsDeepRegistry {
+    FfiBindingsDeepRegistry {
+        functions: [],
+        call_sites: [],
+        type_mappings: [],
+        total_bindings: 0u64,
+    }
+}
+
+pub fn ffi_bindings_deep_registry_description() -> str {
+    "FFI bindings deep registry: Combined functions, call sites, and type mappings."
+}
+
+pub fn register_function(reg: FfiBindingsDeepRegistry, func: FfiFunction) -> FfiBindingsDeepRegistry {
+    let functions = reg.functions
+    functions.push(func)
+    FfiBindingsDeepRegistry {
+        functions: functions,
+        call_sites: reg.call_sites,
+        type_mappings: reg.type_mappings,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
+
+pub fn register_call_site(reg: FfiBindingsDeepRegistry, site: FfiCallSite) -> FfiBindingsDeepRegistry {
+    let sites = reg.call_sites
+    sites.push(site)
+    FfiBindingsDeepRegistry {
+        functions: reg.functions,
+        call_sites: sites,
+        type_mappings: reg.type_mappings,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
+
+pub fn register_type_mapping(reg: FfiBindingsDeepRegistry, mapping: FfiTypeMapping) -> FfiBindingsDeepRegistry {
+    let mappings = reg.type_mappings
+    mappings.push(mapping)
+    FfiBindingsDeepRegistry {
+        functions: reg.functions,
+        call_sites: reg.call_sites,
+        type_mappings: mappings,
+        total_bindings: reg.total_bindings + 1u64,
+    }
+}
