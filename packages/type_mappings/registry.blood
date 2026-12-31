@@ -1,0 +1,73 @@
+namespace cosmos.type_mappings
+
+/// Type mappings registry — Combined type mappings from all repos.
+@derive(Eq, Show, std.Json)
+pub struct TypeMappingsRegistry {
+    pub mappings: Vec<TypeMapping>
+    pub browser_mappings: Vec<BrowserTypeMapping>
+    pub agentworks_mappings: Vec<AgentworksTypeMapping>
+    pub haarness_mappings: Vec<HaarnessTypeMapping>
+    pub total_mappings: u64
+}
+
+pub fn type_mappings_registry() -> TypeMappingsRegistry {
+    TypeMappingsRegistry {
+        mappings: [],
+        browser_mappings: [],
+        agentworks_mappings: [],
+        haarness_mappings: [],
+        total_mappings: 0u64,
+    }
+}
+
+pub fn type_mappings_registry_description() -> str {
+    "Type mappings registry: Combined type mappings from all repos."
+}
+
+pub fn register_mapping(reg: TypeMappingsRegistry, mapping: TypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.mappings
+    mappings.push(mapping)
+    TypeMappingsRegistry {
+        mappings: mappings,
+        browser_mappings: reg.browser_mappings,
+        agentworks_mappings: reg.agentworks_mappings,
+        haarness_mappings: reg.haarness_mappings,
+        total_mappings: reg.total_mappings + 1u64,
+    }
+}
+
+pub fn register_browser_mapping(reg: TypeMappingsRegistry, mapping: BrowserTypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.browser_mappings
+    mappings.push(mapping)
+    TypeMappingsRegistry {
+        mappings: reg.mappings,
+        browser_mappings: mappings,
+        agentworks_mappings: reg.agentworks_mappings,
+        haarness_mappings: reg.haarness_mappings,
+        total_mappings: reg.total_mappings + 1u64,
+    }
+}
+
+pub fn register_agentworks_mapping(reg: TypeMappingsRegistry, mapping: AgentworksTypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.agentworks_mappings
+    mappings.push(mapping)
+    TypeMappingsRegistry {
+        mappings: reg.mappings,
+        browser_mappings: reg.browser_mappings,
+        agentworks_mappings: mappings,
+        haarness_mappings: reg.haarness_mappings,
+        total_mappings: reg.total_mappings + 1u64,
+    }
+}
+
+pub fn register_haarness_mapping(reg: TypeMappingsRegistry, mapping: HaarnessTypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.haarness_mappings
+    mappings.push(mapping)
+    TypeMappingsRegistry {
+        mappings: reg.mappings,
+        browser_mappings: reg.browser_mappings,
+        agentworks_mappings: reg.agentworks_mappings,
+        haarness_mappings: mappings,
+        total_mappings: reg.total_mappings + 1u64,
+    }
+}
