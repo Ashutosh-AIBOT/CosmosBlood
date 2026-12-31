@@ -1,0 +1,59 @@
+namespace cosmos.agent_loop.prompt
+
+@derive(Eq, Show, std.Json)
+pub struct PrefixSpec {
+    pub provider_id: str
+    pub model_id: str
+    pub workspace_root: str
+    pub platform_arch: str
+    pub start_date_iso: str
+    pub git_summary: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FrozenTurnPrefix {
+    pub thread_id: str
+    pub provider_id: str
+    pub model_id: str
+    pub workspace_root: str
+    pub platform_arch: str
+    pub start_date_iso: str
+    pub system_prompt: str
+    pub prefix_hash: str
+}
+
+/// Deterministic overflow-safe digest for byte-identical prefix invariance checks.
+pub fn fnv1a_hex(input: str) -> str {
+    let h: u64 = 1469598103u64
+    let modulus: u64 = 4294967291u64
+    for i in 0..input.len() {
+        let b = input.byte(i).to_u64()
+        h = ((h ^ b) * 16777619u64) % modulus
+    }
+    "${input.len()}:${h}"
+}
+
+pub fn build_system_prompt(spec: PrefixSpec) -> str {
+    "Cosmos Session\nprovider=${spec.provider_id.trim()}\nmodel=${spec.model_id.trim()}\nroot=${spec.workspace_root.trim()}\nplatform=${spec.platform_arch.trim()}\nstart_date=${spec.start_date_iso.trim()}\ngit=${spec.git_summary.trim()}"
+}
+
+pub fn freeze_prefix(thread_id: str, spec: PrefixSpec) -> FrozenTurnPrefix fails { cosmos.contracts.AppError } {
+    if (thread_id.trim().is_empty() || spec.provider_id.trim().is_empty() || spec.model_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "prefix_spec_incomplete", "provide_thread_provider_model")
+    }
+    let prompt = build_system_prompt(spec.clone())
+    FrozenTurnPrefix {
+        thread_id: thread_id.trim(),
+        provider_id: spec.provider_id.trim(),
+        model_id: spec.model_id.trim(),
+        workspace_root: spec.workspace_root.trim(),
+        platform_arch: spec.platform_arch.trim(),
+        start_date_iso: spec.start_date_iso.trim(),
+        system_prompt: prompt.clone(),
+        prefix_hash: fnv1a_hex(prompt),
+    }
+}
+
+pub fn is_prefix_identical(a: FrozenTurnPrefix, b: FrozenTurnPrefix) -> bool {
+    a.prefix_hash == b.prefix_hash && a.system_prompt == b.system_prompt
+}

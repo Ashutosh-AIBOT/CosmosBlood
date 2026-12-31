@@ -1,0 +1,56 @@
+namespace cosmos.agent_loop.prompt
+
+@derive(Eq, Show, std.Json)
+pub struct SystemReminderBlock {
+    pub source: str
+    pub body: str
+}
+
+/// Neutralizes case-insensitive `</system-reminder` sequences so injected text cannot close the envelope early.
+pub fn closing_tags_broken(raw: str) -> str {
+    let lower = std.text.ascii_lower_str(raw.clone())
+    let needle = "</system-reminder"
+    if (!lower.contains(needle)) {
+        return raw.clone()
+    }
+    let out = ""
+    let i: u64 = 0
+    let n = raw.len()
+    let m = needle.len()
+    while (i < n) {
+        if (i + m <= n) {
+            let slice_lower = lower[i..(i + m)].clone()
+            if (slice_lower == needle) {
+                out.push("<\\/")
+                out.push(raw[(i + 2)..(i + m)].clone())
+                i = i + m
+                continue
+            }
+        }
+        out.push(raw[i..(i + 1)].clone())
+        i = i + 1
+    }
+    out
+}
+
+pub fn build_synthetic_reminder(blocks: Vec<SystemReminderBlock>) -> Option<str> {
+    if (blocks.len() == 0) {
+        return .None
+    }
+    let body = ""
+    let count: u32 = 0u32
+    for b in blocks {
+        let trimmed = b.body.trim()
+        if (trimmed.is_empty()) { continue }
+        let safe = closing_tags_broken(trimmed)
+        if (count > 0u32) {
+            body.push("\n")
+        }
+        body.push("[${b.source.trim()}]\n${safe}")
+        count = count + 1u32
+    }
+    if (count == 0u32) {
+        return .None
+    }
+    .Some("<system-reminder>\n${body}\n</system-reminder>")
+}
