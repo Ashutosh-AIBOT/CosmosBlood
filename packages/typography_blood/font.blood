@@ -1,0 +1,27 @@
+namespace cosmos.typography_blood
+
+/// Font — Font family definition.
+@derive(Eq, Show, std.Json)
+pub struct Font {
+    pub id: str
+    pub family: str
+    pub weight: u32
+    pub style: str
+    pub size_px: u32
+    pub line_height: f64
+}
+
+pub fn font() -> Font {
+    Font {
+        id: "ui-sans-serif".clone(),
+        family: "Inter".clone(),
+        weight: 400u32,
+        style: "normal".clone(),
+        size_px: 16u32,
+        line_height: 1.5,
+    }
+}
+
+pub fn font_description() -> str {
+    "Font: Font family definition with weight, style, size, and line height."
+}

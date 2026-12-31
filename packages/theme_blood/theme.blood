@@ -1,0 +1,29 @@
+namespace cosmos.theme_blood
+
+/// Theme — Color theme definition for the application.
+@derive(Eq, Show, std.Json)
+pub struct Theme {
+    pub id: str
+    pub name: str
+    pub primary_color: str
+    pub secondary_color: str
+    pub background_color: str
+    pub text_color: str
+    pub is_dark: bool
+}
+
+pub fn theme() -> Theme {
+    Theme {
+        id: "cosmos-default".clone(),
+        name: "Cosmos Default".clone(),
+        primary_color: "#3b82f6".clone(),
+        secondary_color: "#64748b".clone(),
+        background_color: "#ffffff".clone(),
+        text_color: "#1e293b".clone(),
+        is_dark: false,
+    }
+}
+
+pub fn theme_description() -> str {
+    "Theme: Color theme definition with primary, secondary, background, and text colors."
+}
