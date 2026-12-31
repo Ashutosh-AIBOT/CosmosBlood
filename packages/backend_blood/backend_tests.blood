@@ -1,0 +1,65 @@
+namespace cosmos.backend_blood
+
+test "auth has correct defaults" {
+    let a = auth()
+    assert a.enabled == true
+    assert a.provider == "cosmos"
+    assert a.session_timeout_ms == 3600000u64
+    assert a.max_failed_attempts == 5u64
+    assert a.require_mfa == false
+    assert auth_description() == "Auth: Authentication configuration and session management."
+}
+
+test "db has correct defaults" {
+    let d = db()
+    assert d.driver == "sqlite"
+    assert d.url == ""
+    assert d.max_connections == 10u64
+    assert d.migration_enabled == true
+    assert db_description() == "DB: Database configuration with driver, connection URL, and migration settings."
+}
+
+test "server has correct defaults" {
+    let s = server()
+    assert s.host == "0.0.0.0"
+    assert s.port == 8080u16
+    assert s.read_timeout_ms == 30000u64
+    assert s.write_timeout_ms == 30000u64
+    assert s.cors_enabled == true
+    assert server_description() == "Server: HTTP server configuration with host, port, and timeout settings."
+}
+
+test "setup has correct defaults" {
+    let s = setup()
+    assert s.initialized == false
+    assert s.setup_version == "0.2.0"
+    assert s.seed_data == false
+    assert s.create_admin_user == false
+    assert setup_description() == "Setup: Backend setup and initialization configuration."
+}
+
+test "store has correct defaults" {
+    let s = store()
+    assert s.name == "default"
+    assert s.driver == "sqlite"
+    assert s.path == "./data/store.db"
+    assert s.cache_enabled == true
+    assert s.max_cache_size_mb == 256u64
+    assert store_description() == "Store: Data store abstraction for backend persistence with driver and cache settings."
+}
+
+test "vault has correct defaults" {
+    let v = vault()
+    assert v.enabled == true
+    assert v.provider == "cosmos-vault"
+    assert v.auto_lock_ms == 300000u64
+    assert v.max_secrets == 1000u64
+    assert v.rotation_period_ms == 604800000u64
+    assert vault_description() == "Vault: Secure vault for secrets and keys with auto-lock and rotation settings."
+}
+
+test "backend_registry has correct defaults" {
+    let r = backend_registry()
+    assert r.total_components == 6u64
+    assert backend_registry_description() == "Backend registry: All backend components combined."
+}

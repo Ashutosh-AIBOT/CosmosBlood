@@ -1,0 +1,25 @@
+namespace cosmos.backend_blood
+
+/// Store — Data store abstraction for backend persistence.
+@derive(Eq, Show, std.Json)
+pub struct Store {
+    pub name: str
+    pub driver: str
+    pub path: str
+    pub cache_enabled: bool
+    pub max_cache_size_mb: u64
+}
+
+pub fn store() -> Store {
+    Store {
+        name: "default".clone(),
+        driver: "sqlite".clone(),
+        path: "./data/store.db".clone(),
+        cache_enabled: true,
+        max_cache_size_mb: 256u64,
+    }
+}
+
+pub fn store_description() -> str {
+    "Store: Data store abstraction for backend persistence with driver and cache settings."
+}

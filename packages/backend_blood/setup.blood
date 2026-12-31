@@ -1,0 +1,23 @@
+namespace cosmos.backend_blood
+
+/// Setup — Backend setup and initialization configuration.
+@derive(Eq, Show, std.Json)
+pub struct Setup {
+    pub initialized: bool
+    pub setup_version: str
+    pub seed_data: bool
+    pub create_admin_user: bool
+}
+
+pub fn setup() -> Setup {
+    Setup {
+        initialized: false,
+        setup_version: "0.2.0".clone(),
+        seed_data: false,
+        create_admin_user: false,
+    }
+}
+
+pub fn setup_description() -> str {
+    "Setup: Backend setup and initialization configuration."
+}

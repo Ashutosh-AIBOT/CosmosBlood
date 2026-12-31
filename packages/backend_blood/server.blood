@@ -1,0 +1,25 @@
+namespace cosmos.backend_blood
+
+/// Server — HTTP server configuration.
+@derive(Eq, Show, std.Json)
+pub struct Server {
+    pub host: str
+    pub port: u16
+    pub read_timeout_ms: u64
+    pub write_timeout_ms: u64
+    pub cors_enabled: bool
+}
+
+pub fn server() -> Server {
+    Server {
+        host: "0.0.0.0".clone(),
+        port: 8080u16,
+        read_timeout_ms: 30000u64,
+        write_timeout_ms: 30000u64,
+        cors_enabled: true,
+    }
+}
+
+pub fn server_description() -> str {
+    "Server: HTTP server configuration with host, port, and timeout settings."
+}

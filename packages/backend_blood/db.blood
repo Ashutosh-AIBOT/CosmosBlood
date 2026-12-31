@@ -1,0 +1,23 @@
+namespace cosmos.backend_blood
+
+/// DB — Database configuration.
+@derive(Eq, Show, std.Json)
+pub struct Db {
+    pub driver: str
+    pub url: str
+    pub max_connections: u64
+    pub migration_enabled: bool
+}
+
+pub fn db() -> Db {
+    Db {
+        driver: "sqlite".clone(),
+        url: "".clone(),
+        max_connections: 10u64,
+        migration_enabled: true,
+    }
+}
+
+pub fn db_description() -> str {
+    "DB: Database configuration with driver, connection URL, and migration settings."
+}
