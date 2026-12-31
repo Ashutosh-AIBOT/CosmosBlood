@@ -65,6 +65,106 @@
         "Opencode",
         "Kilo"
       ]
+    },
+    "LayerId": {
+      "type": "string",
+      "description": "Universal identity hierarchy from L1 (Void) through L12 (Project Card).",
+      "enum": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "L8",
+        "L9",
+        "L10",
+        "L11",
+        "L12"
+      ]
+    },
+    "StreamEventKind": {
+      "type": "string",
+      "description": "std.Json variant names used by StreamEnvelope.kind.",
+      "enum": [
+        "TurnStarted",
+        "TurnTextDelta",
+        "TurnReasoningDelta",
+        "TurnCompleted",
+        "TurnInterrupted",
+        "TaskUpdated",
+        "AccountLimitsUpdated",
+        "McpApprovalRequested",
+        "McpApprovalResolved",
+        "ResyncRequired"
+      ]
+    },
+    "StreamEventWireName": {
+      "type": "string",
+      "description": "SSE event: field names returned by StreamEventKind.wire_name.",
+      "enum": [
+        "turn.started",
+        "turn.text_delta",
+        "turn.reasoning_delta",
+        "turn.completed",
+        "turn.interrupted",
+        "task.updated",
+        "account.limits_updated",
+        "mcp.approval_requested",
+        "mcp.approval_resolved",
+        "resync_required"
+      ]
+    },
+    "ThreadStatus": {
+      "type": "string",
+      "enum": [
+        "New",
+        "Working",
+        "NeedsYou",
+        "Idle",
+        "Interrupted"
+      ]
+    },
+    "BrowserEngineKind": {
+      "type": "string",
+      "description": "std.Json variant names used by BrowserCapabilities and BrowserSessionInfo.",
+      "enum": [
+        "Chromium",
+        "Blood"
+      ]
+    },
+    "BrowserEngineWireId": {
+      "type": "string",
+      "description": "Canonical HTTP route identifiers returned by BrowserEngineKind.as_wire.",
+      "enum": [
+        "chromium",
+        "blood"
+      ]
+    },
+    "DeliveryMode": {
+      "type": "string",
+      "enum": [
+        "Auto",
+        "Steer",
+        "Queue"
+      ]
+    },
+    "AdmissionOutcome": {
+      "type": "string",
+      "enum": [
+        "StartedTurn",
+        "SteeredActiveTurn",
+        "Enqueued",
+        "Deduplicated"
+      ]
+    },
+    "SwarmUiFeatureState": {
+      "type": "string",
+      "enum": [
+        "DeferredPhase5Plus",
+        "Enabled"
+      ]
     }
   }
 }

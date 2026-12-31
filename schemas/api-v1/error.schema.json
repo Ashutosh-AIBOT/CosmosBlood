@@ -35,6 +35,151 @@
         "UpstreamUnavailable",
         "InternalError"
       ]
+    },
+    "BrowserError": {
+      "description": "Externally tagged JSON encoding of the BrowserError enum from packages/contracts/browser.blood.",
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["UnsupportedCapability"],
+          "properties": {
+            "UnsupportedCapability": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["capability", "remediation_action"],
+              "properties": {
+                "capability": { "type": "string" },
+                "remediation_action": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["DisallowedOrigin"],
+          "properties": {
+            "DisallowedOrigin": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url", "policy"],
+              "properties": {
+                "url": { "type": "string" },
+                "policy": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["SessionNotFound"],
+          "properties": {
+            "SessionNotFound": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["session_id"],
+              "properties": {
+                "session_id": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["TargetChanged"],
+          "properties": {
+            "TargetChanged": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["reason"],
+              "properties": {
+                "reason": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["NavigationFailed"],
+          "properties": {
+            "NavigationFailed": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["url", "reason"],
+              "properties": {
+                "url": { "type": "string" },
+                "reason": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ElementNotFound"],
+          "properties": {
+            "ElementNotFound": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["selector"],
+              "properties": {
+                "selector": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["Timeout"],
+          "properties": {
+            "Timeout": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["op", "timeout_ms"],
+              "properties": {
+                "op": { "type": "string" },
+                "timeout_ms": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["AdmissionLimitExceeded"],
+          "properties": {
+            "AdmissionLimitExceeded": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["limit_name", "cap_bytes"],
+              "properties": {
+                "limit_name": { "type": "string" },
+                "cap_bytes": { "type": "integer", "minimum": 0 }
+              }
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["TransportClosed"],
+          "properties": {
+            "TransportClosed": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["detail"],
+              "properties": {
+                "detail": { "type": "string" }
+              }
+            }
+          }
+        }
+      ]
     }
   }
 }
