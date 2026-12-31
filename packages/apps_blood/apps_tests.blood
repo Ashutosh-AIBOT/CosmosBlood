@@ -1,0 +1,47 @@
+namespace cosmos.apps_blood
+
+test "app_definition has correct defaults" {
+    let a = app_definition()
+    assert a.id == ""
+    assert a.name == ""
+    assert a.version == "0.1.0"
+    assert a.app_type == "desktop"
+    assert a.is_installed == false
+    assert a.launch_command == ""
+    assert app_definition_description() == "App definition: Haarness app definition."
+}
+
+test "app_instance has correct defaults" {
+    let i = app_instance()
+    assert i.id == ""
+    assert i.app_id == ""
+    assert i.status == "stopped"
+    assert i.pid == 0u64
+    assert i.started_at_ms == 0u64
+    assert app_instance_description() == "App instance: Running app instance."
+}
+
+test "apps_registry has correct defaults" {
+    let r = apps_registry()
+    assert r.definitions.len() == 0u64
+    assert r.instances.len() == 0u64
+    assert r.total_apps == 0u64
+    assert apps_registry_description() == "Apps registry: Combined app definitions and instances."
+}
+
+test "register_app adds definition and increments count" {
+    let reg = apps_registry()
+    let definition = AppDefinition {
+        id: "app-1".clone(),
+        name: "Test App".clone(),
+        version: "1.0.0".clone(),
+        app_type: "web".clone(),
+        is_installed: true,
+        launch_command: "npm start".clone(),
+    }
+    let reg2 = register_app(reg, definition)
+    assert reg2.definitions.len() == 1u64
+    assert reg2.total_apps == 1u64
+    assert reg2.definitions[0].name == "Test App"
+    assert reg2.definitions[0].app_type == "web"
+}

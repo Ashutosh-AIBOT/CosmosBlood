@@ -1,0 +1,31 @@
+namespace cosmos.apps_blood
+
+/// Apps registry — Combined app definitions and instances.
+@derive(Eq, Show, std.Json)
+pub struct AppsRegistry {
+    pub definitions: Vec<AppDefinition>
+    pub instances: Vec<AppInstance>
+    pub total_apps: u64
+}
+
+pub fn apps_registry() -> AppsRegistry {
+    AppsRegistry {
+        definitions: [],
+        instances: [],
+        total_apps: 0u64,
+    }
+}
+
+pub fn apps_registry_description() -> str {
+    "Apps registry: Combined app definitions and instances."
+}
+
+pub fn register_app(reg: AppsRegistry, definition: AppDefinition) -> AppsRegistry {
+    let definitions = reg.definitions
+    definitions.push(definition)
+    AppsRegistry {
+        definitions: definitions,
+        instances: reg.instances,
+        total_apps: reg.total_apps + 1u64,
+    }
+}
