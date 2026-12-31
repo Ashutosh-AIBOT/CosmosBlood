@@ -1,6 +1,6 @@
 namespace cosmos.server
 
-test "server bind config validates required env-driven paths" {
+test "server bind config validates required env-driven paths and rejects traversal" {
     let valid = ServerBindConfig {
         host: "0.0.0.0",
         port: 8443u16,
@@ -12,4 +12,37 @@ test "server bind config validates required env-driven paths" {
 
     let invalid = ServerBindConfig { data_dir: "", state_root: "/tmp/s" }
     assert !validate_bind(invalid)
+
+    let trav = ServerBindConfig { data_dir: "../bad", state_root: "/tmp/s" }
+    assert !validate_bind(trav)
+}
+
+test "server lifecycle transitions and health snapshot enforce readiness" {
+    let s1 = transition_server_state(.Booting, .Ready)?
+    let h_ok = health_snapshot(
+        ServerBindConfig { host: "127.0.0.1", port: 8080u16, data_dir: "/d", state_root: "/s" },
+        s1,
+        2u32,
+        true,
+    )
+    assert h_ok.healthy
+    assert h_ok.bind_addr == "127.0.0.1:8080"
+
+    let s2 = transition_server_state(s1, .Draining)?
+    let h_drain = health_snapshot(
+        ServerBindConfig { host: "127.0.0.1", port: 8080u16, data_dir: "/d", state_root: "/s" },
+        s2,
+        1u32,
+        true,
+    )
+    assert !h_drain.healthy
+
+    let s3 = transition_server_state(s2, .Stopped)?
+    assert s3 == .Stopped
+
+    let bad = match (try { transition_server_state(.Stopped, .Ready)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Conflict
+    }
+    assert bad
 }
