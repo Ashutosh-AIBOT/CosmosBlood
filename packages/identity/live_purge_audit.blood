@@ -142,7 +142,9 @@ pub fn read_purge_audit(state_root: str, scope_id: str) -> Vec<PurgeAuditEntry> 
         if (raw.byte(i) == 10u8) {
             let line = raw[start..i].trim()
             if (line.len() >= 2u64 && line.starts_with("{") && line.ends_with("}")) {
-                let parsed = std.json.decode<PurgeAuditEntry>(line) catch { _ => { start = i + 1u64; continue } }
+                let parsed = std.json.decode<PurgeAuditEntry>(line) catch {
+                    std.json.Bad => { start = i + 1u64; continue }
+                }
                 out.push(parsed)
             }
             start = i + 1u64

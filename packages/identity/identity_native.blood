@@ -1,0 +1,66 @@
+namespace cosmos.identity
+
+fn identity_native_out_to_str(buf: [u8; 8192], n: i32) -> str fails { cosmos.contracts.AppError } {
+    if (n < 0i32) {
+        fail cosmos.contracts.AppError.new(.InternalError, "identity_native_buffer_overflow", "increase_buffer_size")
+    }
+    let len = n.to_u64()
+    if (len > IDENTITY_PROVIDER_BUFFER_BYTES) {
+        fail cosmos.contracts.AppError.new(.InternalError, "identity_native_buffer_overflow", "increase_buffer_size")
+    }
+    let out_bytes = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while (i < len) {
+        out_bytes.push_byte(buf[i])
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out_bytes.view_of())
+}
+
+@derive(Eq, Show, std.Json)
+pub struct IdentityNativeVerdict {
+    pub verified: bool
+    pub subject: Option<str>
+    pub trust_level: Option<str>
+}
+
+/// Verify an identity challenge through the native identity verification service.
+pub fn verify_identity_native(
+    challenge: str,
+) -> IdentityNativeVerdict needs { IdentityVerificationNative } fails { cosmos.contracts.AppError } {
+    let buf = [0u8; 8192]
+    let n = IdentityVerificationNative.verify_identity(std.bytes.of_str(challenge).view_of(), mut buf)
+    if (n < 0i32) {
+        fail cosmos.contracts.AppError.new(
+            .UpstreamUnavailable,
+            "identity_verify_native_failed:${n}",
+            "retry_identity_verification",
+        )
+    }
+    let text = identity_native_out_to_str(buf, n)?
+    std.json.decode<IdentityNativeVerdict>(text) catch {
+        _ => fail cosmos.contracts.AppError.new(.InternalError, "identity_native_verdict_decode_failed", "check_idp_response")
+    }
+}
+
+/// Load an identity profile by subject id through the native identity verification service.
+pub fn load_identity_profile_native(
+    subject_id: str,
+) -> IdentityNativeVerdict needs { IdentityVerificationNative } fails { cosmos.contracts.AppError } {
+    if (subject_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "identity_subject_empty", "provide_subject_id")
+    }
+    let buf = [0u8; 8192]
+    let n = IdentityVerificationNative.load_identity_profile(std.bytes.of_str(subject_id).view_of(), mut buf)
+    if (n < 0i32) {
+        fail cosmos.contracts.AppError.new(
+            .NotFound,
+            "identity_profile_native_missing:${subject_id}",
+            "register_identity_profile",
+        )
+    }
+    let text = identity_native_out_to_str(buf, n)?
+    std.json.decode<IdentityNativeVerdict>(text) catch {
+        _ => fail cosmos.contracts.AppError.new(.InternalError, "identity_profile_native_decode_failed", "check_idp_response")
+    }
+}

@@ -1,0 +1,281 @@
+namespace cosmos.identity
+
+fn live_target(reason: PurgeReason, prior: Option<str>, epoch: u64) -> PurgeTarget {
+    PurgeTarget {
+        tenant_id: "t1",
+        user_id: "u1",
+        session_id: "s1",
+        prior_scope_id: prior.clone(),
+        next_world_epoch: epoch,
+        reason,
+    }
+}
+
+test "live scope switch purge appends audit trail and returns teardown report" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-purge-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let before = (std.time.wall_ns() / 1_000_000i64).to_u64()
+        let target = live_target(.ScopeSwitch, .Some("/L8/u-live"), 101)
+        let report = execute_scoped_purge(
+            root,
+            "live-scope-1",
+            target,
+            PurgeReaperResult.ok(2),
+            PurgeReaperResult.ok(1),
+            PurgeReaperResult.ok(4),
+        )?
+        assert report.next_world_epoch == 101
+        assert report.sse_streams_closed == 2
+        assert report.browser_sessions_disposed == 1
+        assert report.caches_cleared == 4
+        assert report.partial_errors.len() == 0
+
+        let entries = read_purge_audit(root, "live-scope-1")?
+        assert entries.len() == 1
+        assert entries[0].from_scope_id == "/L8/u-live"
+        assert entries[0].to_scope_id == "live-scope-1"
+        assert entries[0].purged_caches == 4
+        assert entries[0].timestamp_ms >= before
+        let after = (std.time.wall_ns() / 1_000_000i64).to_u64()
+        assert entries[0].timestamp_ms <= after
+    }
+}
+
+test "live scope switch purge logout audit uses star prior scope" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-purge-logout-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let target = live_target(.Logout, .None, 55)
+        let report = execute_scoped_purge(
+            root,
+            "live-logout-1",
+            target,
+            PurgeReaperResult.ok(0),
+            PurgeReaperResult.ok(0),
+            PurgeReaperResult.ok(0),
+        )?
+        assert report.next_world_epoch == 55
+        let entries = read_purge_audit(root, "live-logout-1")?
+        assert entries.len() == 1
+        assert entries[0].from_scope_id == "*"
+        assert entries[0].to_scope_id == "live-logout-1"
+        assert entries[0].purged_caches == 0
+    }
+}
+
+test "live purge via ScopePurgeLive is idempotent per session scope and epoch" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-purge-idem-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let live = ScopePurgeLive.new()
+        let target = live_target(.ScopeSwitch, .Some("/L8/u-idem"), 77)
+        let (live2, report1) = live.execute_with_audit(
+            root,
+            "live-idem-1",
+            target,
+            PurgeReaperResult.ok(1),
+            PurgeReaperResult.ok(1),
+            PurgeReaperResult.ok(1),
+        )?
+        assert report1.caches_cleared == 1
+        let entries = read_purge_audit(root, "live-idem-1")?
+        assert entries.len() == 1
+
+        let conflicted = false
+        let _res = live2.execute_with_audit(
+            root,
+            "live-idem-1",
+            live_target(.ScopeSwitch, .Some("/L8/u-idem"), 77),
+            PurgeReaperResult.ok(1),
+            PurgeReaperResult.ok(1),
+            PurgeReaperResult.ok(1),
+        ) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Conflict
+                conflicted = true
+                (ScopePurgeLive.new(), PurgeReport { next_world_epoch: 0 })
+            }
+        }
+        assert conflicted
+        let entries2 = read_purge_audit(root, "live-idem-1")?
+        assert entries2.len() == 1
+    }
+}
+
+test "live purge rejects audit targets that carry secrets" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-purge-secret-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let target = live_target(.ScopeSwitch, .Some("sk-live-leak-key"), 9)
+        let rejected = false
+        try {
+            let _report = execute_scoped_purge(
+                root,
+                "live-secret-1",
+                target,
+                PurgeReaperResult.ok(1),
+                PurgeReaperResult.ok(1),
+                PurgeReaperResult.ok(1),
+            )?;
+        } catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .ValidationFailed
+                rejected = true
+            }
+        }
+        assert rejected
+        let entries = read_purge_audit(root, "live-secret-1")?
+        assert entries.len() == 0
+    }
+}
+
+test "build_identity_command rejects relative programs and secret env keys" {
+    let relative = false
+    try {
+        let _cmd = build_identity_command(
+            ExternalIdentityProvider {
+                program: "relative/bin/idp",
+                args: [],
+                env: [],
+                timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+                max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+            },
+            "token",
+        )?;
+    } catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            relative = true
+        }
+    }
+    assert relative
+
+    let secret_env = false
+    try {
+        let _cmd = build_identity_command(
+            ExternalIdentityProvider {
+                program: "/usr/bin/true",
+                args: [],
+                env: [("IDP_TOKEN", "sk-secret")],
+                timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+                max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+            },
+            "token",
+        )?;
+    } catch {
+        cosmos.contracts.AppError { code, .. } => {
+            assert code == .ValidationFailed
+            secret_env = true
+        }
+    }
+    assert secret_env
+}
+
+test "build_identity_command builds bounded sandboxed command" {
+    let cmd = build_identity_command(
+        ExternalIdentityProvider {
+            program: "/usr/bin/true",
+            args: ["--check"],
+            env: [("IDP_ENDPOINT", "https://127.0.0.1:1")],
+            timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+            max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+        },
+        "subject-token",
+    )?
+    assert cmd.program == "/usr/bin/true"
+    assert cmd.args.len() == 2
+    assert cmd.args[0] == "--check"
+    assert cmd.args[1] == "subject-token"
+    match cmd.env {
+        .Some(env) => {
+            assert env.len() == 1
+            assert env[0] == "IDP_ENDPOINT=https://127.0.0.1:1"
+        }
+        .None => { assert false }
+    }
+    assert cmd.timeout_ns == IDENTITY_PROVIDER_TIMEOUT_NS
+}
+
+test "verify_identity_external raises AppError when provider binary is missing" {
+    provide { std.sys.Host } {
+        let raised = false
+        try {
+            let _result = verify_identity_external(
+                ExternalIdentityProvider {
+                    program: "/no/such/identity/provider",
+                    args: [],
+                    env: [],
+                    timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+                    max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+                },
+                "token",
+            )?;
+        } catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .InternalError
+                raised = true
+            }
+        }
+        assert raised
+    }
+}
+
+test "verify_identity_external returns failed result on nonzero provider exit" {
+    provide { std.sys.Host } {
+        let result = verify_identity_external(
+            ExternalIdentityProvider {
+                program: "/bin/sh",
+                args: ["-c", "exit 3"],
+                env: [],
+                timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+                max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+            },
+            "token",
+        )?
+        assert !result.verified
+        assert result.exit_code == 3
+        assert !result.timed_out
+        assert result.subject.is_none()
+        assert result.level.is_none()
+    }
+}
+
+test "verify_identity_external parses a real provider JSON verdict" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-idp-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let script = "${root}/idp.sh"
+        std.sys.Fs.write(
+            script,
+            std.bytes.of_str("#!/bin/sh\necho '{\"verified\":true,\"subject\":\"u1\",\"level\":\"L8\"}'\n"),
+        )?
+        let result = verify_identity_external(
+            ExternalIdentityProvider {
+                program: "/bin/sh",
+                args: [script],
+                env: [],
+                timeout_ns: IDENTITY_PROVIDER_TIMEOUT_NS,
+                max_output_bytes: IDENTITY_PROVIDER_MAX_OUTPUT_BYTES,
+            },
+            "token",
+        )?
+        assert result.verified
+        assert result.exit_code == 0
+        assert !result.timed_out
+        assert result.error.is_none()
+        match result.subject {
+            .Some(s) => { assert s == "u1" }
+            .None => { assert false }
+        }
+        match result.level {
+            .Some(l) => { assert l == .L8 }
+            .None => { assert false }
+        }
+    }
+}
