@@ -1,0 +1,73 @@
+namespace cosmos.modules.system_mode
+
+test "jitter bounds and clamp" {
+    assert is_valid_jitter(MIN_JITTER_MS)
+    assert is_valid_jitter(MAX_JITTER_MS)
+    assert !is_valid_jitter(MIN_JITTER_MS - 1)
+    assert !is_valid_jitter(MAX_JITTER_MS + 1)
+    assert clamp_jitter(0) == MIN_JITTER_MS
+    assert clamp_jitter(MAX_JITTER_MS + 999) == MAX_JITTER_MS
+    assert clamp_jitter(MIN_JITTER_MS + 5) == MIN_JITTER_MS + 5
+}
+
+test "boot order is L8-first and deterministic" {
+    let order = boot_order()
+    assert is_l8_first(order.clone())
+    assert order.len() == 4
+    match order[0] { .IdentityL8First => { assert true }, _ => { assert false } }
+    match order[1] { .WorkspaceL9Relay => { assert true }, _ => { assert false } }
+    match order[2] { .ProfileHomeL11 => { assert true }, _ => { assert false } }
+    match order[3] { .ProjectCardL12 => { assert true }, _ => { assert false } }
+}
+
+test "next due and is_due use clamped jitter" {
+    let last: u64 = 1_000
+    let due = next_due_at_ms(last, 0)
+    assert due == last + MIN_JITTER_MS
+    assert !is_due(last + MIN_JITTER_MS - 1, last, 0)
+    assert is_due(last + MIN_JITTER_MS, last, 0)
+}
+
+test "diagnostic log ring buffer caps at 2MB" {
+    let log = empty_log()
+    let i: u64 = 0
+    while (i < 6000) {
+        log = append_log(log, DiagnosticEntry {
+            at_ms: i,
+            level: "info",
+            message: "tick-0123456789abcdef-0123456789abcdef-0123456789abcdef-0123456789abcdef-0123456789abcdef",
+        })
+        i = i + 1
+    }
+    assert log.bytes_used <= MAX_LOG_BYTES
+    assert log_len(log.clone()) > 0
+    // oldest entries were dropped, newest retained
+    let last = log.entries[log.entries.len() - 1].clone()
+    assert last.at_ms == 5999
+}
+
+test "health summary aggregates and overall state" {
+    let checks: Vec<HealthCheck> = []
+    checks.push(HealthCheck { component: "db", state: .Ok, detail: "", checked_at_ms: 1 })
+    checks.push(HealthCheck { component: "cache", state: .Degraded, detail: "slow", checked_at_ms: 1 })
+    checks.push(HealthCheck { component: "queue", state: .Ok, detail: "", checked_at_ms: 1 })
+    let s = summarize_health(checks)
+    assert s.total == 3u32
+    assert s.ok == 2u32
+    assert s.degraded == 1u32
+    assert s.failed == 0u32
+    match s.overall { .Degraded => { assert true }, _ => { assert false } }
+    assert !is_healthy(s)
+
+    let ok_checks: Vec<HealthCheck> = []
+    ok_checks.push(HealthCheck { component: "a", state: .Ok, detail: "", checked_at_ms: 0 })
+    let ok_only = summarize_health(ok_checks)
+    match ok_only.overall { .Ok => { assert true }, _ => { assert false } }
+    assert is_healthy(ok_only)
+
+    let fail_checks: Vec<HealthCheck> = []
+    fail_checks.push(HealthCheck { component: "a", state: .Ok, detail: "", checked_at_ms: 0 })
+    fail_checks.push(HealthCheck { component: "b", state: .Failed, detail: "down", checked_at_ms: 0 })
+    let failed = summarize_health(fail_checks)
+    match failed.overall { .Failed => { assert true }, _ => { assert false } }
+}
