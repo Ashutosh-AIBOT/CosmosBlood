@@ -28,7 +28,7 @@ pub fn close_turn_accepting(
     thread_id: str,
 ) -> Vec<ActiveTurnState> {
     let active = active
-    let idx = find_active_index(active.clone(), tenant_id.clone(), thread_id.clone())
+    let idx = find_active_index(active, tenant_id, thread_id)
     if (idx is .Some(i)) {
         let a = active[i].clone()
         active[i] = ActiveTurnState {
@@ -71,24 +71,24 @@ pub fn interrupt_turn(
     let turns = turns
     let active = active
     let queues = queues
-    cosmos.repo.assert_authenticated(auth.clone()) catch {
+    cosmos.repo.assert_authenticated(auth) catch {
         e => { fail cosmos.repo.RepoError.to_app_error(e) }
     }
     if (thread_id.trim().is_empty()) {
         fail cosmos.contracts.AppError.validation("thread_id_required", "provide_thread_id")
     }
     // pause queued items for thread
-    queues = pause_queue_items(queues, auth.tenant_id.clone(), thread_id.clone(), true)
+    queues = pause_queue_items(queues, auth.tenant_id, thread_id, true)
 
-    let idx = find_active_index(active.clone(), auth.tenant_id.clone(), thread_id.clone())
+    let idx = find_active_index(active, auth.tenant_id, thread_id)
     let interrupted_turn_id: Option<str> = .None
     let continuation_turn_id: Option<str> = .None
     if (idx is .Some(i)) {
         let st = active[i].clone()
         interrupted_turn_id = .Some(st.turn_id.clone())
-        turns = mark_turn_interrupted(turns, st.turn_id.clone(), now_ms)
+        turns = mark_turn_interrupted(turns, st.turn_id, now_ms)
         let should_resume = resume_steered && st.unread_steered
-        active = clear_active_turn(active, auth.tenant_id.clone(), thread_id.clone())
+        active = clear_active_turn(active, auth.tenant_id, thread_id)
         if (should_resume) {
             let cont_id = "turn-cont-${st.turn_id}"
             let turn = TurnRecord {
@@ -112,7 +112,7 @@ pub fn interrupt_turn(
             continuation_turn_id = .Some(cont_id)
         }
     } else {
-        active = clear_active_turn(active, auth.tenant_id.clone(), thread_id.clone())
+        active = clear_active_turn(active, auth.tenant_id, thread_id)
     }
 
     let res = cosmos.contracts.InterruptResult {
