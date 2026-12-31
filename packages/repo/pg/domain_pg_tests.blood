@@ -1,0 +1,171 @@
+namespace cosmos.repo.pg
+
+fn redacted(move url: str) -> std.Redacted<str> { std.Redacted.new(url) }
+
+/// Returns true when `validate_pg_config` raises any RepoError for `cfg`.
+fn config_rejected(cfg: PgConfig) -> bool {
+    let raised = false
+    let _r = validate_pg_config(cfg) catch {
+        cosmos.repo.RepoError.NotFound { .. } => { raised = true; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.Forbidden { .. } => { raised = true; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.Conflict { .. } => { raised = true; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.ConstraintViolation { .. } => { raised = true; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.Driver { .. } => { raised = true; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+    }
+    raised
+}
+
+test "pg pool config bounds reject out of range max_conns min_idle and timeout" {
+    let url = redacted("postgres://app:secret@127.0.0.1:5432/cosmos")
+    let ok = PgConfig { url, max_conns: 8u32, min_idle: 2u32 }
+    let parsed = validate_pg_config(ok)?
+    assert parsed.host == "127.0.0.1"
+    assert parsed.port == 5432
+    assert parsed.database == "cosmos"
+
+    assert config_rejected(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos"), max_conns: 0u32 })
+    assert config_rejected(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos"), max_conns: 257u32 })
+    assert config_rejected(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos"), max_conns: 4u32, min_idle: 8u32 })
+    assert config_rejected(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos"), connect_timeout_ms: 0u64 })
+    assert config_rejected(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos"), connect_timeout_ms: 60001u64 })
+}
+
+test "pgbouncer compat disables prepared statement cache" {
+    let cfg = PgConfig {
+        url: redacted("postgres://admin:topsecret@10.0.0.5:6432/cosmos?sslmode=verify-full"),
+        pgbouncer_compat: true,
+    }
+    assert effective_stmt_cache(cfg) == .Off
+    assert effective_stmt_cache(PgConfig { url: redacted("postgres://app:secret@127.0.0.1:5432/cosmos") }) == .Lru
+}
+
+test "ssl mode disable is refused on non-loopback and allowed on loopback" {
+    let remote = PgConfig {
+        url: redacted("postgres://user:pw@db.example.com:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let rejected = false
+    let _r = validate_pg_config(remote) catch {
+        cosmos.repo.RepoError.Forbidden { reason } => {
+            assert !reason.contains("pw")
+            assert reason.contains("127.0.0.1")
+            rejected = true
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+        cosmos.repo.RepoError.NotFound { .. } => { assert false; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.Conflict { .. } => { assert false; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.ConstraintViolation { .. } => { assert false; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+        cosmos.repo.RepoError.Driver { .. } => { assert false; ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false } }
+    }
+    assert rejected
+
+    let local = PgConfig {
+        url: redacted("postgres://user:pw@127.0.0.1:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let ok = validate_pg_config(local)?
+    assert ok.is_loopback_ipv4 == true
+}
+
+test "pg driver error formatting never leaks DSN passwords or secrets" {
+    let cfg = PgConfig { url: redacted("postgres://app:topsecret@10.0.0.5:6432/cosmos") }
+    let target = safe_pg_target(cfg)?
+    assert target == "10.0.0.5:6432/cosmos"
+    assert !target.contains("topsecret")
+    assert !target.contains("app")
+    let e = driver_err("cost_append", 3)
+    let shown = std.text.show(e)
+    assert shown.contains("cost_append failed (rc=3)")
+    assert !shown.contains("topsecret")
+    assert !shown.contains("10.0.0.5")
+}
+
+test "sql injection marker validation flags dangerous input and accepts safe text" {
+    assert has_sql_injection_markers("'; DROP TABLE cosmos_users; --") == true
+    assert has_sql_injection_markers("-- comment") == true
+    assert has_sql_injection_markers("/* block */") == true
+    assert has_sql_injection_markers("SELECT * FROM users") == true
+    assert has_sql_injection_markers("UPDATE cosmos_projects SET x=1") == true
+    assert has_sql_injection_markers("DELETE FROM cosmos_sessions") == true
+    assert !has_sql_injection_markers("cosmos dark theme")
+    assert !has_sql_injection_markers("user profile settings")
+    assert !has_sql_injection_markers("")
+}
+
+test "pg domain live smoke when COSMOS_TEST_PG_URL is set" {
+    provide { std.sys.Host } {
+        let maybe = std.sys.Env.var_non_empty("COSMOS_TEST_PG_URL")
+        if (maybe is .None) { return }
+        let url = maybe ?? ""
+        provide { PgNative } {
+            let cfg = PgConfig { url: std.Redacted.new(url) }
+            let db = open_live_pg(cfg)?
+            assert ping_live_pg(db)
+
+            provide { PgDomainNative } {
+                domain_bootstrap_pg(db)?;
+
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1", tenant_id: "t-alpha", session_id: "s1",
+                    active_scope_id: "l8-alpha", active_level: "L8", role: .Owner,
+                }
+                let auth_b = cosmos.repo.AuthContext {
+                    user_id: "u2", tenant_id: "t-beta", session_id: "s2",
+                    active_scope_id: "l8-beta", active_level: "L8", role: .Owner,
+                }
+
+                // user insert + get by email
+                user_insert_pg(db, auth_a, "t-alpha", "u1", "alice@example.com", "Alice", "member", "pw-hash", 1000i64)?;
+                let got = user_get_by_email_pg(db, auth_a, "t-alpha", "alice@example.com")?;
+                assert got == .Some("u1")
+
+                // cross-tenant user read must fail closed
+                let cross = false
+                let _r = user_get_by_email_pg(db, auth_b, "t-alpha", "alice@example.com") catch {
+                    cosmos.repo.RepoError.Forbidden { .. } => { cross = true; .None }
+                    cosmos.repo.RepoError.NotFound { .. } => { assert false; .None }
+                    cosmos.repo.RepoError.Conflict { .. } => { assert false; .None }
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { assert false; .None }
+                    cosmos.repo.RepoError.Driver { .. } => { assert false; .None }
+                }
+                assert cross
+
+                // session insert + revoke + purge expired
+                session_insert_pg(db, auth_a, "t-alpha", "sess-1", "u1", "token-hash-1", 2000i64, -1i64, 0i64)?;
+                session_revoke_pg(db, auth_a, "t-alpha", "sess-1", 2500i64)?;
+                session_purge_expired_pg(db, auth_a, "t-alpha", 3000i64)?;
+
+                // project upsert insert, then bump, then stale-rev conflict
+                project_upsert_pg(db, auth_a, "t-alpha", "p1", "scope-1", "Project One", 1, 1000i64, 0i64)?;
+                project_upsert_pg(db, auth_a, "t-alpha", "p1", "scope-1", "Project Two", 2, 2000i64, 1i64)?;
+                let conflict = false
+                let _r = project_upsert_pg(db, auth_a, "t-alpha", "p1", "scope-1", "Stale", 3, 3000i64, 1i64) catch {
+                    cosmos.repo.RepoError.Conflict { expected_rev, actual_rev } => {
+                        assert expected_rev == 1u64
+                        assert actual_rev == 2u64
+                        conflict = true
+                        ()
+                    }
+                    cosmos.repo.RepoError.NotFound { .. } => { assert false; () }
+                    cosmos.repo.RepoError.Forbidden { .. } => { assert false; () }
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { assert false; () }
+                    cosmos.repo.RepoError.Driver { .. } => { assert false; () }
+                }
+                assert conflict
+
+                // cost append + sum totals grouped by billing
+                cost_append_pg(db, auth_a, "t-alpha", "c1", "scope-1", "aws", 1000i64, "USD", 1000i64)?;
+                cost_append_pg(db, auth_a, "t-alpha", "c2", "scope-1", "aws", 500i64, "USD", 2000i64)?;
+                cost_append_pg(db, auth_a, "t-alpha", "c3", "scope-1", "gcp", 2000i64, "USD", 3000i64)?;
+                let totals = cost_sum_totals_pg(db, auth_a, "t-alpha")?
+                assert totals.contains("aws=1500")
+                assert totals.contains("gcp=2000")
+
+                // skill upsert
+                skill_upsert_pg(db, auth_a, "t-alpha", "sk1", "u1", "Rust", "L3", 1000i64)?;
+            }
+
+            assert close_live_pg(db)
+        }
+    }
+}
