@@ -1,0 +1,35 @@
+namespace cosmos.deep_modules_blood
+
+test "deep_module has correct defaults" {
+    let m = deep_module()
+    assert m.id == ""
+    assert m.name == ""
+    assert m.entry_point == "index.blood"
+    assert m.is_public == true
+    assert m.dependencies.len() == 0u64
+    assert deep_module_description() == "Deep module: Encapsulated module with hidden implementation and explicit entry point."
+}
+
+test "deep_module_registry has correct defaults" {
+    let r = deep_module_registry()
+    assert r.modules.len() == 0u64
+    assert r.total_modules == 0u64
+    assert deep_module_registry_description() == "Deep module registry: All deep modules in the system with total count."
+}
+
+test "register_module adds module and increments count" {
+    let reg = deep_module_registry()
+    let module = DeepModule {
+        id: "core".clone(),
+        name: "Core Module".clone(),
+        entry_point: "index.blood".clone(),
+        is_public: true,
+        dependencies: ["contracts".clone()],
+    }
+    let reg2 = register_module(reg, module)
+    assert reg2.modules.len() == 1u64
+    assert reg2.total_modules == 1u64
+    assert reg2.modules[0].name == "Core Module"
+    assert reg2.modules[0].is_public == true
+    assert reg2.modules[0].dependencies.len() == 1u64
+}

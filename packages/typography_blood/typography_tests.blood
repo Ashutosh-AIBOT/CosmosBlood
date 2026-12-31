@@ -1,0 +1,22 @@
+namespace cosmos.typography_blood
+
+test "font has correct defaults" {
+    let f = font()
+    assert f.id == "ui-sans-serif"
+    assert f.family == "Inter"
+    assert f.weight == 400u32
+    assert f.style == "normal"
+    assert f.size_px == 16u32
+    assert f.line_height == 1.5
+    assert font_description() == "Font: Font family definition with weight, style, size, and line height."
+}
+
+test "type_scale has correct defaults" {
+    let s = type_scale()
+    assert s.id == "modular"
+    assert s.name == "Modular Scale"
+    assert s.base_size == 16u32
+    assert s.scale_ratio == 1.25
+    assert s.steps.len() == 7u64
+    assert type_scale_description() == "Type scale: Typographic scale definition with base size and ratio."
+}

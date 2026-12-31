@@ -1,0 +1,25 @@
+namespace cosmos.typography_blood
+
+/// Type scale — Typographic scale definition.
+@derive(Eq, Show, std.Json)
+pub struct TypeScale {
+    pub id: str
+    pub name: str
+    pub base_size: u32
+    pub scale_ratio: f64
+    pub steps: Vec<u32>
+}
+
+pub fn type_scale() -> TypeScale {
+    TypeScale {
+        id: "modular".clone(),
+        name: "Modular Scale".clone(),
+        base_size: 16u32,
+        scale_ratio: 1.25,
+        steps: [16u32, 20u32, 25u32, 32u32, 40u32, 50u32, 64u32],
+    }
+}
+
+pub fn type_scale_description() -> str {
+    "Type scale: Typographic scale definition with base size and ratio."
+}

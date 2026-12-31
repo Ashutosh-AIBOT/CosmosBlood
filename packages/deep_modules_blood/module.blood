@@ -1,0 +1,25 @@
+namespace cosmos.deep_modules_blood
+
+/// Deep module — Encapsulated module with hidden implementation.
+@derive(Eq, Show, std.Json)
+pub struct DeepModule {
+    pub id: str
+    pub name: str
+    pub entry_point: str
+    pub is_public: bool
+    pub dependencies: Vec<str>
+}
+
+pub fn deep_module() -> DeepModule {
+    DeepModule {
+        id: "".clone(),
+        name: "".clone(),
+        entry_point: "index.blood".clone(),
+        is_public: true,
+        dependencies: [],
+    }
+}
+
+pub fn deep_module_description() -> str {
+    "Deep module: Encapsulated module with hidden implementation and explicit entry point."
+}
