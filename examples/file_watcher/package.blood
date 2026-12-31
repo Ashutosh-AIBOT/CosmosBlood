@@ -1,0 +1,8 @@
+Package {
+    name: "cosmos.example.file_watcher"
+    version: "0.1.0"
+    src: "."
+    caps: [.Fs, .Clock]
+    test_caps: [.Fs, .Clock, .Env]
+    deps: []
+}
