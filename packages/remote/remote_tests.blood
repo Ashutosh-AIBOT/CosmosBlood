@@ -1,9 +1,30 @@
 namespace cosmos.remote
 
-test "remote pairing window honors 10-min expiry and revocation" {
-    let win = RemotePairingWindow { session_id: "r1", expires_at_ms: 1000 + PAIR_TTL_MS }
-    assert is_window_active(win.clone(), 5000)
-    assert !is_window_active(win.clone(), 1000 + PAIR_TTL_MS)
-    let rev = RemotePairingWindow { revoked: true, ..win }
-    assert !is_window_active(rev, 5000)
+test "pairing window enforces 10-minute ttl and revoke" {
+    let w = create_pairing_window("s1", "t1", .Tailscale, 1000)?
+    assert is_window_active(w.clone(), 1000)
+    assert remaining_ms(w.clone(), 1000) == PAIR_TTL_MS
+    assert !is_window_active(w.clone(), 1000 + PAIR_TTL_MS)
+    assert remaining_ms(w.clone(), 1000 + PAIR_TTL_MS) == 0
+
+    let rev = revoke_window(w)
+    assert !is_window_active(rev, 1500)
+}
+
+test "revoke_device and revoke_all_devices isolate tenants" {
+    let devices: Vec<PairedDevice> = [
+        PairedDevice { id: "d1", tenant_id: "t1", label: "Phone", transport: .Direct },
+        PairedDevice { id: "d2", tenant_id: "t1", label: "Tablet", transport: .ViaServer },
+        PairedDevice { id: "d3", tenant_id: "t2", label: "Other", transport: .CustomDomain },
+    ]
+    let (after_one, changed) = revoke_device(devices, "t1", "d1")
+    assert changed
+    assert after_one[0].revoked
+    assert !after_one[1].revoked
+    assert !after_one[2].revoked
+
+    let (after_all, count) = revoke_all_devices(after_one, "t1")
+    assert count == 1u32
+    assert after_all[1].revoked
+    assert !after_all[2].revoked
 }

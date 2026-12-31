@@ -13,11 +13,77 @@ pub enum RemoteTransport {
 @derive(Eq, Show, std.Json)
 pub struct RemotePairingWindow {
     pub session_id: str
+    pub tenant_id: str = ""
     pub transport: RemoteTransport = .Direct
     pub expires_at_ms: u64
     pub revoked: bool = false
 }
 
+@derive(Eq, Show, std.Json)
+pub struct PairedDevice {
+    pub id: str
+    pub tenant_id: str
+    pub label: str
+    pub transport: RemoteTransport
+    pub last_seen_ms: u64 = 0
+    pub revoked: bool = false
+}
+
+pub fn create_pairing_window(
+    session_id: str,
+    tenant_id: str,
+    transport: RemoteTransport,
+    now_ms: u64,
+) -> RemotePairingWindow fails { cosmos.contracts.AppError } {
+    if (session_id.trim().is_empty() || tenant_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "remote_pairing_fields_required", "provide_session_and_tenant")
+    }
+    RemotePairingWindow {
+        session_id: session_id.trim(),
+        tenant_id: tenant_id.trim(),
+        transport,
+        expires_at_ms: now_ms + PAIR_TTL_MS,
+        revoked: false,
+    }
+}
+
 pub fn is_window_active(win: RemotePairingWindow, now_ms: u64) -> bool {
     !win.revoked && now_ms < win.expires_at_ms
+}
+
+pub fn remaining_ms(win: RemotePairingWindow, now_ms: u64) -> u64 {
+    if (!is_window_active(win.clone(), now_ms)) { return 0 }
+    win.expires_at_ms - now_ms
+}
+
+pub fn revoke_window(win: RemotePairingWindow) -> RemotePairingWindow {
+    RemotePairingWindow { revoked: true, ..win.clone() }
+}
+
+pub fn revoke_device(devices: Vec<PairedDevice>, tenant_id: str, device_id: str) -> (Vec<PairedDevice>, bool) {
+    let out: Vec<PairedDevice> = []
+    let changed = false
+    for d in devices {
+        if (d.tenant_id == tenant_id && d.id == device_id && !d.revoked) {
+            out.push(PairedDevice { revoked: true, ..d.clone() })
+            changed = true
+        } else {
+            out.push(d.clone())
+        }
+    }
+    (out, changed)
+}
+
+pub fn revoke_all_devices(devices: Vec<PairedDevice>, tenant_id: str) -> (Vec<PairedDevice>, u32) {
+    let out: Vec<PairedDevice> = []
+    let count: u32 = 0u32
+    for d in devices {
+        if (d.tenant_id == tenant_id && !d.revoked) {
+            out.push(PairedDevice { revoked: true, ..d.clone() })
+            count = count + 1u32
+        } else {
+            out.push(d.clone())
+        }
+    }
+    (out, count)
 }
