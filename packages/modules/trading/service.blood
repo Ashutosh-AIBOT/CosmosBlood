@@ -1,0 +1,52 @@
+namespace cosmos.modules.trading
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TradingMode {
+    Research,
+    Paper,
+    LiveGated,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ComplianceOutcome {
+    Approved,
+    SymbolDisallowed,
+    OrderCapExceeded,
+    InvalidAmount,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RiskCaps {
+    pub max_order_usd_cents: u64
+    pub max_daily_loss_cents: u64
+    pub allowed_symbols: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TradingOrderCheck {
+    pub symbol: str
+    pub order_usd_cents: i64
+}
+
+/// Evaluate immutable risk-cap compliance (cannot be bypassed by Auto or Yolo).
+pub fn evaluate_compliance(caps: RiskCaps, order: TradingOrderCheck) -> ComplianceOutcome {
+    if (order.order_usd_cents <= 0) {
+        return .InvalidAmount
+    }
+    let sym = order.symbol.trim().lower()
+    let allowed = false
+    for i in 0..caps.allowed_symbols.len() {
+        if (caps.allowed_symbols[i].trim().lower() == sym) {
+            allowed = true
+            break
+        }
+    }
+    if (!allowed) {
+        return .SymbolDisallowed
+    }
+    let amt_u64 = order.order_usd_cents.to_u64()
+    if (amt_u64 > caps.max_order_usd_cents) {
+        return .OrderCapExceeded
+    }
+    .Approved
+}
