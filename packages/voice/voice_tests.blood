@@ -1,8 +1,31 @@
 namespace cosmos.voice
 
-test "voice config defaults to offline onnx with mic enabled" {
-    let cfg = VoiceConfig {}
-    assert cfg.engine == .OfflineOnnx
-    assert cfg.mic_button_enabled
-    assert cfg.language == "en"
+test "voice config validates language and offline model" {
+    let ok = VoiceConfig {}
+    assert is_voice_active(ok.clone())
+    validate_voice_config(ok)?
+
+    let bad_lang = VoiceConfig { language: "   " }
+    let failed = match (try { validate_voice_config(bad_lang)? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert failed
+
+    let disabled = VoiceConfig { engine: .Disabled }
+    assert !is_voice_active(disabled)
+}
+
+test "voice model progress clamps to 100 and marks ready" {
+    let m0 = VoiceModelEntry { id: "whisper-small-int8", kind: "stt", size_mb: 244u32 }
+    let m1 = update_model_progress(m0, 45u8)
+    assert m1.state == .Downloading
+    assert m1.progress_pct == 45u8
+
+    let m2 = update_model_progress(m1, 140u8)
+    assert m2.state == .Ready
+    assert m2.progress_pct == 100u8
+
+    let m3 = mark_model_failed(m2)
+    assert m3.state == .Failed
 }
