@@ -1,0 +1,81 @@
+namespace cosmos.providers
+
+/// Real host detection status for one of the 8 canonical AI CLIs.
+@derive(Eq, Show, std.Json)
+pub struct DetectedCliStatus {
+    pub id: str
+    pub binary: str
+    pub min_version: str
+    pub installed: bool
+    pub resolved_path: Option<str> = .None
+}
+
+/// Probe an explicit PATH string for an exact binary basename (no shell, ignores relative entries).
+pub fn find_binary_in_path_value(path_env: str, binary_name: str) -> Option<str> needs { std.sys.Fs } {
+    let bin = binary_name.trim()
+    if (bin.is_empty() || bin.contains("/") || bin.contains("\\") || bin.contains("..")) {
+        return .None
+    }
+    let dirs = std.text.split(path_env, ":")
+    for i in 0..dirs.len() {
+        let dir = dirs[i].trim()
+        if (dir.is_empty() || !dir.starts_with("/")) { continue }
+        let candidate = std.path.join(dir, bin)
+        let exists = std.sys.Fs.exists(candidate) catch {
+            std.sys.IoError { .. } => false,
+        }
+        if (exists) {
+            return .Some(candidate)
+        }
+    }
+    .None
+}
+
+/// Probe all 8 canonical CLI contracts against an explicit PATH value.
+pub fn detect_all_clis_in_path(path_env: str) -> Vec<DetectedCliStatus> needs { std.sys.Fs } {
+    let out: Vec<DetectedCliStatus> = []
+    for cli in all_cli_kinds() {
+        let c = contract_for_cli(cli)
+        let id = cli_canonical_id(cli)
+        let found = find_binary_in_path_value(path_env, c.binary_name)
+        let installed = found.is_some()
+        out.push(DetectedCliStatus {
+            id,
+            binary: c.binary_name,
+            min_version: c.min_version,
+            installed,
+            resolved_path: found,
+        })
+    }
+    out
+}
+
+/// Probe all 8 canonical CLI contracts against the live process `PATH`.
+pub fn detect_all_clis_live() -> Vec<DetectedCliStatus> needs { std.sys.Fs, std.sys.Env } {
+    let path_env = std.sys.Env.var("PATH") ?? ""
+    detect_all_clis_in_path(path_env)
+}
+
+/// Validate and create an isolated per-account provider home directory on disk.
+pub fn ensure_isolated_home_dir(
+    state_root: str,
+    cli_slug: str,
+    account_id: str,
+) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let home = build_isolated_home_dir(state_root, cli_slug, account_id)?
+    let exists = std.sys.Fs.exists(home) catch {
+        std.sys.IoError { .. } => false,
+    }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(home) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "isolated_home_create_failed:${path}:${std.sys.IoKind.message(kind)}",
+                    "check_state_root_permissions",
+                )
+            }
+        }
+    }
+    home
+}

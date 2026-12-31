@@ -1,0 +1,74 @@
+namespace cosmos.cli
+
+fn env_or(name: str, fallback: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? fallback
+}
+
+/// Live pure-Blood `cosmos` CLI entrypoint.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let raw_args = std.os.args()
+    if (raw_args.len() == 0u64) {
+        std.sys.Stdio.eprintln("usage: cosmos <serve|health|migrate|backup|status|version> [--host H] [--data-dir D] [--state-root S]")
+        return 1u8
+    }
+    let parsed = try {
+        parse_args(raw_args)?
+    } catch {
+        cosmos.contracts.AppError { message, .. } => {
+            std.sys.Stdio.eprintln("cosmos: ${message}")
+            return 1u8
+        },
+    }
+    let data_dir = match parsed.data_dir {
+        .Some(d) => d,
+        .None => env_or("COSMOS_DATA_DIR", ".cosmos-data"),
+    }
+    let host = match parsed.host {
+        .Some(h) => h,
+        .None => env_or("COSMOS_BIND_HOST", "127.0.0.1"),
+    }
+    match parsed.command {
+        .Version => {
+            std.sys.Stdio.eprintln("cosmos 0.1.0 (blood 0.0.27)")
+            0u8
+        },
+        .Status => {
+            let db_path = std.path.join(data_dir, "cosmos.db")
+            let db_exists = std.sys.Fs.exists(db_path) catch {
+                std.sys.IoError { .. } => false,
+            }
+            std.sys.Stdio.eprintln("cosmos status: host=${host} data_dir=${data_dir} db_exists=${db_exists}")
+            0u8
+        },
+        .Health => {
+            let db_path = std.path.join(data_dir, "cosmos.db")
+            let db_exists = std.sys.Fs.exists(db_path) catch {
+                std.sys.IoError { .. } => false,
+            }
+            std.sys.Stdio.eprintln("{\"status\":\"ok\",\"engine\":\"blood\",\"db_exists\":${db_exists}}")
+            0u8
+        },
+        .Migrate => {
+            let created = try {
+                std.sys.Fs.make_dir_all(data_dir)?
+                true
+            } catch {
+                std.sys.IoError { kind, path } => {
+                    std.sys.Stdio.eprintln("cosmos migrate: failed to prepare ${path}: ${std.sys.IoKind.message(kind)}")
+                    false
+                },
+            }
+            if (!created) { return 1u8 }
+            std.sys.Stdio.eprintln("cosmos migrate: data_dir ready at ${data_dir}")
+            0u8
+        },
+        .Backup => {
+            std.sys.Stdio.eprintln("cosmos backup: target data_dir=${data_dir} (snapshot driver pending Phase 3)")
+            0u8
+        },
+        .Serve => {
+            std.sys.Stdio.eprintln("cosmos serve: run cosmos-server with COSMOS_BIND_HOST=${host} COSMOS_DATA_DIR=${data_dir}")
+            0u8
+        },
+    }
+}

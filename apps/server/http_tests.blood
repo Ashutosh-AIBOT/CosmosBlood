@@ -1,6 +1,7 @@
 namespace cosmos.server
 
 test "server router serves live html health 8-cli registry mcp status and 404" {
+    provide { std.sys.Host } {
     let root = dispatch_http_request("GET", "/")
     assert root.status == 200u16
     assert root.body.contains("What should we work on?")
@@ -14,6 +15,7 @@ test "server router serves live html health 8-cli registry mcp status and 404" {
     assert clis.body.contains("\"id\":\"kilo\"")
     assert clis.body.contains("\"id\":\"opencode\"")
     assert clis.body.contains("\"id\":\"claude\"")
+    assert clis.body.contains("\"installed\":")
 
     let mcp = dispatch_http_request("GET", "/api/v1/mcp/status")
     assert mcp.status == 200u16
@@ -30,9 +32,11 @@ test "server router serves live html health 8-cli registry mcp status and 404" {
 
     let post_bad = dispatch_http_request("POST", "/api/v1/health")
     assert post_bad.status == 405u16
+    }
 }
 
 test "phase 1 http parser query params headers static path guard and sse" {
+    provide { std.sys.Host } {
     let raw = "GET /api/v1/events?after_cursor=42&mode=ai HTTP/1.1\r\nHost: 127.0.0.1\r\nLast-Event-ID: 7\r\nContent-Length: 0\r\n\r\n"
     let parsed = parse_http_request(raw)
     assert parsed is .Some(_)
@@ -66,4 +70,5 @@ test "phase 1 http parser query params headers static path guard and sse" {
     assert safe_static_rel_path("/a\\b") is .None
     assert mime_type_for_path("app.css").starts_with("text/css")
     assert mime_type_for_path("app.wasm") == "application/wasm"
+    }
 }

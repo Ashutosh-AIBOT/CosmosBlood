@@ -99,7 +99,7 @@ fn try_serve_static(web_dist: Option<str>, raw_path: str) -> Option<HttpReply> n
     })
 }
 
-fn serve_once(listener: std.os.Fd, web_dist: Option<str>, trusted_origins: [str], require_auth: bool) -> bool needs { std.os.Libc, std.sys.Fs } {
+fn serve_once(listener: std.os.Fd, web_dist: Option<str>, trusted_origins: [str], require_auth: bool) -> bool needs { std.os.Libc, std.sys.Fs, std.sys.Env } {
     let accepted: Option<std.os.Fd> = try {
         .Some(std.os.accept(listener)?)
     } catch {

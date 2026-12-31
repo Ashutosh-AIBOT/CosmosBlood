@@ -14,6 +14,8 @@ interface CliEntry {
   id: string;
   binary: string;
   min_version: string;
+  installed?: boolean;
+  resolved_path?: string | null;
 }
 
 interface McpStatus {
@@ -147,6 +149,7 @@ export function App() {
                   <div key={cli.id} className="cosmos-card">
                     <strong>{cli.id}</strong>
                     <div>{cli.binary} &gt;= {cli.min_version}</div>
+                    <div>{cli.installed ? 'Installed' : 'Not found in PATH'}</div>
                   </div>
                 ))}
               </div>

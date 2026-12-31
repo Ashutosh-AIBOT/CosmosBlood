@@ -23,16 +23,20 @@ fn json_escape(raw: str) -> str {
     std.text.from_utf8_lossy(buf.view_of())
 }
 
-/// Build JSON listing all 8 canonical CLI contracts from `cosmos.providers`.
-fn cli_registry_json() -> str {
+/// Build JSON listing all 8 canonical CLI contracts with live PATH installation status.
+fn cli_registry_json() -> str needs { std.sys.Fs, std.sys.Env } {
     let out = "["
     let first = true
-    for cli in cosmos.providers.all_cli_kinds() {
-        let c = cosmos.providers.contract_for_cli(cli)
-        let id = cosmos.providers.cli_canonical_id(cli)
+    let detected = cosmos.providers.detect_all_clis_live()
+    for i in 0..detected.len() {
+        let item = detected[i]
         if (!first) { out.push(",") }
         first = false
-        out.push("{\"id\":\"${id}\",\"binary\":\"${c.binary_name}\",\"min_version\":\"${c.min_version}\"}")
+        let resolved_json = match item.resolved_path {
+            .Some(rp) => "\"${json_escape(rp)}\"",
+            .None => "null",
+        }
+        out.push("{\"id\":\"${item.id}\",\"binary\":\"${item.binary}\",\"min_version\":\"${item.min_version}\",\"installed\":${item.installed},\"resolved_path\":${resolved_json}}")
     }
     out.push("]")
     "{\"clis\":${out}}"
@@ -63,7 +67,7 @@ fn validate_sse_cursor(req: HttpRequest) -> bool {
 }
 
 /// Full HTTP/1.1 request dispatcher supporting query params, headers, SSE, and preflight.
-pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply {
+pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply needs { std.sys.Fs, std.sys.Env } {
     let m = req.method.trim().lower()
     let p = req.path.trim()
     if (m == "options") {
@@ -156,7 +160,7 @@ pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply {
 
 /// Unified pure-Blood HTTP request dispatcher for `cosmos-server`.
 /// Zero silent error swallowing: unknown paths always return HTTP 404 JSON.
-pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
+pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply needs { std.sys.Fs, std.sys.Env } {
     let (path, query) = split_target(raw_path)
     dispatch_http_request_full(HttpRequest {
         method: method.trim().upper(),
