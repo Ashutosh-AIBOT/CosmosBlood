@@ -1,0 +1,10 @@
+namespace cosmos.config
+
+test "rotating log enforces 2 mib ceiling" {
+    let st = LogRotationState { current_bytes: 0u64, rotations: 0u32 }
+    assert !record_log_write(mut st, 1048576u64)
+    assert st.rotations == 0u32
+    assert record_log_write(mut st, 1500000u64)
+    assert st.rotations == 1u32
+    assert st.current_bytes == 1500000u64
+}

@@ -1,0 +1,27 @@
+namespace cosmos.ui_core
+
+test "account accents roundtrip bidirectionally" {
+    assert accent_from_hex(accent_to_hex(.Clay)) == .Clay
+    assert accent_from_hex(accent_to_hex(.Blue)) == .Blue
+    assert accent_from_hex(accent_to_hex(.Moss)) == .Moss
+    assert accent_from_hex(accent_to_hex(.Amber)) == .Amber
+    assert accent_from_hex(accent_to_hex(.Coral)) == .Coral
+    assert accent_from_hex("#unknown") == .Neutral
+}
+
+test "launch composer stays ready and toggles starters cleanly" {
+    let c = new_launch_composer()
+    assert c.starter_prompts_visible
+    assert !c.can_submit
+    update_composer_draft(mut c, "build cosmos")
+    assert !c.starter_prompts_visible
+    assert c.can_submit
+}
+
+test "mcp navbar badge is always visible" {
+    let b = build_mcp_navbar_badge(2u32, 3u32, true)
+    assert b.visible
+    assert b.connected_clients == 2u32
+    assert b.pending_approvals == 3u32
+    assert b.read_only_mode
+}

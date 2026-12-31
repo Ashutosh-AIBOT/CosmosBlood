@@ -1,0 +1,28 @@
+namespace cosmos.ui_core
+
+/// Profile mode social directory & messaging dock filter model.
+@derive(Eq, Show, std.Json)
+pub struct ProfileDirectoryEntry {
+    pub id: str
+    pub display_name: str
+    pub scope_id: str
+    pub online: bool
+}
+
+/// Always-visible external agent MCP navbar pill & pending approval badge.
+@derive(Eq, Show, std.Json)
+pub struct McpNavbarBadge {
+    pub visible: bool = true
+    pub connected_clients: u32 = 0u32
+    pub pending_approvals: u32 = 0u32
+    pub read_only_mode: bool = true
+}
+
+pub fn build_mcp_navbar_badge(clients: u32, pending: u32, read_only: bool) -> McpNavbarBadge {
+    McpNavbarBadge {
+        visible: true,
+        connected_clients: clients,
+        pending_approvals: pending,
+        read_only_mode: read_only,
+    }
+}

@@ -1,0 +1,27 @@
+namespace cosmos.config
+
+pub const MAX_LOG_FILE_BYTES: u64 = 2097152u64
+pub const MAX_LOG_ARCHIVES: u32 = 3u32
+
+@derive(Eq, Show, std.Json)
+pub struct LogRotationState {
+    pub current_bytes: u64 = 0u64
+    pub rotations: u32 = 0u32
+}
+
+/// Return true if appending `incoming_bytes` requires rotating the active log file.
+pub fn should_rotate_log(state: LogRotationState, incoming_bytes: u64) -> bool {
+    state.current_bytes + incoming_bytes > MAX_LOG_FILE_BYTES
+}
+
+/// Record a log write, rotating when exceeding 2 MiB (`MAX_LOG_FILE_BYTES`).
+pub fn record_log_write(mut state: LogRotationState, incoming_bytes: u64) -> bool {
+    let rotated = false
+    if (should_rotate_log(state.clone(), incoming_bytes)) {
+        state.current_bytes = 0u64
+        state.rotations = state.rotations + 1u32
+        rotated = true
+    }
+    state.current_bytes = state.current_bytes + incoming_bytes
+    rotated
+}
