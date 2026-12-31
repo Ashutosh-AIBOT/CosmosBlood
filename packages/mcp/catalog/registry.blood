@@ -37,6 +37,7 @@ pub struct DiscoverToolsResult {
     pub total_matching: u64
     pub hot_count: u64
     pub cold_count: u64
+    pub pending_approvals: u64 = 0u64
 }
 
 @derive(Eq, Show, std.Json)
@@ -228,5 +229,6 @@ pub fn ProgressiveCatalog.discover_tools(
         total_matching: total,
         hot_count: hot_count,
         cold_count: cold_count,
+        pending_approvals: 0u64,
     }
 }

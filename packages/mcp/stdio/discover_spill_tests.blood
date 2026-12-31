@@ -40,9 +40,10 @@ fn spill_sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
 test "discover_tools paginates with limit offset and query" {
     let cat = spill_sample_catalog()
     // page 1: limit 2 offset 0
-    let (listed, _cat2) = handle_tools_list(
+    let (listed, _cat2, _q2) = handle_tools_list(
         1u64,
         move cat,
+        cosmos.mcp.approval.new_approval_queue(),
         "sess-1",
         cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 2u64, load: false },
     )
@@ -55,9 +56,10 @@ test "discover_tools paginates with limit offset and query" {
 
     // page 2: limit 2 offset 2
     let cat2 = spill_sample_catalog()
-    let (listed2, _cat3) = handle_tools_list(
+    let (listed2, _cat3, _q3) = handle_tools_list(
         2u64,
         move cat2,
+        cosmos.mcp.approval.new_approval_queue(),
         "sess-1",
         cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 2u64, limit: 2u64, load: false },
     )
@@ -68,9 +70,11 @@ test "discover_tools paginates with limit offset and query" {
 
     // query filter: only fs tools
     let cat3 = spill_sample_catalog()
-    let (listed3, _cat4) = handle_tools_list(
+    let queue3 = cosmos.mcp.approval.new_approval_queue()
+    let (listed3, _cat4, _q4) = handle_tools_list(
         3u64,
         move cat3,
+        move queue3,
         "sess-1",
         cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("fs"), category: .None, offset: 0u64, limit: 20u64, load: false },
     )
