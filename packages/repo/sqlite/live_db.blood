@@ -1,0 +1,109 @@
+namespace cosmos.repo.sqlite
+
+extern service SqliteNative {
+    fn open(path: [u8]) -> u64 = "cosmos_sqlite_open"
+    fn close(handle: u64) -> i32 = "cosmos_sqlite_close"
+    fn exec(handle: u64, sql: [u8]) -> i32 = "cosmos_sqlite_exec"
+    fn query_i64(handle: u64, sql: [u8]) -> i64 = "cosmos_sqlite_query_i64"
+    fn kv_upsert(
+        handle: u64,
+        tenant: [u8],
+        key: [u8],
+        val: [u8],
+        updated_at_ms: i64,
+    ) -> i32 = "cosmos_sqlite_exec_kv_upsert"
+    fn kv_get(
+        handle: u64,
+        tenant: [u8],
+        key: [u8],
+        mut out: [u8],
+    ) -> i64 = "cosmos_sqlite_exec_kv_get"
+}
+
+pub struct LiveSqliteDb {
+    pub handle: u64
+    pub db_path: str
+}
+
+/// Open a live SQLite database, enable WAL + foreign_keys, and bootstrap schema_migrations + cosmos_kv.
+pub fn open_live_sqlite(cfg: SqliteConfig) -> LiveSqliteDb
+    needs { std.sys.Fs, SqliteNative }
+    fails { cosmos.repo.RepoError }
+{
+    let pragmas = prepare_sqlite_open(cfg)?
+    let path_bytes = std.bytes.of_str(cfg.db_path)
+    let handle = SqliteNative.open(path_bytes.view_of())
+    if (handle == 0u64) {
+        fail cosmos.repo.RepoError.Driver { detail: "sqlite3_open_v2 failed for ${cfg.db_path}" }
+    }
+    for i in 0..pragmas.len() {
+        let p_bytes = std.bytes.of_str(pragmas[i])
+        let rc = SqliteNative.exec(handle, p_bytes.view_of())
+        if (rc != 0i32) {
+            let _ = SqliteNative.close(handle)
+            fail cosmos.repo.RepoError.Driver { detail: "sqlite pragma failed (rc=${rc})" }
+        }
+    }
+    let init_sql = "CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at_ms INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS cosmos_kv (tenant_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, updated_at_ms INTEGER NOT NULL, PRIMARY KEY (tenant_id, k));"
+    let init_bytes = std.bytes.of_str(init_sql)
+    let rc_init = SqliteNative.exec(handle, init_bytes.view_of())
+    if (rc_init != 0i32) {
+        let _ = SqliteNative.close(handle)
+        fail cosmos.repo.RepoError.Driver { detail: "sqlite schema bootstrap failed (rc=${rc_init})" }
+    }
+    LiveSqliteDb { handle, db_path: cfg.db_path.clone() }
+}
+
+pub fn close_live_sqlite(db: LiveSqliteDb) -> bool needs { SqliteNative } {
+    if (db.handle == 0u64) { return true }
+    SqliteNative.close(db.handle) == 0i32
+}
+
+/// Health ping executing a real `SELECT 1;` against SQLite.
+pub fn ping_live_sqlite(db: LiveSqliteDb) -> bool needs { SqliteNative } {
+    let q = std.bytes.of_str("SELECT 1;")
+    SqliteNative.query_i64(db.handle, q.view_of()) == 1i64
+}
+
+/// Parameterized tenant-scoped upsert (zero SQL string interpolation).
+pub fn kv_put_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    key: str,
+    value: str,
+    updated_at_ms: i64,
+) -> () needs { SqliteNative } fails { cosmos.repo.RepoError } {
+    let tenant = scoped_tenant_key(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(key)
+    let v_b = std.bytes.of_str(value)
+    let rc = SqliteNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), v_b.view_of(), updated_at_ms)
+    if (rc != 0i32) {
+        fail cosmos.repo.RepoError.Driver { detail: "sqlite kv_upsert failed (rc=${rc})" }
+    }
+}
+
+/// Parameterized tenant-scoped lookup (returns `.None` when missing or wrong tenant).
+pub fn kv_get_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    key: str,
+) -> Option<str> needs { SqliteNative } fails { cosmos.repo.RepoError } {
+    let tenant = scoped_tenant_key(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(key)
+    let buf = [0u8; 65536]
+    let got = SqliteNative.kv_get(db.handle, t_b.view_of(), k_b.view_of(), mut buf)
+    if (got == -2i64) { return .None }
+    if (got < 0i64) {
+        fail cosmos.repo.RepoError.Driver { detail: "sqlite kv_get failed (code=${got})" }
+    }
+    let n = got.to_u64()
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n {
+        out.push_byte(buf[i])
+    }
+    .Some(std.text.from_utf8_lossy(out.view_of()))
+}

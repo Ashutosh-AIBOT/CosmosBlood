@@ -2,7 +2,14 @@ Package {
     name: "cosmos.security"
     src: "."
     caps: [.Clock, .Random]
-    test_caps: [.Fs, .Env]
+    test_caps: [.Fs, .Env, .Random]
+    ffi: Ffi {
+        symbols: ["cosmos_crypto_*"]
+        common: Link {
+            c_sources: ["cosmos_crypto_shim.c"]
+            libs: ["crypto"]
+        }
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock] }

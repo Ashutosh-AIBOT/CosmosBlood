@@ -7,6 +7,6 @@ Package {
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock, .Random] }
         Dep { name: "cosmos.identity", caps: [.Clock, .Random] }
-        Dep { name: "cosmos.security", caps: [.Clock, .Random] }
+        Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
     ]
 }

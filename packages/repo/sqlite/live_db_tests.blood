@@ -1,0 +1,49 @@
+namespace cosmos.repo.sqlite
+
+test "live sqlite opens WAL db, passes SELECT 1, and enforces tenant isolation" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            let tmp = std.r#test.TempDir.with_prefix("cosmos-sqlite-live-")?
+            defer { tmp.close() ?? () }
+            let db_path = std.path.join(tmp.path(), "cosmos.db")
+            let cfg = SqliteConfig { db_path }
+            let db = open_live_sqlite(cfg)?
+            assert ping_live_sqlite(db)
+
+            let auth_a = cosmos.repo.AuthContext {
+                user_id: "u1",
+                tenant_id: "t-alpha",
+                session_id: "s1",
+                active_scope_id: "l8-alpha",
+                active_level: "L8",
+                role: .Owner,
+            }
+            let auth_b = cosmos.repo.AuthContext {
+                user_id: "u2",
+                tenant_id: "t-beta",
+                session_id: "s2",
+                active_scope_id: "l8-beta",
+                active_level: "L8",
+                role: .Owner,
+            }
+
+            kv_put_scoped(db, auth_a, "t-alpha", "theme", "cosmos-clay-dark", 1000i64)?
+            let got_a = kv_get_scoped(db, auth_a, "t-alpha", "theme")?
+            assert got_a == .Some("cosmos-clay-dark")
+
+            let missing = kv_get_scoped(db, auth_b, "t-beta", "theme")?
+            assert missing is .None
+
+            // Cross-tenant read must fail closed.
+            let cross = try {
+                let _ = kv_get_scoped(db, auth_b, "t-alpha", "theme")?
+                false
+            } catch {
+                cosmos.repo.RepoError.Forbidden { .. } => true,
+                _ => false,
+            }
+            assert cross
+            assert close_live_sqlite(db)
+        }
+    }
+}
