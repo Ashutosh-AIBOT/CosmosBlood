@@ -1,0 +1,21 @@
+namespace cosmos.frontend_blood
+
+/// App modals — Modal dialog container.
+@derive(Eq, Show, std.Json)
+pub struct AppModals {
+    pub id: str
+    pub active_modals: Vec<str>
+    pub is_backdrop_visible: bool
+}
+
+pub fn app_modals() -> AppModals {
+    AppModals {
+        id: "app-modals".clone(),
+        active_modals: [],
+        is_backdrop_visible: false,
+    }
+}
+
+pub fn app_modals_description() -> str {
+    "App modals: Modal dialog container for overlay windows."
+}
