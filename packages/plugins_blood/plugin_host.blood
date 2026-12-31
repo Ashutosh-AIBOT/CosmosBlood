@@ -1,0 +1,25 @@
+namespace cosmos.plugins_blood
+
+/// Plugin host — Host process for plugin execution.
+@derive(Eq, Show, std.Json)
+pub struct PluginHost {
+    pub id: str
+    pub name: str
+    pub pid: u64
+    pub is_healthy: bool
+    pub plugins_loaded: Vec<str>
+}
+
+pub fn plugin_host() -> PluginHost {
+    PluginHost {
+        id: "default-host".clone(),
+        name: "agent-plugin-host".clone(),
+        pid: 0u64,
+        is_healthy: false,
+        plugins_loaded: [],
+    }
+}
+
+pub fn plugin_host_description() -> str {
+    "Plugin host: Host process for plugin execution."
+}

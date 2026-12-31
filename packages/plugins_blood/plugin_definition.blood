@@ -1,0 +1,27 @@
+namespace cosmos.plugins_blood
+
+/// Plugin definition — Plugin metadata and configuration.
+@derive(Eq, Show, std.Json)
+pub struct PluginDefinition {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub publisher: str
+    pub capabilities: Vec<str>
+    pub is_enabled: bool
+}
+
+pub fn plugin_definition() -> PluginDefinition {
+    PluginDefinition {
+        id: "".clone(),
+        name: "".clone(),
+        version: "0.1.0".clone(),
+        publisher: "".clone(),
+        capabilities: [],
+        is_enabled: false,
+    }
+}
+
+pub fn plugin_definition_description() -> str {
+    "Plugin definition: Plugin metadata and configuration."
+}
