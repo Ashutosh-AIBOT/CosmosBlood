@@ -8,14 +8,16 @@ pub fn handle_register(
     needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let email = parse_json_string_field(body, "email") ?? ""
+    let identifier = parse_json_string_field(body, "identifier") ?? ""
+    let reg_email = if (!email.trim().is_empty()) { email.trim() } else { identifier.trim() }
     let password = parse_json_string_field(body, "password") ?? ""
     let name = parse_json_string_field(body, "display_name") ?? "Owner"
-    if (email.trim().is_empty() || password.len() < 10u64) {
+    if (reg_email.is_empty() || password.len() < 10u64) {
         return AuthResult { status: 400u16, body: json_error("validation_failed", "email_and_password_required"), cookie: .None }
     }
     let count = try { cosmos.repo.sqlite.user_count(db)? } catch { _ => -1i64 }
     if (count < 0i64) { return AuthResult { status: 500u16, body: json_error("db_error", "user_count_failed"), cookie: .None } }
-    let existing = try { cosmos.repo.sqlite.user_get_by_email(db, email.trim().lower())? } catch { _ => .None }
+    let existing = try { cosmos.repo.sqlite.user_get_by_email(db, reg_email.lower())? } catch { _ => .None }
     if (existing is .Some(_)) {
         return AuthResult { status: 409u16, body: json_error("conflict", "email_already_registered"), cookie: .None }
     }
@@ -29,7 +31,7 @@ pub fn handle_register(
     }
     let uid = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
     let tenant_id = "tenant-${uid}"
-    let user = cosmos.repo.sqlite.LiveUserRow { id: uid.clone(), tenant_id: tenant_id.clone(), email: email.trim().lower(), display_name: name.trim().clone(), role: role_str(role), password_hash: hash, created_at_ms: now_ms() }
+    let user = cosmos.repo.sqlite.LiveUserRow { id: uid.clone(), tenant_id: tenant_id.clone(), email: reg_email.lower(), display_name: name.trim().clone(), role: role_str(role), password_hash: hash, created_at_ms: now_ms() }
     let inserted = try { cosmos.repo.sqlite.user_insert(db, user.clone())?; true } catch { _ => false }
     if (!inserted) { return AuthResult { status: 500u16, body: json_error("db_error", "user_insert_failed"), cookie: .None } }
     let raw_token = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }

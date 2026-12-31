@@ -8,11 +8,13 @@ pub fn handle_login(
     needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let email = parse_json_string_field(body, "email") ?? ""
+    let identifier = parse_json_string_field(body, "identifier") ?? ""
+    let login_key = if (!email.trim().is_empty()) { email.trim() } else { identifier.trim() }
     let password = parse_json_string_field(body, "password") ?? ""
-    if (email.trim().is_empty() || password.is_empty()) {
-        return AuthResult { status: 400u16, body: json_error("validation_failed", "credentials_required"), cookie: .None }
+    if (login_key.is_empty() || password.is_empty()) {
+        return AuthResult { status: 400u16, body: json_error("email_or_identifier_required", "email_or_identifier_required"), cookie: .None }
     }
-    let found = try { cosmos.repo.sqlite.user_get_by_email(db, email.trim().lower())? } catch { _ => .None }
+    let found = try { cosmos.repo.sqlite.user_get_by_email(db, login_key.lower())? } catch { _ => .None }
     let user = match found {
         .Some(u) => u,
         .None => return AuthResult { status: 401u16, body: json_error("invalid_credentials", "check_email_or_password"), cookie: .None },
