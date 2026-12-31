@@ -1,0 +1,57 @@
+namespace cosmos.server
+
+pub fn resolve_trusted_origins(public_origin: str) -> Vec<str>
+    needs { std.sys.Env }
+{
+    let out: Vec<str> = []
+    let pub_trim = public_origin.trim()
+    if (!pub_trim.is_empty()) { out.push(pub_trim.clone()) }
+    let extra = std.sys.Env.var("COSMOS_TRUSTED_ORIGINS") ?? ""
+    let parts = std.text.split(extra, ",")
+    for i in 0..parts.len() {
+        let v = parts[i].trim()
+        if (!v.is_empty()) { out.push(v.clone()) }
+    }
+    out
+}
+
+pub fn guard_live_origin(
+    req: HttpRequest,
+    trusted: Vec<str>,
+) -> Option<HttpReply> {
+    if (!is_mutating_method(req.method)) { return .None }
+    let origin = match (header_value(req, "origin")) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let ok = try {
+        cosmos.security.check_ws_origin(.Some(origin), trusted, false)?
+        true
+    } catch {
+        cosmos.contracts.AppError { .. } => false,
+    }
+    if (ok) { return .None }
+    .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("untrusted_origin", "use_trusted_origin"), set_cookie: .None })
+}
+
+pub fn guard_csrf_for_raw(
+    req: HttpRequest,
+    raw_token: str,
+) -> Option<HttpReply>
+    needs { cosmos.security.CryptoNative }
+{
+    let header = match (header_value(req, "x-cosmos-csrf")) {
+        .Some(v) => v.trim(),
+        .None => return .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("csrf_token_required", "send_x_cosmos_csrf_header"), set_cookie: .None }),
+    }
+    if (header.is_empty()) {
+        return .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("csrf_token_required", "send_x_cosmos_csrf_header"), set_cookie: .None })
+    }
+    let expected = try { csrf_token_for_raw(raw_token)? } catch {
+        cosmos.contracts.AppError { message, .. } => return .Some(HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", message), set_cookie: .None })
+    }
+    if (header != expected) {
+        return .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("csrf_token_invalid", "refresh_session"), set_cookie: .None })
+    }
+    .None
+}

@@ -1,9 +1,5 @@
 namespace cosmos.server
 
-extern service ServerNative {
-    fn bound_port(fd: i32) -> i64 = "cosmos_server_bound_port"
-}
-
 pub fn bound_port_of(listener: std.os.Fd) -> u16 needs { ServerNative } {
     let raw = std.os.BorrowedFd.raw_fd(std.os.Fd.borrow(listener))
     let p = ServerNative.bound_port(raw)

@@ -5,7 +5,7 @@ pub fn handle_login(
     body: str,
     secure_cookie: bool,
 ) -> AuthResult
-    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative }
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let email = parse_json_string_field(body, "email") ?? ""
     let password = parse_json_string_field(body, "password") ?? ""
@@ -25,9 +25,10 @@ pub fn handle_login(
     }
     let raw_token = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
     let token_hash = try { cosmos.security.sha256_hex_live(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
-    let sess = make_session_row(user.id.clone(), user.tenant_id.clone(), raw_token.clone(), token_hash, now_ms() + 604800000i64)
+    let csrf = try { csrf_token_for_raw(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
+    let sess = make_session_row(user.id.clone(), user.tenant_id.clone(), token_hash, now_ms() + 604800000i64)
     let sess_ok = try { cosmos.repo.sqlite.session_insert(db, sess)?; true } catch { _ => false }
     if (!sess_ok) { return AuthResult { status: 500u16, body: json_error("db_error", "session_insert_failed"), cookie: .None } }
     let cookie = set_cookie_header("cosmos_session", raw_token, 604800u64, secure_cookie)
-    AuthResult { status: 200u16, body: "{\"user\":${public_user_json(user)},\"authenticated\":true}", cookie: .Some(cookie) }
+    AuthResult { status: 200u16, body: "{\"user\":${public_user_json(user)},\"authenticated\":true,\"csrf_token\":\"${json_escape(csrf)}\"}", cookie: .Some(cookie) }
 }

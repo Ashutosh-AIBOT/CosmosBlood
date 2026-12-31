@@ -1,7 +1,7 @@
 namespace cosmos.server
 
 fn open_boot_db(cfg: ServerBindConfig) -> Option<cosmos.repo.sqlite.LiveSqliteDb>
-    needs { std.sys.Fs, cosmos.repo.sqlite.SqliteNative }
+    needs { std.sys.Fs, cosmos.repo.sqlite.SqliteNative, ServerNative }
 {
     let _ = try { ensure_server_dirs(cfg.clone())?; true } catch { _ => false }
     let db_path = db_path_for(cfg)
