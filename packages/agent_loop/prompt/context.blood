@@ -41,7 +41,7 @@ pub fn freeze_prefix(thread_id: str, spec: PrefixSpec) -> FrozenTurnPrefix fails
     if (thread_id.trim().is_empty() || spec.provider_id.trim().is_empty() || spec.model_id.trim().is_empty()) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "prefix_spec_incomplete", "provide_thread_provider_model")
     }
-    let prompt = build_system_prompt(spec.clone())
+    let prompt = build_system_prompt(spec)
     FrozenTurnPrefix {
         thread_id: thread_id.trim(),
         provider_id: spec.provider_id.trim(),
