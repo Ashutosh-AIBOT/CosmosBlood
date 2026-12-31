@@ -1,0 +1,27 @@
+namespace cosmos.browser.modes
+
+/// Write mode — Read + write access, no delete or execute.
+@derive(Eq, Show, std.Json)
+pub struct WriteMode {
+    pub mode: str
+    pub can_read: bool
+    pub can_write: bool
+    pub can_delete: bool
+    pub can_execute: bool
+    pub description: str
+}
+
+pub fn write_mode() -> WriteMode {
+    WriteMode {
+        mode: "write".clone(),
+        can_read: true,
+        can_write: true,
+        can_delete: false,
+        can_execute: false,
+        description: "Read + write access to browser content, no delete or execute.".clone(),
+    }
+}
+
+pub fn write_mode_description() -> str {
+    "Write mode: read + write browser access, no delete or execute permissions."
+}

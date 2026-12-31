@@ -1,0 +1,27 @@
+namespace cosmos.browser.modes
+
+/// System mode — Read + write + execute, no delete (system-level operations).
+@derive(Eq, Show, std.Json)
+pub struct SystemMode {
+    pub mode: str
+    pub can_read: bool
+    pub can_write: bool
+    pub can_delete: bool
+    pub can_execute: bool
+    pub description: str
+}
+
+pub fn system_mode() -> SystemMode {
+    SystemMode {
+        mode: "system".clone(),
+        can_read: true,
+        can_write: true,
+        can_delete: false,
+        can_execute: true,
+        description: "Read + write + execute access, no delete (system-level operations).".clone(),
+    }
+}
+
+pub fn system_mode_description() -> str {
+    "System mode: read + write + execute, no delete. System-level operations only."
+}
