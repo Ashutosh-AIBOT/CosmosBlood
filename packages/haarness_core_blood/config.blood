@@ -1,0 +1,23 @@
+namespace cosmos.haarness_core_blood
+
+/// Core config — Haarness core configuration.
+@derive(Eq, Show, std.Json)
+pub struct CoreConfig {
+    pub id: str
+    pub key: str
+    pub value: str
+    pub is_encrypted: bool
+}
+
+pub fn core_config() -> CoreConfig {
+    CoreConfig {
+        id: "".clone(),
+        key: "".clone(),
+        value: "".clone(),
+        is_encrypted: false,
+    }
+}
+
+pub fn core_config_description() -> str {
+    "Core config: Haarness core configuration."
+}
