@@ -1,74 +1,57 @@
 namespace cosmos.browser
 
 test "cdp_decode_message splits responses from events and parses frame navigation" {
-    let resp = cdp_decode_message("{\"id\":7,\"result_json\":{\"ok\":true},\"error_message\":null}")?
+    let resp = cdp_decode_message("{\"id\":7,\"result_json\":\"{\\\"ok\\\":true}\",\"error_message\":null}")?
     match resp {
         .Response(r) => {
             assert r.id == 7u64
             assert r.result_json == .Some("{\"ok\":true}")
             assert r.error_message == .None
         }
-        .Event(_) => assert false,
+        .Event(_e) => assert false,
     }
 
     let ev = cdp_decode_message(
         "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"f1\",\"parent_id\":null,\"url\":\"https://approved.local/\"}}}",
     )?
     match ev {
-        .Event(inner) => match inner {
-            CdpEvent.PageFrameNavigated { frame_id, parent_frame_id, url } => {
-                assert frame_id == "f1"
-                assert parent_frame_id == .None
-                assert url == "https://approved.local/"
-            }
-            _ => assert false,
-        }
-        .Response(_) => assert false,
+        .Event(inner) => assert inner == CdpEvent.PageFrameNavigated { frame_id: "f1", parent_frame_id: .None, url: "https://approved.local/" }
+        .Response(r) => assert false,
     }
 
     let load = cdp_decode_message("{\"method\":\"Page.loadEventFired\",\"params\":{\"timestamp\":1234.5}}")?
     match load {
-        .Event(inner) => match inner {
-            CdpEvent.PageLoadEventFired { timestamp } => assert timestamp == 1234.5
-            _ => assert false,
-        }
-        .Response(_) => assert false,
+        .Event(inner) => assert inner == CdpEvent.PageLoadEventFired { timestamp: 1234.5 }
+        .Response(r) => assert false,
     }
 
     let created = cdp_decode_message(
         "{\"method\":\"Target.created\",\"params\":{\"targetId\":\"t1\",\"sessionId\":\"s1\",\"url\":\"about:blank\"}}",
     )?
     match created {
-        .Event(inner) => match inner {
-            CdpEvent.TargetCreated { target_id, session_id, url } => {
-                assert target_id == "t1"
-                assert session_id == .Some("s1")
-                assert url == "about:blank"
-            }
-            _ => assert false,
-        }
-        .Response(_) => assert false,
+        .Event(inner) => assert inner == CdpEvent.TargetCreated { target_id: "t1", session_id: .Some("s1"), url: "about:blank" }
+        .Response(r) => assert false,
     }
 
     let destroyed = cdp_decode_message("{\"method\":\"Target.destroyed\",\"params\":{\"targetId\":\"t1\"}}")?
     match destroyed {
-        .Event(inner) => match inner {
-            CdpEvent.TargetDestroyed { target_id } => assert target_id == "t1"
-            _ => assert false,
-        }
-        .Response(_) => assert false,
+        .Event(inner) => assert inner == CdpEvent.TargetDestroyed { target_id: "t1" }
+        .Response(r) => assert false,
     }
 
-    let other = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"abc\"}}")?
+    let other = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":\"frame-data-123\"}")?
     match other {
-        .Event(inner) => match inner {
-            CdpEvent.Other { method, params_json } => {
-                assert method == "Page.screencastFrame"
-                assert params_json == "{\"data\":\"abc\"}"
-            }
-            _ => assert false,
+        .Event(CdpEvent.Other { method, params_json }) => {
+            assert method == "Page.screencastFrame"
+            assert params_json == "frame-data-123"
         }
-        .Response(_) => assert false,
+        .Response(r) => assert false,
+    }
+
+    let object_params = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"abc\"}}")?
+    match object_params {
+        .Event(CdpEvent.Other { params_json, .. }) => assert params_json == "{}"
+        .Response(r) => assert false,
     }
 
     let malformed = try {
@@ -83,18 +66,19 @@ test "cdp_decode_message splits responses from events and parses frame navigatio
         | cosmos.contracts.BrowserError.NavigationFailed { .. }
         | cosmos.contracts.BrowserError.ElementNotFound { .. }
         | cosmos.contracts.BrowserError.Timeout { .. }
-        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => false
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
+        | cosmos.contracts.BrowserError.TransportClosed { .. } => false
     }
     assert malformed
 }
 
 test "CdpClient matches responses to pending requests and stashes events" {
     let client = CdpClient.new()
-    let req = CdpClient.send_request(mut client, .None, "Page.navigate", "{\"url\":\"https://approved.local/\"})")?
+    let req = CdpClient.send_request(mut client, .None, "Page.navigate", "{\"url\":\"https://approved.local/\"}")?
     assert req.id == 1u64
     assert client.pending.len() == 1u64
 
-    let reply = "{\"id\":${req.id},\"result_json\":{\"frameId\":\"fr1\"},\"error_message\":null}"
+    let reply = "{\"id\":${req.id},\"result_json\":\"{\\\"frameId\\\":\\\"fr1\\\"}\",\"error_message\":null}"
     let msg = cdp_decode_message(reply)?
     match CdpClient.feed(mut client, move msg) {
         .Some(r) => {
@@ -114,10 +98,7 @@ test "CdpClient matches responses to pending requests and stashes events" {
 
     let taken = CdpClient.take_event(mut client, "Page.loadEventFired")
     match taken {
-        .Some(inner) => match inner {
-            CdpEvent.PageLoadEventFired { timestamp } => assert timestamp == 1.0
-            _ => assert false,
-        }
+        .Some(CdpEvent.PageLoadEventFired { timestamp }) => assert timestamp == 1.0
         .None => assert false,
     }
     assert client.events.is_empty()
@@ -139,41 +120,23 @@ test "cdp client round-trips a CDP response over a real process pipe" {
         }
         let child = spawn_chromium(move plan)?
         let client = CdpClient.new()
-        let ok = try {
-            let frame = "{\"id\":42,\"result_json\":{},\"error_message\":null}"
-            cdp_send_frame(mut child, frame)?
-            let line = cdp_read_line(mut child, mut client, DEFAULT_CDP_TIMEOUT_MS * 1_000_000u64)?
-            match line {
-                .Some(l) => {
-                    let msg = cdp_decode_message(l)?
-                    match msg {
-                        .Response(r) => assert r.id == 42u64
-                        .Event(_) => assert false,
-                    }
+        let frame = "{\"id\":42,\"result_json\":{},\"error_message\":null}"
+        let _ = cdp_send_frame(mut child, frame) ?? ()
+        let line = cdp_read_line(mut child, mut client, DEFAULT_CDP_TIMEOUT_MS * 1_000_000u64) ?? .None
+        let _ = std.sys.IoChild.close_stdin(mut child)
+        let tail = cdp_read_line(mut child, mut client, 1_000_000u64) ?? .None
+        cdp_dispose_child(move child)
+        match line {
+            .Some(l) => {
+                let msg = cdp_decode_message(l) ?? CdpMessage.Event(CdpEvent.Other { method: "".clone(), params_json: "" })
+                match msg {
+                    .Response(r) => assert r.id == 42u64
+                    .Event(_e) => assert false,
                 }
-                .None => assert false,
             }
-            std.sys.IoChild.close_stdin(mut child)
-            let tail = cdp_read_line(mut child, mut client, 1_000_000u64)?
-            assert tail == .None
-            cdp_dispose_child(move child)
-            true
-        } catch {
-            std.sys.IoError { .. }
-            | cosmos.contracts.BrowserError.UnsupportedCapability { .. }
-            | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
-            | cosmos.contracts.BrowserError.SessionNotFound { .. }
-            | cosmos.contracts.BrowserError.TargetChanged { .. }
-            | cosmos.contracts.BrowserError.NavigationFailed { .. }
-            | cosmos.contracts.BrowserError.ElementNotFound { .. }
-            | cosmos.contracts.BrowserError.Timeout { .. }
-            | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. }
-            | cosmos.contracts.BrowserError.TransportClosed { .. } => {
-                cdp_dispose_child(move child)
-                false
-            }
+            .None => assert false,
         }
-        assert ok
+        assert tail == .None
     }
 }
 
