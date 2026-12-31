@@ -1,0 +1,84 @@
+namespace cosmos.providers
+
+test "stream parser extracts typed events and session ids across cli shapes" {
+    let chunk = "{\"type\":\"session.started\",\"session_id\":\"sess-claude\"}\n"
+    chunk.push("{\"type\":\"message.delta\",\"delta\":\"hello\"}\n")
+    chunk.push("{\"type\":\"tool_call\",\"tool_name\":\"rg\",\"call_id\":\"c1\"}\n")
+    chunk.push("{\"type\":\"usage\",\"input_tokens\":12,\"output_tokens\":34}\n")
+    let parsed = parse_stream_chunk(chunk, MAX_STREAM_LINE_BYTES)
+    assert parsed.remainder == ""
+    assert parsed.events.len() == 4u64
+
+    match parsed.events[0] {
+        ProviderStreamEvent.SessionId { id } => assert id == "sess-claude",
+        _ => assert false,
+    }
+    match parsed.events[1] {
+        ProviderStreamEvent.TextDelta { text } => assert text == "hello",
+        _ => assert false,
+    }
+    match parsed.events[2] {
+        ProviderStreamEvent.ToolCall { name, call_id } => {
+            assert name == "rg"
+            assert call_id == "c1"
+        },
+        _ => assert false,
+    }
+    match parsed.events[3] {
+        ProviderStreamEvent.UsageReport { input_tokens, output_tokens } => {
+            assert input_tokens == 12u64
+            assert output_tokens == 34u64
+        },
+        _ => assert false,
+    }
+}
+
+test "stream parser handles torn lines done marker and line cap" {
+    let first = parse_stream_chunk("{\"type\":\"message.delta\",\"text\":\"par", MAX_STREAM_LINE_BYTES)
+    assert first.events.len() == 0u64
+    assert first.remainder == "{\"type\":\"message.delta\",\"text\":\"par"
+
+    let second = parse_stream_chunk("${first.remainder}tial\"}\n[DONE]\n", MAX_STREAM_LINE_BYTES)
+    assert second.remainder == ""
+    assert second.events.len() == 2u64
+    match second.events[0] {
+        ProviderStreamEvent.TextDelta { text } => assert text == "partial",
+        _ => assert false,
+    }
+    match second.events[1] {
+        ProviderStreamEvent.Done => assert true,
+        _ => assert false,
+    }
+
+    let huge = "0123456789abcdef0123456789abcdef"
+    let capped = parse_stream_lines(huge, 8u64)
+    assert capped.len() == 1u64
+    match capped[0] {
+        ProviderStreamEvent.ErrorLine { message } => assert message == "stream_line_too_large",
+        _ => assert false,
+    }
+}
+
+test "stream parser extracts native resume ids for all supported cli contracts" {
+    let lines: Vec<(CliKind, str, str)> = [
+        (.Claude, "{\"type\":\"system\",\"session_id\":\"sid-claude\"}", "sid-claude"),
+        (.Codex, "{\"type\":\"thread.started\",\"thread_id\":\"sid-codex\"}", "sid-codex"),
+        (.CursorAgent, "{\"conversation_id\":\"sid-cursor\"}", "sid-cursor"),
+        (.Pi, "{\"sessionId\":\"sid-pi\"}", "sid-pi"),
+        (.Muse, "{\"type\":\"session\",\"session_id\":\"sid-muse\"}", "sid-muse"),
+        (.Agy, "{\"threadId\":\"sid-agy\"}", "sid-agy"),
+        (.Opencode, "{\"session_id\":\"sid-opencode\"}", "sid-opencode"),
+        (.Kilo, "{\"session_id\":\"sid-kilo\"}", "sid-kilo"),
+    ]
+    assert lines.len() == 8u64
+    for (cli, line, expected) in lines {
+        let c = contract_for_cli(cli)
+        assert c.supports_native_resume
+        let events = parse_stream_lines(line, MAX_STREAM_LINE_BYTES)
+        assert events.len() == 1u64
+        match events[0] {
+            ProviderStreamEvent.SessionId { id } => assert id == expected,
+            _ => assert false,
+        }
+    }
+}
