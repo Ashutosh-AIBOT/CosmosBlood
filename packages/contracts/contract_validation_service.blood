@@ -1,0 +1,88 @@
+namespace cosmos.contracts
+
+/// Extern service binding for the host contract validation native library.
+///
+/// The host provides `cosmos_contracts_validate` and `cosmos_contracts_load_schema`.
+/// `validate` writes a NUL-terminated JSON response into `out` and returns bytes written,
+/// or negative on failure. `load_schema` returns the stored schema JSON for a schema id.
+extern service ContractValidationNative {
+    fn validate(
+        schema_id: [u8],
+        schema_json: [u8],
+        payload_json: [u8],
+        mut out: [u8],
+    ) -> i32 = "cosmos_contracts_validate"
+    fn load_schema(schema_id: [u8], mut out: [u8]) -> i32 = "cosmos_contracts_load_schema"
+}
+
+pub const CONTRACT_NATIVE_BUFFER_BYTES: u64 = 8192
+
+/// Request sent to the contract validation native service.
+@derive(Eq, Show, std.Json)
+pub struct NativeValidationRequest {
+    pub schema_id: str
+    pub schema_json: str
+    pub payload_json: str
+}
+
+/// Response returned by the contract validation native service.
+@derive(Eq, Show, std.Json)
+pub struct NativeValidationResponse {
+    pub valid: bool
+    pub errors: Vec<str>
+}
+
+/// Read a NUL-terminated buffer filled by a native call into a string.
+fn native_out_to_str(buf: [u8; 8192], n: i32) -> str fails { AppError } {
+    if (n < 0i32) {
+        fail AppError.new(.InternalError, "native_buffer_overflow", "increase_buffer_size")
+    }
+    let len = n.to_u64()
+    if (len > CONTRACT_NATIVE_BUFFER_BYTES) {
+        fail AppError.new(.InternalError, "native_buffer_overflow", "increase_buffer_size")
+    }
+    let out_bytes = std.bytes.Bytes.with_capacity(len)
+    let i: u64 = 0
+    while (i < len) {
+        out_bytes.push_byte(buf[i])
+        i += 1u64
+    }
+    std.text.from_utf8_lossy(out_bytes.view_of())
+}
+
+/// Validate a contract payload through the native validation service.
+pub fn validate_contract_native(
+    req: NativeValidationRequest,
+) -> NativeValidationResponse needs { ContractValidationNative } fails { AppError } {
+    let buf = [0u8; 8192]
+    let n = ContractValidationNative.validate(
+        std.bytes.of_str(req.schema_id).view_of(),
+        std.bytes.of_str(req.schema_json).view_of(),
+        std.bytes.of_str(req.payload_json).view_of(),
+        mut buf,
+    )
+    if (n < 0i32) {
+        fail AppError.new(
+            .UpstreamUnavailable,
+            "contract_validation_native_failed:${n}",
+            "retry_contract_validation",
+        )
+    }
+    let text = native_out_to_str(buf, n)?
+    decode_bounded_json<NativeValidationResponse>(std.bytes.of_str(text), MAX_CONTRACT_SCHEMA_BYTES)?
+}
+
+/// Load a stored contract schema by id through the native service.
+pub fn load_contract_schema_native(schema_id: str) -> str needs { ContractValidationNative } fails { AppError } {
+    validate_contract_schema_id(schema_id)?
+    let buf = [0u8; 8192]
+    let n = ContractValidationNative.load_schema(std.bytes.of_str(schema_id).view_of(), mut buf)
+    if (n < 0i32) {
+        fail AppError.new(
+            .NotFound,
+            "contract_schema_native_missing:${schema_id}",
+            "register_contract_schema",
+        )
+    }
+    native_out_to_str(buf, n)?
+}
