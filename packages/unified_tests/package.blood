@@ -1,0 +1,10 @@
+Package {
+    name: "cosmos.unified_tests"
+    version: "0.2.0"
+    src: "."
+    caps: [.Fs, .Env, .Clock, .Random, .Process]
+    test_caps: [.Fs, .Env, .Clock, .Random, .Process]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}
