@@ -1,0 +1,28 @@
+namespace cosmos.providers
+
+test "bridge locator enforces strict order and rejects cwd binary" {
+    let cwd = resolve_bridge_locator(.Some("./cosmos-mcp-bridge"), .None, .None)
+    assert cwd.source == .RejectedCwd
+    assert cwd.path is .None
+
+    let env_ok = resolve_bridge_locator(.Some("/opt/cosmos/cosmos-mcp-bridge"), .Some("/usr/bin/cosmos-mcp-bridge"), .None)
+    assert env_ok.source == .EnvOverride
+
+    let sib = resolve_bridge_locator(.None, .Some("/opt/bin/cosmos-mcp-bridge"), .Some("/usr/local/bin/cosmos-mcp-bridge"))
+    assert sib.source == .ExeSibling
+
+    let reg = new_live_ready_registry()
+    assert reg.can_unlink("s1")
+    reg.mark_live("s1")
+    assert !reg.can_unlink("s1")
+    reg.release("s1")
+    assert reg.can_unlink("s1")
+}
+
+test "local model endpoint guard allows loopback only" {
+    assert is_loopback_endpoint("http://127.0.0.1:11434")
+    assert is_loopback_endpoint("http://localhost:8080/v1")
+    assert is_loopback_endpoint("http://[::1]:11434")
+    assert !is_loopback_endpoint("http://169.254.169.254/latest/meta-data")
+    assert !is_loopback_endpoint("https://evil.example/v1")
+}

@@ -1,0 +1,19 @@
+namespace cosmos.mcp.evidence
+
+test "rea delivery budget keeps small inline and spills large payloads" {
+    let small = admit_delivery_payload("hello cosmos", "abc123")
+    assert !small.spilled
+    assert small.evidence_ref is .None
+    assert small.inline_payload == "hello cosmos"
+
+    let chunk = "0123456789abcdef"
+    let big = "".clone()
+    for _ in 0..2100 {
+        big.push(chunk)
+    }
+    assert big.len() > INLINE_DELIVERY_BUDGET_BYTES
+    let env = admit_delivery_payload(big, "deadbeef")
+    assert env.spilled
+    assert env.evidence_ref == .Some("ev_deadbeef")
+    assert env.inline_payload.len() <= 260u64
+}

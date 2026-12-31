@@ -1,0 +1,102 @@
+namespace cosmos.providers
+
+pub const BRIDGE_BIN_NAME: str = "cosmos-mcp-bridge"
+pub const MAX_BRIDGE_RESPONSE_BYTES: u64 = 33554432u64
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum BridgeSource {
+    EnvOverride,
+    ExeSibling,
+    SystemPath,
+    RejectedCwd,
+    Missing,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct BridgeResolution {
+    pub source: BridgeSource
+    pub path: Option<str>
+}
+
+fn is_cwd_relative(path: str) -> bool {
+    let p = path.trim()
+    p.starts_with("./") || p.starts_with(".\\") || p == BRIDGE_BIN_NAME
+}
+
+/// Strictly resolve `cosmos-mcp-bridge` order:
+/// 1) `COSMOS_MCP_BRIDGE_BIN` env override
+/// 2) sibling of current executable (`<exeDir>/cosmos-mcp-bridge`)
+/// 3) `PATH` lookup (never CWD or project workspace!)
+pub fn resolve_bridge_locator(
+    env_override: Option<str>,
+    exe_sibling: Option<str>,
+    path_lookup: Option<str>
+) -> BridgeResolution {
+    match env_override {
+        .Some(e) => {
+            let t = e.trim()
+            if (t.len() > 0u64) {
+                if (is_cwd_relative(t)) {
+                    return BridgeResolution { source: .RejectedCwd, path: .None }
+                }
+                return BridgeResolution { source: .EnvOverride, path: .Some(t.clone()) }
+            }
+        },
+        .None => {},
+    }
+    match exe_sibling {
+        .Some(s) => {
+            let t = s.trim()
+            if (t.len() > 0u64 && !is_cwd_relative(t)) {
+                return BridgeResolution { source: .ExeSibling, path: .Some(t.clone()) }
+            }
+        },
+        .None => {},
+    }
+    match path_lookup {
+        .Some(p) => {
+            let t = p.trim()
+            if (t.len() > 0u64) {
+                if (is_cwd_relative(t)) {
+                    return BridgeResolution { source: .RejectedCwd, path: .None }
+                }
+                return BridgeResolution { source: .SystemPath, path: .Some(t.clone()) }
+            }
+        },
+        .None => {},
+    }
+    BridgeResolution { source: .Missing, path: .None }
+}
+
+/// Tracks active `MCP_READY_FILE` paths so config rebuilds never unlink live markers.
+pub struct LiveReadyRegistry {
+    pub active_sessions: Vec<str> = []
+}
+
+pub fn new_live_ready_registry() -> LiveReadyRegistry {
+    LiveReadyRegistry { active_sessions: [] }
+}
+
+pub fn LiveReadyRegistry.mark_live(mut r: LiveReadyRegistry, session_id: str) {
+    for i in 0..r.active_sessions.len() {
+        if (r.active_sessions[i] == session_id) { return }
+    }
+    r.active_sessions.push(session_id.clone())
+}
+
+pub fn LiveReadyRegistry.can_unlink(r: LiveReadyRegistry, session_id: str) -> bool {
+    for i in 0..r.active_sessions.len() {
+        if (r.active_sessions[i] == session_id) { return false }
+    }
+    true
+}
+
+pub fn LiveReadyRegistry.release(mut r: LiveReadyRegistry, session_id: str) {
+    let kept: Vec<str> = []
+    for i in 0..r.active_sessions.len() {
+        if (r.active_sessions[i] != session_id) {
+            kept.push(r.active_sessions[i].clone())
+        }
+    }
+    r.active_sessions = kept
+}
