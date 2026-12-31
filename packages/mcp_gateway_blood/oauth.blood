@@ -1,0 +1,27 @@
+namespace cosmos.mcp_gateway_blood
+
+/// MCP OAuth — OAuth configuration for MCP server authentication.
+@derive(Eq, Show, std.Json)
+pub struct McpOauth {
+    pub provider: str
+    pub client_id: str
+    pub client_secret: str
+    pub redirect_uri: str
+    pub scopes: Vec<str>
+    pub is_configured: bool
+}
+
+pub fn mcp_oauth() -> McpOauth {
+    McpOauth {
+        provider: "".clone(),
+        client_id: "".clone(),
+        client_secret: "".clone(),
+        redirect_uri: "".clone(),
+        scopes: [],
+        is_configured: false,
+    }
+}
+
+pub fn mcp_oauth_description() -> str {
+    "MCP OAuth: OAuth configuration for MCP server authentication with provider and scopes."
+}

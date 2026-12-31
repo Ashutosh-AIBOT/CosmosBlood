@@ -1,0 +1,27 @@
+namespace cosmos.desktop_blood
+
+/// Desktop sidecar — Background sidecar process for desktop integration.
+@derive(Eq, Show, std.Json)
+pub struct DesktopSidecar {
+    pub id: str
+    pub name: str
+    pub binary_path: str
+    pub is_running: bool
+    pub pid: u64
+    pub last_health_check_ms: u64
+}
+
+pub fn desktop_sidecar() -> DesktopSidecar {
+    DesktopSidecar {
+        id: "".clone(),
+        name: "cosmos-sidecar".clone(),
+        binary_path: "/usr/local/bin/cosmos-sidecar".clone(),
+        is_running: false,
+        pid: 0u64,
+        last_health_check_ms: 0u64,
+    }
+}
+
+pub fn desktop_sidecar_description() -> str {
+    "Desktop sidecar: Background sidecar process for desktop integration with health monitoring."
+}
