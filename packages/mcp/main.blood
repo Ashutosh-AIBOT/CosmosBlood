@@ -1,0 +1,6 @@
+namespace cosmos.mcp
+
+/// Minimal standalone entrypoint so the MCP package can be built and run directly.
+pub fn main() -> u8 {
+    0u8
+}
