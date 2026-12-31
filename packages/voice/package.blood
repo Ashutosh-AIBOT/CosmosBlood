@@ -2,7 +2,11 @@ Package {
     name: "cosmos.voice"
     version: "0.1.0"
     src: "."
-    caps: []
+    caps: [.Process]
+    test_caps: [.Fs, .Env, .Process]
+    ffi: Ffi {
+        symbols: ["cosmos_tts_synthesize", "cosmos_tts_available"]
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
     ]
