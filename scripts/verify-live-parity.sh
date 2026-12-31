@@ -119,6 +119,9 @@ run_step "static: check-secrets" node scripts/check-secrets.mjs
 run_step "static: check-blood-safety" node scripts/check-blood-safety.mjs
 run_step "static: check-brand-leaks" node scripts/check-brand-leaks.mjs
 run_step "static: check-tokens" node scripts/check-tokens.mjs
+if [ -f "scripts/keys/registry.json" ]; then
+  run_step "static: check-key-expiration" node scripts/check-key-expiration.mjs --root "$REPO_ROOT"
+fi
 run_blood_check
 
 printf '\n== Summary ==\n'
