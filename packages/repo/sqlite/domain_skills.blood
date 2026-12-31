@@ -1,0 +1,103 @@
+namespace cosmos.repo.sqlite
+
+@derive(Eq, Show, std.Json)
+pub struct SkillRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub promoted_layer: str
+    pub verified_runs: u64
+    pub updated_at_ms: u64
+}
+
+pub fn upsert_skill_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str,
+    id: str,
+    cue: str,
+    lesson: str,
+    evidence: str,
+    promoted_layer: str,
+    verified_runs: u64,
+    now_ms: u64
+) -> i32 needs { SqliteDomainNative } {
+    let err_code = try {
+        scoped_tenant_key(auth, target_tenant)?;
+        let tenant_b = std.bytes.of_str(target_tenant)
+        let scope_b = std.bytes.of_str(scope_id)
+        let id_b = std.bytes.of_str(id)
+        let cue_b = std.bytes.of_str(cue)
+        let lesson_b = std.bytes.of_str(lesson)
+        let evidence_b = std.bytes.of_str(evidence)
+        let layer_b = std.bytes.of_str(promoted_layer)
+        let rc = SqliteDomainNative.domain_upsert_skill(
+            db.handle,
+            tenant_b.view_of(),
+            scope_b.view_of(),
+            id_b.view_of(),
+            cue_b.view_of(),
+            lesson_b.view_of(),
+            evidence_b.view_of(),
+            layer_b.view_of(),
+            verified_runs.to_i64(),
+            now_ms.to_i64()
+        )
+        if (rc != 0) {
+            fail cosmos.repo.RepoError.Driver { detail: "upsert skill failed (rc=${rc})" }
+        }
+        0i32
+    } catch {
+        cosmos.repo.RepoError.Forbidden { .. } => 1i32
+        cosmos.repo.RepoError.Conflict { .. } => 2i32
+        cosmos.repo.RepoError.Driver { .. } => 3i32
+        cosmos.repo.RepoError.ConstraintViolation { .. } => 4i32
+        cosmos.repo.RepoError.NotFound { .. } => 5i32
+    };
+    err_code
+}
+
+pub fn list_skills_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str
+) -> (Vec<SkillRecord>, i32) needs { SqliteDomainNative } {
+    let result = try {
+        scoped_tenant_key(auth, target_tenant)?;
+        let tenant_b = std.bytes.of_str(target_tenant)
+        let scope_b = std.bytes.of_str(scope_id)
+        let buf = [0u8; 65536]
+        let written = SqliteDomainNative.domain_list_skills(
+            db.handle,
+            tenant_b.view_of(),
+            scope_b.view_of(),
+            mut buf
+        )
+        if (written < 0i64) {
+            fail cosmos.repo.RepoError.Driver { detail: "list skills failed" }
+        }
+        let n = written.to_u64()
+        let out = std.bytes.Bytes.with_capacity(n)
+        for i in 0..n { out.push_byte(buf[i]) }
+        let json = std.text.from_utf8_lossy(out.view_of())
+        if (json.trim().is_empty() || json == "[]") {
+            ( [], 0i32 )
+        } else {
+            let parsed: Vec<SkillRecord> = cosmos.contracts.decode_bounded_json(std.bytes.of_str(json), cosmos.contracts.DEFAULT_MAX_JSON_BYTES)?;
+            (parsed, 0i32)
+        }
+    } catch {
+        cosmos.repo.RepoError.Forbidden { .. } => ( [], 1i32 )
+        cosmos.repo.RepoError.Conflict { .. } => ( [], 2i32 )
+        cosmos.repo.RepoError.Driver { .. } => ( [], 3i32 )
+        cosmos.repo.RepoError.ConstraintViolation { .. } => ( [], 4i32 )
+        cosmos.repo.RepoError.NotFound { .. } => ( [], 5i32 )
+        cosmos.contracts.AppError { .. } => ( [], 6i32 )
+    };
+    result
+}

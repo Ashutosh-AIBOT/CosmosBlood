@@ -1,0 +1,101 @@
+namespace cosmos.repo.sqlite
+
+@derive(Eq, Show, std.Json)
+pub struct CostEntry {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub owner_user_id: str
+    pub provider: str
+    pub model_id: str
+    pub billing: str
+    pub total_cost_microusd: u64
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CostTotals {
+    pub metered_api_microusd: u64
+    pub shadow_subscription_microusd: u64
+}
+
+pub fn append_cost_entry_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str,
+    id: str,
+    owner_user_id: str,
+    provider: str,
+    model_id: str,
+    billing: str,
+    total_cost_microusd: u64,
+    created_at_ms: u64
+) -> () needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    if (total_cost_microusd > 9223372036854775807u64) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "total_cost_microusd exceeds i64 range" }
+    }
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let id_b = std.bytes.of_str(id)
+    let owner_b = std.bytes.of_str(owner_user_id)
+    let provider_b = std.bytes.of_str(provider)
+    let model_b = std.bytes.of_str(model_id)
+    let billing_b = std.bytes.of_str(billing)
+    let rc = SqliteDomainNative.domain_append_cost_entry(
+        db.handle,
+        id_b.view_of(),
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        owner_b.view_of(),
+        provider_b.view_of(),
+        model_b.view_of(),
+        billing_b.view_of(),
+        total_cost_microusd.to_i64(),
+        created_at_ms.to_i64()
+    )
+    if (rc == 1) {
+        fail cosmos.repo.RepoError.Conflict { expected_rev: 0, actual_rev: 1 }
+    }
+    if (rc == 2) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "negative cost rejected" }
+    }
+    if (rc != 0) {
+        fail cosmos.repo.RepoError.Driver { detail: "append cost entry failed (rc=${rc})" }
+    }
+}
+
+pub fn sum_cost_totals_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str
+) -> CostTotals needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let buf = [0u8; 4096]
+    let written = SqliteDomainNative.domain_sum_costs(
+        db.handle,
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        mut buf
+    )
+    if (written < 0i64) {
+        fail cosmos.repo.RepoError.Driver { detail: "sum costs failed" }
+    }
+    let n = written.to_u64()
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(buf[i]) }
+    let json = std.text.from_utf8_lossy(out.view_of())
+    if (json.trim().is_empty() || json == "{}") {
+        return CostTotals { metered_api_microusd: 0u64, shadow_subscription_microusd: 0u64 }
+    }
+    let parsed: CostTotals = try {
+        cosmos.contracts.decode_bounded_json(std.bytes.of_str(json), cosmos.contracts.DEFAULT_MAX_JSON_BYTES)?
+    } catch {
+        cosmos.contracts.AppError { .. } => fail cosmos.repo.RepoError.Driver { detail: "json decode failed" }
+    }
+    parsed
+}
