@@ -1,0 +1,16 @@
+namespace cosmos.security
+
+test "vault meta enforces secret name masking rotation and scope isolation" {
+    assert is_valid_secret_name("OPENAI_API_KEY")
+    assert !is_valid_secret_name("bad-name")
+    assert mask_secret_hint("abcd") == "••••"
+    assert mask_secret_hint("1234567890") == "••••7890"
+    assert can_rotate_key_version(1u32, 2u32)
+    assert !can_rotate_key_version(2u32, 2u32)
+
+    let v = new_vault_meta_index()
+    assert v.put("l8", "GITHUB_TOKEN", mask_secret_hint("abcdefghijkl"), 100u64)
+    assert !v.put("l8", "invalid key!", "••••", 100u64)
+    assert v.list_for_scope("l8").len() == 1u64
+    assert v.list_for_scope("l9").len() == 0u64
+}

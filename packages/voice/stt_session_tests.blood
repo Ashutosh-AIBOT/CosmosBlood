@@ -1,0 +1,11 @@
+namespace cosmos.voice
+
+test "stt session validates transitions and download percentage clamp" {
+    assert clamp_download_pct(150u32) == 100u32
+    assert stt_transition_valid(.Idle, .Downloading)
+    assert stt_transition_valid(.Downloading, .Ready)
+    assert stt_transition_valid(.Ready, .Listening)
+    assert stt_transition_valid(.Listening, .Transcribing)
+    assert !stt_transition_valid(.Idle, .Transcribing)
+    assert stt_transition_valid(.Listening, .Stopped)
+}

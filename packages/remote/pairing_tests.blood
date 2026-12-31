@@ -1,0 +1,13 @@
+namespace cosmos.remote
+
+test "pairing registry enforces 10-min ttl single revoke and revoke all" {
+    let reg = new_pairing_registry()
+    reg.register("d1", "Phone", 1000u64)
+    reg.register("d2", "Tablet", 1000u64)
+    assert reg.is_authorized("d1", 5000u64)
+    assert !reg.is_authorized("d1", 700000u64)
+    assert reg.revoke("d1")
+    assert !reg.is_authorized("d1", 5000u64)
+    assert reg.revoke_all() == 1u32
+    assert !reg.is_authorized("d2", 5000u64)
+}

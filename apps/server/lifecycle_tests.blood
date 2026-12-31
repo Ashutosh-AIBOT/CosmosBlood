@@ -1,0 +1,10 @@
+namespace cosmos.server
+
+test "server lifecycle gates admission and finishes drain cleanly" {
+    assert accepts_new_requests(.Ready)
+    assert !accepts_new_requests(.Draining)
+    assert !accepts_new_requests(.Stopped)
+    assert can_finish_drain(0u32, 100u64, 5000u64)
+    assert !can_finish_drain(3u32, 100u64, 5000u64)
+    assert can_finish_drain(3u32, 5000u64, 5000u64)
+}
