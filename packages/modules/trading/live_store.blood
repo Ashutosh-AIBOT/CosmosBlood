@@ -1,0 +1,199 @@
+namespace cosmos.modules.trading
+
+pub const TRADING_FILE_MODE: u32 = 384u32
+pub const MAX_TRADING_BYTES: u64 = 524288u64
+pub const MAX_ORDERS: u64 = 10000u64
+
+@derive(Eq, Show, std.Json)
+pub struct TradingConfig {
+    pub scope_id: str
+    pub mode: TradingMode = .Paper
+    pub paper_mode_enabled: bool = true
+    pub risk_caps: RiskCaps
+    pub updated_at_ms: u64 = 0
+}
+
+@derive(Eq, Show, std.Json)
+pub struct TradeOrderRecord {
+    pub id: str
+    pub scope_id: str
+    pub symbol: str
+    pub order_usd_cents: i64
+    pub mode_used: TradingMode
+    pub outcome: ComplianceOutcome
+    pub executed_at_ms: u64
+}
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+fn trading_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/trading/${scope_id.trim()}"
+}
+
+fn config_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${trading_dir(state_root, scope_id)?}/config.json"
+}
+
+fn orders_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${trading_dir(state_root, scope_id)?}/orders.jsonl"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "trading_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "trading_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_TRADING_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn trim_torn_tail(raw: str) -> str {
+    if (raw.is_empty()) { return "" }
+    let n = raw.len()
+    if (raw.byte(n - 1u64) == 10u8) { return raw.clone() }
+    let last_nl: i64 = -1i64
+    for i in 0..n { if (raw.byte(i) == 10u8) { last_nl = i.to_i64() } }
+    if (last_nl < 0i64) { return raw.clone() }
+    raw[0..((last_nl + 1i64).to_u64())].clone()
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, TRADING_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "trading_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "trading_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+}
+
+/// Default config is paper-mode: live execution is off unless explicitly opted in.
+pub fn default_trading_config(scope_id: str, caps: RiskCaps) -> TradingConfig {
+    TradingConfig { scope_id: scope_id.trim(), mode: .Paper, paper_mode_enabled: true, risk_caps: caps.clone(), updated_at_ms: 0u64 }
+}
+
+/// Atomically persist scoped TradingConfig.
+pub fn save_trading_config(
+    state_root: str,
+    scope_id: str,
+    config: TradingConfig,
+) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_required", "provide_scope")
+    }
+    let dir = trading_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = config_path(state_root, scope_id)?
+    let payload = std.json.encode<TradingConfig>(config)
+    if (payload.len() > MAX_TRADING_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "trading_config_cap_exceeded", "reduce_config")
+    }
+    write_atomic(path, payload)?
+}
+
+/// Load scoped TradingConfig, refusing cross-scope access. Defaults to paper mode when absent.
+pub fn load_trading_config(state_root: str, scope_id: str) -> Option<TradingConfig> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = config_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return .None }
+    let parsed = try { std.json.decode<TradingConfig>(raw)? } catch { std.json.Bad { .. } => return .None }
+    .Some(parsed)
+}
+
+/// Hard safety gate: refuse live-order execution unless explicit opt-in flag is set and the
+/// scope is not paper-mode locked.
+pub fn evaluate_live_execution(
+    config: TradingConfig,
+    live_opt_in: bool,
+) -> ComplianceOutcome {
+    if (config.paper_mode_enabled || config.mode == .Paper || config.mode == .Research) {
+        return .Approved
+    }
+    // LiveGated: only allowed with explicit opt-in and paper mode disabled.
+    if (!live_opt_in) {
+        return .InvalidAmount  // reused as "not opted in" refusal signal
+    }
+    if (config.mode != .LiveGated) {
+        return .InvalidAmount
+    }
+    .Approved
+}
+
+/// Record a trade order, bounded by cap.
+pub fn record_trade_order(
+    state_root: str,
+    scope_id: str,
+    order: TradeOrderRecord,
+) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (scope_id.trim().is_empty() || order.id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_and_order_required", "provide_scope_and_order_id")
+    }
+    let dir = trading_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = orders_path(state_root, scope_id)?
+    let existing = trim_torn_tail(read_bounded(path)?)
+    let orders: Vec<TradeOrderRecord> = if (existing.is_empty()) { [] } else {
+        let decoded = try { std.json.decode<Vec<TradeOrderRecord>>(existing)? } catch { std.json.Bad { .. } => [] }
+        decoded
+    }
+    if (orders.len() >= MAX_ORDERS) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "trading_orders_cap_exceeded", "archive_orders")
+    }
+    orders.push(order.clone())
+    let payload = std.json.encode<Vec<TradeOrderRecord>>(orders)
+    if (payload.len() > MAX_TRADING_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "trading_orders_cap_exceeded", "archive_orders")
+    }
+    write_atomic(path, payload)?
+}
+
+/// List trade orders for a scope, refusing cross-scope access.
+pub fn list_trade_orders(state_root: str, scope_id: str) -> Vec<TradeOrderRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = orders_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return [] }
+    let orders = try { std.json.decode<Vec<TradeOrderRecord>>(raw)? } catch { std.json.Bad { .. } => [] }
+    orders
+}

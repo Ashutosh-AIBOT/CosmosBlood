@@ -1,0 +1,160 @@
+namespace cosmos.modules.automated
+
+pub const AUTOMATED_FILE_MODE: u32 = 384u32
+pub const MAX_AUTOMATED_BYTES: u64 = 524288u64
+pub const MAX_RUNS: u64 = 1000u64
+
+@derive(Eq, Show, std.Json)
+pub struct AutomatedRunRecord {
+    pub id: str
+    pub scope_id: str
+    pub agent_mode: AutomatedAgentMode
+    pub status: StepDecision
+    pub started_at_ms: u64
+    pub ended_at_ms: Option<u64>
+}
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+fn automated_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/automated/${scope_id.trim()}"
+}
+
+fn state_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${automated_dir(state_root, scope_id)?}/state.json"
+}
+
+fn runs_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${automated_dir(state_root, scope_id)?}/runs.jsonl"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "automated_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "automated_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_AUTOMATED_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn trim_torn_tail(raw: str) -> str {
+    if (raw.is_empty()) { return "" }
+    let n = raw.len()
+    if (raw.byte(n - 1u64) == 10u8) { return raw.clone() }
+    let last_nl: i64 = -1i64
+    for i in 0..n { if (raw.byte(i) == 10u8) { last_nl = i.to_i64() } }
+    if (last_nl < 0i64) { return raw.clone() }
+    raw[0..((last_nl + 1i64).to_u64())].clone()
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, AUTOMATED_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "automated_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "automated_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+}
+
+/// Atomically persist the scoped AutomatedState.
+pub fn save_automated_state(state_root: str, scope_id: str, state: AutomatedState) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_required", "provide_scope")
+    }
+    let dir = automated_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = state_path(state_root, scope_id)?
+    let payload = std.json.encode<AutomatedState>(state)
+    if (payload.len() > MAX_AUTOMATED_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "automated_state_cap_exceeded", "reduce_state")
+    }
+    write_atomic(path, payload)?
+}
+
+/// Load scoped AutomatedState, refusing cross-scope access.
+pub fn load_automated_state(state_root: str, scope_id: str) -> Option<AutomatedState> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = state_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return .None }
+    let parsed = try { std.json.decode<AutomatedState>(raw)? } catch { std.json.Bad { .. } => return .None }
+    .Some(parsed)
+}
+
+/// Append an automated run record with a bounded cap.
+pub fn record_automated_run(
+    state_root: str,
+    scope_id: str,
+    run: AutomatedRunRecord,
+) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (scope_id.trim().is_empty() || run.id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_and_run_required", "provide_scope_and_run_id")
+    }
+    let dir = automated_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = runs_path(state_root, scope_id)?
+    let existing = trim_torn_tail(read_bounded(path)?)
+    let runs: Vec<AutomatedRunRecord> = if (existing.is_empty()) { [] } else {
+        try { std.json.decode<Vec<AutomatedRunRecord>>(existing)? } catch { std.json.Bad { .. } => [] }
+    }
+    if (runs.len() >= MAX_RUNS) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "automated_runs_cap_exceeded", "archive_runs")
+    }
+    runs.push(run.clone())
+    let payload = std.json.encode<Vec<AutomatedRunRecord>>(runs)
+    if (payload.len() > MAX_AUTOMATED_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "automated_runs_cap_exceeded", "archive_runs")
+    }
+    write_atomic(path, payload)?
+}
+
+/// List automated runs for a scope, refusing cross-scope access.
+pub fn list_automated_runs(state_root: str, scope_id: str) -> Vec<AutomatedRunRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = runs_path(state_root, scope_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return [] }
+    let runs = try { std.json.decode<Vec<AutomatedRunRecord>>(raw)? } catch { std.json.Bad { .. } => [] }
+    runs
+}

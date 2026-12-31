@@ -1,0 +1,172 @@
+namespace cosmos.modules.teams
+
+pub const INVITE_PREFIX_LEN: u64 = 8u64
+
+@derive(Eq, Show, std.Json)
+pub struct InviteRecord {
+    pub id: str
+    pub team_id: str
+    pub invitee_user_id: str
+    pub role: TeamRole
+    pub token_prefix: str
+    pub token_digest: str
+    pub expires_at_ms: u64
+    pub status: InviteStatus
+    pub consumed_at_ms: Option<u64>
+}
+
+fn invites_path(state_root: str, scope_id: str, team_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${teams_dir(state_root, scope_id)?}/invites_${team_id.trim()}.jsonl"
+}
+
+fn find_invite(invites: Vec<InviteRecord>, invite_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < invites.len()) {
+        if (invites[i].id == invite_id) { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+/// Issue an invite. Stores only token prefix + digest, never the raw token.
+pub fn issue_invite(
+    state_root: str,
+    tenant_id: str,
+    scope_id: str,
+    team_id: str,
+    invite_id: str,
+    invitee_user_id: str,
+    role: TeamRole,
+    raw_token: str,
+    expires_at_ms: u64,
+    actor_user_id: str,
+    now_ms: u64,
+) -> InviteRecord needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (tenant_id.trim().is_empty() || scope_id.trim().is_empty() || invitee_user_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "identity_required", "provide_scope_and_invitee")
+    }
+    if (raw_token.len() < INVITE_PREFIX_LEN) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "token_too_short", "use_longer_invite_token")
+    }
+    let path = team_path(state_root, scope_id, team_id)?
+    let texisting = trim_torn_tail(read_bounded(path)?)
+    let teams = try { std.json.decode<Vec<TeamRecord>>(texisting)? } catch { std.json.Bad { .. } => [] }
+    match (find_team(teams, team_id)) {
+        .Some(tix) => {
+            let t = teams[tix].clone()
+            if (t.tenant_id != tenant_id.trim() || t.scope_id != scope_id.trim()) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "cross_tenant_team_access", "use_authorized_team")
+            }
+            match (find_member(t.members, actor_user_id.trim())) {
+                .None => { fail cosmos.contracts.AppError.new(.Forbidden, "actor_not_member", "join_team_first") },
+                .Some(actor_ix) => {
+                    let actor_role = t.members[actor_ix].role
+                    if (!is_admin_or_owner(actor_role)) {
+                        fail cosmos.contracts.AppError.new(.Forbidden, "insufficient_role_to_invite", "request_admin_approval")
+                    }
+                    if (role == .Owner && actor_role != .Owner) {
+                        fail cosmos.contracts.AppError.new(.Forbidden, "only_owner_can_promote_owner", "contact_owner")
+                    }
+                    let ipath = invites_path(state_root, scope_id, team_id)?
+                    let iexisting = trim_torn_tail(read_bounded(ipath)?)
+                    let invites: Vec<InviteRecord> = if (iexisting.is_empty()) { [] } else {
+                        try { std.json.decode<Vec<InviteRecord>>(iexisting)? } catch { std.json.Bad { .. } => [] }
+                    }
+                    if (find_invite(invites, invite_id) is .Some(_)) {
+                        fail cosmos.contracts.AppError.new(.Conflict, "invite_already_exists", "use_different_invite_id")
+                    }
+                    let prefix = if (raw_token.len() >= INVITE_PREFIX_LEN) { raw_token[0..INVITE_PREFIX_LEN].clone() } else { raw_token }
+                    let rec = InviteRecord {
+                        id: invite_id.trim(),
+                        team_id: team_id.trim(),
+                        invitee_user_id: invitee_user_id.trim(),
+                        role,
+                        token_prefix: prefix,
+                        token_digest: token_digest(raw_token),
+                        expires_at_ms,
+                        status: .Pending,
+                        consumed_at_ms: .None,
+                    }
+                    let next = invites
+                    next.push(rec.clone())
+                    let payload = std.json.encode<Vec<InviteRecord>>(next)
+                    if (payload.len() > MAX_TEAMS_BYTES) {
+                        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "invite_store_cap_exceeded", "archive_invites")
+                    }
+                    write_atomic(ipath, payload)?
+                    rec
+                },
+            }
+        },
+        .None => { fail cosmos.contracts.AppError.new(.NotFound, "team_not_found", "verify_team_id") }
+    }
+}
+
+/// Redeem a single-use, unexpired invite. Verifies the token digest (never the raw token).
+pub fn redeem_invite(
+    state_root: str,
+    tenant_id: str,
+    scope_id: str,
+    team_id: str,
+    invite_id: str,
+    raw_token: str,
+    user_id: str,
+    now_ms: u64,
+) -> MembershipRecord needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (tenant_id.trim().is_empty() || scope_id.trim().is_empty() || user_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "identity_required", "provide_scope_and_user")
+    }
+    let ipath = invites_path(state_root, scope_id, team_id)?
+    let iexisting = trim_torn_tail(read_bounded(ipath)?)
+    let invites = try { std.json.decode<Vec<InviteRecord>>(iexisting)? } catch { std.json.Bad { .. } => [] }
+    match (find_invite(invites, invite_id)) {
+        .Some(ix) => {
+            let inv = invites[ix].clone()
+            if (inv.team_id != team_id.trim()) { fail cosmos.contracts.AppError.new(.NotFound, "invite_not_found", "verify_invite_id") }
+            if (inv.status != .Pending) { fail cosmos.contracts.AppError.new(.Conflict, "invite_not_pending", "use_fresh_invite") }
+            if (now_ms > inv.expires_at_ms) { fail cosmos.contracts.AppError.new(.Conflict, "invite_expired", "request_new_invite") }
+            if (inv.consumed_at_ms is .Some(_)) { fail cosmos.contracts.AppError.new(.Conflict, "invite_already_consumed", "use_fresh_invite") }
+            if (!digest_eq(token_digest(raw_token), inv.token_digest)) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "invite_token_invalid", "use_valid_token")
+            }
+            let updated_inv = invites
+            updated_inv[ix] = InviteRecord {
+                id: inv.id,
+                team_id: inv.team_id,
+                invitee_user_id: inv.invitee_user_id,
+                role: inv.role,
+                token_prefix: inv.token_prefix,
+                token_digest: inv.token_digest,
+                expires_at_ms: inv.expires_at_ms,
+                status: .Accepted,
+                consumed_at_ms: .Some(now_ms),
+            }
+            let ip = std.json.encode<Vec<InviteRecord>>(updated_inv)
+            if (ip.len() > MAX_TEAMS_BYTES) {
+                fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "invite_store_cap_exceeded", "archive_invites")
+            }
+            write_atomic(ipath, ip)?
+            let tpath = team_path(state_root, scope_id, team_id)?
+            let texisting2 = trim_torn_tail(read_bounded(tpath)?)
+            let teams = try { std.json.decode<Vec<TeamRecord>>(texisting2)? } catch { std.json.Bad { .. } => [] }
+            match (find_team(teams, team_id)) {
+                .Some(tix) => {
+                    let updated_t = teams
+                    let tt = updated_t[tix].clone()
+                    if (find_member(tt.members, user_id.trim()) is .None) {
+                        tt.members.push(MembershipRecord { user_id: user_id.trim(), role: inv.role, joined_at_ms: now_ms })
+                        updated_t[tix] = tt
+                    }
+                    let tp = std.json.encode<Vec<TeamRecord>>(updated_t)
+                    if (tp.len() > MAX_TEAMS_BYTES) {
+                        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "team_store_cap_exceeded", "archive_teams")
+                    }
+                    write_atomic(tpath, tp)?
+                    MembershipRecord { user_id: user_id.trim(), role: inv.role, joined_at_ms: now_ms }
+                },
+                .None => { fail cosmos.contracts.AppError.new(.NotFound, "team_not_found", "verify_team_id") }
+            }
+        },
+        .None => { fail cosmos.contracts.AppError.new(.NotFound, "invite_not_found", "verify_invite_id") }
+    }
+}

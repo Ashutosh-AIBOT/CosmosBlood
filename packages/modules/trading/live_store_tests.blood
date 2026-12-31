@@ -1,0 +1,77 @@
+namespace cosmos.modules.trading
+
+test "trading live store defaults to paper mode and refuses live without opt-in" {
+    let caps = RiskCaps { max_order_usd_cents: 100000u64, max_daily_loss_cents: 50000u64, allowed_symbols: ["BTCUSDT"] }
+    let cfg = default_trading_config("scope-a", caps)
+    assert cfg.mode == .Paper
+    assert cfg.paper_mode_enabled
+    assert cfg.scope_id == "scope-a"
+
+    // paper default approves (no live execution)
+    assert evaluate_live_execution(cfg, false) == .Approved
+
+    // live-gated without explicit opt-in is refused
+    let live_cfg = TradingConfig { scope_id: "scope-a", mode: .LiveGated, paper_mode_enabled: false, risk_caps: caps.clone(), updated_at_ms: 0u64 }
+    assert evaluate_live_execution(live_cfg, false) == .InvalidAmount
+    // explicit opt-in allows live-gated
+    assert evaluate_live_execution(live_cfg, true) == .Approved
+
+    // research mode approves
+    let res_cfg = TradingConfig { scope_id: "scope-a", mode: .Research, paper_mode_enabled: true, risk_caps: caps, updated_at_ms: 0u64 }
+    assert evaluate_live_execution(res_cfg, false) == .Approved
+}
+
+test "trading live store saves and loads scoped config" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-trading-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let caps = RiskCaps { max_order_usd_cents: 100000u64, max_daily_loss_cents: 50000u64, allowed_symbols: ["BTCUSDT", "ETHUSDT"] }
+        let cfg = TradingConfig { scope_id: "scope-a", mode: .Paper, paper_mode_enabled: true, risk_caps: caps, updated_at_ms: 1_700_000_000_000u64 }
+        save_trading_config(root, "scope-a", cfg)?
+        let got = load_trading_config(root, "scope-a")?
+        assert got is .Some(_)
+        let g = match got { .Some(c) => c, .None => { assert false } }
+        assert g.mode == .Paper
+        assert g.paper_mode_enabled
+        assert g.risk_caps.max_order_usd_cents == 100000u64
+        assert g.risk_caps.allowed_symbols.len() == 2u64
+
+        // cross-scope load returns None
+        let other = load_trading_config(root, "scope-b")?
+        assert other is .None
+
+        // absent config returns None
+        let none = load_trading_config(root, "scope-empty")?
+        assert none is .None
+    }
+}
+
+test "trading live store records and lists orders with scope isolation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-trading-orders-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let o1 = TradeOrderRecord {
+            id: "ord-1", scope_id: "scope-a", symbol: "BTCUSDT", order_usd_cents: 5000,
+            mode_used: .Paper, outcome: .Approved, executed_at_ms: now,
+        }
+        let o2 = TradeOrderRecord {
+            id: "ord-2", scope_id: "scope-a", symbol: "ETHUSDT", order_usd_cents: 200000,
+            mode_used: .LiveGated, outcome: .OrderCapExceeded, executed_at_ms: now + 1000u64,
+        }
+        record_trade_order(root, "scope-a", o1)?
+        record_trade_order(root, "scope-a", o2)?
+
+        let orders = list_trade_orders(root, "scope-a")?
+        assert orders.len() == 2u64
+        assert orders[0].id == "ord-1"
+        assert orders[1].id == "ord-2"
+        assert orders[1].outcome == .OrderCapExceeded
+
+        // cross-scope returns empty
+        let other = list_trade_orders(root, "scope-b")?
+        assert other.len() == 0u64
+    }
+}
