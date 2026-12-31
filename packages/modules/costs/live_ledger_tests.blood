@@ -1,0 +1,37 @@
+namespace cosmos.modules.costs
+
+test "live cost ledger appends reads totals and exports safe csv" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ledger-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let e1 = CostEntry {
+            id: "c1", scope_id: "scope-a", project_label: "=SUM(A1:A9)", owner_user_id: "u1",
+            provider: "openai", model_id: "gpt", total_cost_microusd: 1500i64,
+            source: .Provider, billing: .ApiKey,
+        }
+        let e2 = CostEntry {
+            id: "c2", scope_id: "scope-a", project_label: "private", owner_user_id: "u1",
+            provider: "local", model_id: "m", total_cost_microusd: 250i64,
+            source: .Estimated, billing: .Subscription,
+        }
+        append_cost_entry(root, "scope-a", e1.clone())?
+        append_cost_entry(root, "scope-a", e2.clone())?
+
+        let items = read_cost_entries(root, "scope-a", "scope-a")?
+        assert items.len() == 2
+        let totals = ledger_totals(root, "scope-a")?
+        assert totals.metered_api_microusd == 1500i64
+        assert totals.shadow_subscription_microusd == 250i64
+
+        let csv = export_cost_csv(items)
+        assert csv.contains("'=SUM(A1:A9)")
+        assert csv.contains("total_cost_microusd")
+
+        let denied = match (try { read_cost_entries(root, "scope-b", "scope-a")? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}

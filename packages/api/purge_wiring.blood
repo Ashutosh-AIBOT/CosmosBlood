@@ -98,10 +98,11 @@ pub fn switch_scope_with_purge(
 ) -> (ScopeRuntimeState, cosmos.identity.SwitchScopeResult, cosmos.identity.PurgeReport)
     fails { cosmos.contracts.AppError }
 {
-    let switch = cosmos.identity.authorize_scope_switch(auth.clone(), runtime.world_epoch, body)?
+    let auth_ctx = auth
+    let switch = cosmos.identity.authorize_scope_switch(auth_ctx, runtime.world_epoch, body)?
     // Commit epoch bump first (stale old-epoch requests now conflict).
     let runtime2 = runtime.bump_epoch()
-    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id, runtime2.world_epoch)
+    let target = build_scope_switch_target(auth_ctx, auth_ctx.active_scope_id, runtime2.world_epoch)
     let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
     (runtime3, switch, report)
 }
@@ -117,10 +118,11 @@ pub fn switch_scope_with_sse_purge(
 ) -> (ScopeRuntimeState, cosmos.identity.SwitchScopeResult, cosmos.identity.PurgeReport, u64)
     fails { cosmos.contracts.AppError }
 {
-    let switch = cosmos.identity.authorize_scope_switch(auth.clone(), runtime.world_epoch, body)?
+    let auth_ctx = auth
+    let switch = cosmos.identity.authorize_scope_switch(auth_ctx, runtime.world_epoch, body)?
     let runtime2 = runtime.bump_epoch()
-    let target = build_scope_switch_target(auth.clone(), auth.active_scope_id, runtime2.world_epoch)
-    let closed = hub.close_scope_streams(auth.tenant_id, auth.session_id, auth.active_scope_id)
+    let target = build_scope_switch_target(auth_ctx, auth_ctx.active_scope_id, runtime2.world_epoch)
+    let closed = hub.close_scope_streams(auth_ctx.tenant_id, auth_ctx.session_id, auth_ctx.active_scope_id)
     let sse = cosmos.identity.PurgeReaperResult.ok(closed)
     let (runtime3, report) = execute_runtime_purge(runtime2, target, sse, browser, cache)?
     (runtime3, switch, report, closed)

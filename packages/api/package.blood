@@ -2,12 +2,12 @@ Package {
     name: "cosmos.api"
     version: "0.1.0"
     src: "."
-    caps: [.Clock, .Fs, .Net, .Random, .Scheduler]
+    caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Env]
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock] }
         Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
         Dep { name: "cosmos.identity", caps: [.Clock] }
-        Dep { name: "cosmos.modules", caps: [.Clock, .Random] }
+        Dep { name: "cosmos.modules", caps: [.Clock, .Random, .Fs, .Env] }
     ]
 }
