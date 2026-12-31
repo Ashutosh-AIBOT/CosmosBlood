@@ -70,9 +70,11 @@ test "discover_tools paginates with limit offset and query" {
 
     // query filter: only fs tools
     let cat3 = spill_sample_catalog()
-    let (listed3, _cat4) = handle_tools_list(
+    let queue3 = cosmos.mcp.approval.new_approval_queue()
+    let (listed3, _cat4, _q4) = handle_tools_list(
         3u64,
         move cat3,
+        move queue3,
         "sess-1",
         cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("fs"), category: .None, offset: 0u64, limit: 20u64, load: false },
     )

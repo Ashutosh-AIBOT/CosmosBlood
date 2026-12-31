@@ -1,4 +1,4 @@
-namespace cosmos.mcp.stdio
+     namespace cosmos.mcp.stdio
 
 fn sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
     let cat = cosmos.mcp.catalog.new_progressive_catalog()
@@ -84,6 +84,14 @@ test "tools call blocks unloaded tool" {
 
 test "approval flow: destructive call enqueues pending, decide executes it" {
     let (cat, approvals, queue) = sample_state()
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "dangerous_write",
+        category: "fs",
+        description: "Write file",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    let _ = cat.register_tool(hot)
 
     let (listed, cat2, _q2) = handle_tools_list(
         4u64,
@@ -104,8 +112,9 @@ test "approval flow: destructive call enqueues pending, decide executes it" {
         McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
     )
     assert pending.ok
-    assert pending.result_json.unwrap_or("").contains("pending_approval")
-    assert pending.result_json.unwrap_or("").contains(aid)
+    let body_str = pending.result_json.clone().unwrap_or("")
+    assert body_str.contains("pending_approval")
+    assert body_str.contains(aid)
 
     let (status, q3) = handle_mcp_status(6u64, move q2, "sess-1")
     assert status.ok
