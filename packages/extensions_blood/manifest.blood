@@ -1,0 +1,27 @@
+namespace cosmos.extensions_blood
+
+/// Extension manifest — Extension definition and metadata.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionManifest {
+    pub id: str
+    pub name: str
+    pub version: str
+    pub description: str
+    pub permissions: Vec<str>
+    pub entry_point: str
+}
+
+pub fn extension_manifest() -> ExtensionManifest {
+    ExtensionManifest {
+        id: "".clone(),
+        name: "".clone(),
+        version: "0.1.0".clone(),
+        description: "".clone(),
+        permissions: [],
+        entry_point: "index.blood".clone(),
+    }
+}
+
+pub fn extension_manifest_description() -> str {
+    "Extension manifest: Extension definition and metadata."
+}

@@ -1,0 +1,19 @@
+namespace cosmos.browser.reports
+
+/// Report Centre — Journal and activity reports.
+@derive(Eq, Show, std.Json)
+pub struct ReportCentre {
+    pub journal_entries: Vec<str>
+    pub total_entries: u64
+}
+
+pub fn report_centre() -> ReportCentre {
+    ReportCentre {
+        journal_entries: [],
+        total_entries: 0u64,
+    }
+}
+
+pub fn report_centre_description() -> str {
+    "Report Centre: Journal and activity reports for browser usage."
+}

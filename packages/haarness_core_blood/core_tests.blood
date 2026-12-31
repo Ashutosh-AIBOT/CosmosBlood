@@ -1,0 +1,54 @@
+namespace cosmos.haarness_core_blood
+
+test "core_module has correct defaults" {
+    let m = core_module()
+    assert m.id == "haarness-core"
+    assert m.name == "Haarness Core"
+    assert m.version == "0.2.0"
+    assert m.is_enabled == true
+    assert m.dependencies.len() == 1u64
+    assert core_module_description() == "Core module: Core haarness module definition."
+}
+
+test "core_config has correct defaults" {
+    let c = core_config()
+    assert c.id == ""
+    assert c.key == ""
+    assert c.value == ""
+    assert c.is_encrypted == false
+    assert core_config_description() == "Core config: Haarness core configuration."
+}
+
+test "core_event has correct defaults" {
+    let e = core_event()
+    assert e.id == ""
+    assert e.event_type == ""
+    assert e.payload == ""
+    assert e.timestamp_ms == 0u64
+    assert e.source == ""
+    assert core_event_description() == "Core event: Haarness core event definition."
+}
+
+test "core_registry has correct defaults" {
+    let r = core_registry()
+    assert r.modules.len() == 1u64
+    assert r.configs.len() == 0u64
+    assert r.events.len() == 0u64
+    assert r.total_modules == 1u64
+    assert core_registry_description() == "Core registry: Combined modules, configs, and events."
+}
+
+test "register_module adds module and increments count" {
+    let reg = core_registry()
+    let module = CoreModule {
+        id: "haarness-server".clone(),
+        name: "Haarness Server".clone(),
+        version: "0.2.0".clone(),
+        is_enabled: true,
+        dependencies: ["haarness-core".clone()],
+    }
+    let reg2 = register_module(reg, module)
+    assert reg2.modules.len() == 2u64
+    assert reg2.total_modules == 2u64
+    assert reg2.modules[1].name == "Haarness Server"
+}

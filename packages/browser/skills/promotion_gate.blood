@@ -1,0 +1,31 @@
+namespace cosmos.browser.skills
+
+/// Skills promotion gate — 5-gate for skill promotion.
+@derive(Eq, Show, std.Json)
+pub struct PromotionGate {
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub trajectory_closed: bool
+    pub fell_back: bool
+    pub verified_runs: u32
+}
+
+pub fn promotion_gate() -> PromotionGate {
+    PromotionGate {
+        cue: "".clone(),
+        lesson: "".clone(),
+        evidence: "".clone(),
+        trajectory_closed: false,
+        fell_back: false,
+        verified_runs: 0u32,
+    }
+}
+
+pub fn can_promote(gate: PromotionGate) -> bool {
+    gate.trajectory_closed && !gate.fell_back && gate.verified_runs >= 1u32
+}
+
+pub fn promotion_gate_description() -> str {
+    "Skills promotion gate: 5-gate validation for skill promotion."
+}

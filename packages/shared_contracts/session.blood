@@ -1,0 +1,27 @@
+namespace cosmos.shared_contracts
+
+/// Session — Shared session type across repos.
+@derive(Eq, Show, std.Json)
+pub struct Session {
+    pub id: str
+    pub user_id: str
+    pub repo_source: str
+    pub created_at_ms: u64
+    pub expires_at_ms: u64
+    pub is_active: bool
+}
+
+pub fn session() -> Session {
+    Session {
+        id: "".clone(),
+        user_id: "".clone(),
+        repo_source: "".clone(),
+        created_at_ms: 0u64,
+        expires_at_ms: 0u64,
+        is_active: true,
+    }
+}
+
+pub fn session_description() -> str {
+    "Session: Shared session type across repos."
+}

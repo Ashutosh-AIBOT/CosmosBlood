@@ -1,0 +1,25 @@
+namespace cosmos.backend_blood
+
+/// Auth — Authentication configuration and session management.
+@derive(Eq, Show, std.Json)
+pub struct Auth {
+    pub enabled: bool
+    pub provider: str
+    pub session_timeout_ms: u64
+    pub max_failed_attempts: u64
+    pub require_mfa: bool
+}
+
+pub fn auth() -> Auth {
+    Auth {
+        enabled: true,
+        provider: "cosmos".clone(),
+        session_timeout_ms: 3600000u64,
+        max_failed_attempts: 5u64,
+        require_mfa: false,
+    }
+}
+
+pub fn auth_description() -> str {
+    "Auth: Authentication configuration and session management."
+}

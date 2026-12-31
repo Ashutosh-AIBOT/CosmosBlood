@@ -1,0 +1,137 @@
+namespace cosmos.ffi_bindings
+
+test "shared_lib_binding has correct defaults" {
+    let lib = shared_lib_binding()
+    assert lib.id == ""
+    assert lib.lib_name == ""
+    assert lib.lib_path == ""
+    assert lib.repo_source == ""
+    assert lib.is_loaded == false
+    assert lib.load_error == .None
+    assert shared_lib_binding_description() == "Shared lib binding: Cross-repo shared library reference with load state."
+}
+
+test "ffi_symbol has correct defaults" {
+    let sym = ffi_symbol()
+    assert sym.id == ""
+    assert sym.symbol_name == ""
+    assert sym.return_type == "void"
+    assert sym.param_types.len() == 0u64
+    assert sym.lib_id == ""
+    assert sym.is_async == false
+    assert ffi_symbol_description() == "FFI symbol: Exported function symbol from a shared library."
+}
+
+test "foreign_call has correct defaults" {
+    let call = foreign_call()
+    assert call.id == ""
+    assert call.symbol_id == ""
+    assert call.args.len() == 0u64
+    assert call.return_value == .None
+    assert call.status == "pending"
+    assert call.error == .None
+    assert foreign_call_description() == "Foreign call: Cross-repo FFI call invocation with status and error."
+}
+
+test "cross_repo_call has correct defaults" {
+    let call = cross_repo_call()
+    assert call.id == ""
+    assert call.source_repo == ""
+    assert call.target_repo == ""
+    assert call.target_symbol == ""
+    assert call.args_json == ""
+    assert call.result_json == .None
+    assert call.status == "pending"
+    assert call.created_at_ms == 0u64
+    assert call.completed_at_ms == 0u64
+    assert cross_repo_call_description() == "Cross-repo call: Cross-repository function invocation with routing and result."
+}
+
+test "call_status variants" {
+    assert CallStatus.Pending == CallStatus.Pending
+    assert CallStatus.Completed == CallStatus.Completed
+    assert CallStatus.Failed == CallStatus.Failed
+    assert CallStatus.Timeout == CallStatus.Timeout
+    assert call_status_description() == "Call status: Status of a foreign function call."
+}
+
+test "ffi_registry has correct defaults" {
+    let reg = ffi_registry()
+    assert reg.libs.len() == 0u64
+    assert reg.symbols.len() == 0u64
+    assert reg.foreign_calls.len() == 0u64
+    assert reg.cross_repo_calls.len() == 0u64
+    assert reg.total_bindings == 0u64
+    assert ffi_registry_description() == "FFI registry: Combined shared libs, symbols, foreign calls, and cross-repo calls."
+}
+
+test "register_lib adds lib and increments count" {
+    let reg = ffi_registry()
+    let lib = SharedLibBinding {
+        id: "lib-1".clone(),
+        lib_name: "libcosmos.so".clone(),
+        lib_path: "/usr/lib/libcosmos.so".clone(),
+        repo_source: "agentworks".clone(),
+        is_loaded: true,
+        load_error: .None,
+    }
+    let reg2 = register_lib(reg, lib)
+    assert reg2.libs.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.libs[0].lib_name == "libcosmos.so"
+    assert reg2.libs[0].repo_source == "agentworks"
+}
+
+test "register_symbol adds symbol and increments count" {
+    let reg = ffi_registry()
+    let symbol = FfiSymbol {
+        id: "sym-1".clone(),
+        symbol_name: "cosmos_init".clone(),
+        return_type: "int".clone(),
+        param_types: ["str".clone(), "u64".clone()],
+        lib_id: "lib-1".clone(),
+        is_async: false,
+    }
+    let reg2 = register_symbol(reg, symbol)
+    assert reg2.symbols.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.symbols[0].symbol_name == "cosmos_init"
+    assert reg2.symbols[0].param_types.len() == 2u64
+}
+
+test "register_foreign_call adds call and increments count" {
+    let reg = ffi_registry()
+    let call = ForeignCall {
+        id: "call-1".clone(),
+        symbol_id: "sym-1".clone(),
+        args: ["arg1".clone(), "arg2".clone()],
+        return_value: .Some("result".clone()),
+        status: "completed".clone(),
+        error: .None,
+    }
+    let reg2 = register_foreign_call(reg, call)
+    assert reg2.foreign_calls.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.foreign_calls[0].status == "completed"
+    assert reg2.foreign_calls[0].args.len() == 2u64
+}
+
+test "register_cross_repo_call adds call and increments count" {
+    let reg = ffi_registry()
+    let call = CrossRepoCall {
+        id: "xcall-1".clone(),
+        source_repo: "cosmic-browser".clone(),
+        target_repo: "agentworks".clone(),
+        target_symbol: "cosmos_process".clone(),
+        args_json: "{\"input\":42}".clone(),
+        result_json: .Some("{\"output\":84}".clone()),
+        status: "completed".clone(),
+        created_at_ms: 1000u64,
+        completed_at_ms: 1500u64,
+    }
+    let reg2 = register_cross_repo_call(reg, call)
+    assert reg2.cross_repo_calls.len() == 1u64
+    assert reg2.total_bindings == 1u64
+    assert reg2.cross_repo_calls[0].source_repo == "cosmic-browser"
+    assert reg2.cross_repo_calls[0].target_repo == "agentworks"
+}

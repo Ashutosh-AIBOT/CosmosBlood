@@ -1,0 +1,33 @@
+namespace cosmos.browser.toolbox
+
+/// Toolbox tools — Individual tool definitions.
+@derive(Eq, Show, std.Json)
+pub struct ToolboxTool {
+    pub name: str
+    pub description: str
+    pub enabled: bool
+}
+
+pub fn screenshot_tool() -> ToolboxTool {
+    ToolboxTool {
+        name: "screenshot".clone(),
+        description: "Capture browser screenshot.".clone(),
+        enabled: true,
+    }
+}
+
+pub fn inspect_tool() -> ToolboxTool {
+    ToolboxTool {
+        name: "inspect".clone(),
+        description: "Inspect browser DOM elements.".clone(),
+        enabled: true,
+    }
+}
+
+pub fn toolbox_tools() -> Vec<ToolboxTool> {
+    [screenshot_tool(), inspect_tool()]
+}
+
+pub fn toolbox_tools_description() -> str {
+    "Toolbox tools: Individual tool definitions for browser automation."
+}

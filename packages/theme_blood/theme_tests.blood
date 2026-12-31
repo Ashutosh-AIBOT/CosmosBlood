@@ -1,0 +1,23 @@
+namespace cosmos.theme_blood
+
+test "theme has correct defaults" {
+    let t = theme()
+    assert t.id == "cosmos-default"
+    assert t.name == "Cosmos Default"
+    assert t.primary_color == "#3b82f6"
+    assert t.secondary_color == "#64748b"
+    assert t.background_color == "#ffffff"
+    assert t.text_color == "#1e293b"
+    assert t.is_dark == false
+    assert theme_description() == "Theme: Color theme definition with primary, secondary, background, and text colors."
+}
+
+test "design_token has correct defaults" {
+    let t = design_token()
+    assert t.id == ""
+    assert t.name == ""
+    assert t.value == ""
+    assert t.token_type == "color"
+    assert t.category == "base"
+    assert design_token_description() == "Design token: Individual design token value with type and category."
+}

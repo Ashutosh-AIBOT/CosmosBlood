@@ -1,0 +1,22 @@
+namespace cosmos.agent_frontend_blood
+
+/// API client — HTTP API client configuration.
+pub struct ApiClient {
+    pub base_url: str
+    pub timeout_ms: u64
+    pub headers: Vec<(str, str)>
+    pub retries: u64
+}
+
+pub fn api_client() -> ApiClient {
+    ApiClient {
+        base_url: "http://localhost:8080/api".clone(),
+        timeout_ms: 30000u64,
+        headers: [],
+        retries: 3u64,
+    }
+}
+
+pub fn api_client_description() -> str {
+    "API client: HTTP API client configuration with base URL and timeout."
+}

@@ -1,0 +1,27 @@
+namespace cosmos.extensions_blood
+
+/// Extension sandbox — Isolated execution environment for extensions.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionSandbox {
+    pub id: str
+    pub manifest_id: str
+    pub is_active: bool
+    pub memory_limit_mb: u64
+    pub cpu_limit_percent: u64
+    pub allowed_syscalls: Vec<str>
+}
+
+pub fn extension_sandbox() -> ExtensionSandbox {
+    ExtensionSandbox {
+        id: "".clone(),
+        manifest_id: "".clone(),
+        is_active: false,
+        memory_limit_mb: 256u64,
+        cpu_limit_percent: 50u64,
+        allowed_syscalls: ["read".clone(), "write".clone()],
+    }
+}
+
+pub fn extension_sandbox_description() -> str {
+    "Extension sandbox: Isolated execution environment for extensions."
+}

@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Costs settings section.
+@derive(Eq, Show, std.Json)
+pub struct CostsSettings {
+    pub section: str
+    pub daily_budget_usd: f64
+    pub alert_threshold: f64
+}
+
+pub fn costs_settings() -> CostsSettings {
+    CostsSettings {
+        section: "costs".clone(),
+        daily_budget_usd: 0.0,
+        alert_threshold: 0.0,
+    }
+}
+
+pub fn costs_section_id() -> str {
+    "costs".clone()
+}

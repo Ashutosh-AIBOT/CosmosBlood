@@ -1,0 +1,22 @@
+namespace cosmos.mcp_gateway_blood
+
+/// MCP Gateway registry — Combined gateways, servers, and OAuth configurations.
+pub struct McpGatewayRegistry {
+    pub gateways: Vec<Gateway>
+    pub servers: Vec<McpServer>
+    pub oauth_configs: Vec<McpOauth>
+    pub total_gateways: u64
+}
+
+pub fn mcp_gateway_registry() -> McpGatewayRegistry {
+    McpGatewayRegistry {
+        gateways: [],
+        servers: [],
+        oauth_configs: [],
+        total_gateways: 0u64,
+    }
+}
+
+pub fn mcp_gateway_registry_description() -> str {
+    "MCP Gateway registry: Combined gateways, servers, and OAuth configurations."
+}

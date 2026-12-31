@@ -1,0 +1,25 @@
+namespace cosmos.frontend_blood
+
+/// App state — React application state container.
+@derive(Eq, Show, std.Json)
+pub struct AppState {
+    pub mode: str
+    pub is_loading: bool
+    pub user_id: Option<str>
+    pub theme: str
+    pub sidebar_open: bool
+}
+
+pub fn app_state() -> AppState {
+    AppState {
+        mode: "normal".clone(),
+        is_loading: false,
+        user_id: .None,
+        theme: "system".clone(),
+        sidebar_open: true,
+    }
+}
+
+pub fn app_state_description() -> str {
+    "App state: React application state container with mode, loading, user, theme, and sidebar state."
+}

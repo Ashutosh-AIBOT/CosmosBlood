@@ -1,0 +1,21 @@
+namespace cosmos.browser.skills
+
+/// Skills registry — All skill-related components.
+@derive(Eq, Show, std.Json)
+pub struct SkillsRegistry {
+    pub candidates: Vec<SkillCandidate>
+    pub evolutions: Vec<SkillEvolution>
+    pub total_candidates: u64
+}
+
+pub fn skills_registry() -> SkillsRegistry {
+    SkillsRegistry {
+        candidates: [],
+        evolutions: [],
+        total_candidates: 0u64,
+    }
+}
+
+pub fn skills_registry_description() -> str {
+    "Skills registry: All skill candidates and evolution records."
+}

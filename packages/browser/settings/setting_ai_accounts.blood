@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// AI accounts settings section.
+@derive(Eq, Show, std.Json)
+pub struct AiAccountsSettings {
+    pub section: str
+    pub configured_providers: Vec<str>
+    pub default_provider: Option<str>
+}
+
+pub fn ai_accounts_settings() -> AiAccountsSettings {
+    AiAccountsSettings {
+        section: "ai-accounts".clone(),
+        configured_providers: [],
+        default_provider: .None,
+    }
+}
+
+pub fn ai_accounts_section_id() -> str {
+    "ai-accounts".clone()
+}

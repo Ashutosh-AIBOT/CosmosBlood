@@ -1,0 +1,21 @@
+namespace cosmos.agent_frontend_blood
+
+/// Hooks — React hooks configuration.
+@derive(Eq, Show, std.Json)
+pub struct Hook {
+    pub name: str
+    pub dependencies: Vec<str>
+    pub is_effect: bool
+}
+
+pub fn hook() -> Hook {
+    Hook {
+        name: "useState".clone(),
+        dependencies: [],
+        is_effect: false,
+    }
+}
+
+pub fn hook_description() -> str {
+    "Hooks: React hooks configuration with dependencies and effect flag."
+}

@@ -1,0 +1,40 @@
+namespace cosmos.ffi_bindings
+
+/// Foreign function call — Cross-repo FFI call invocation.
+@derive(Eq, Show, std.Json)
+pub struct ForeignCall {
+    pub id: str
+    pub symbol_id: str
+    pub args: Vec<str>
+    pub return_value: Option<str>
+    pub status: str
+    pub error: Option<str>
+}
+
+pub fn foreign_call() -> ForeignCall {
+    ForeignCall {
+        id: "".clone(),
+        symbol_id: "".clone(),
+        args: [],
+        return_value: .None,
+        status: "pending".clone(),
+        error: .None,
+    }
+}
+
+pub fn foreign_call_description() -> str {
+    "Foreign call: Cross-repo FFI call invocation with status and error."
+}
+
+/// Call status — Status of a foreign function call.
+@derive(Eq, Show, std.Json)
+pub enum CallStatus {
+    Pending
+    Completed
+    Failed
+    Timeout
+}
+
+pub fn call_status_description() -> str {
+    "Call status: Status of a foreign function call."
+}

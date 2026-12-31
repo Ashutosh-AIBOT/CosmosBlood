@@ -1,0 +1,27 @@
+namespace cosmos.mcp_agent_blood
+
+/// Llm — LLM provider configuration for agents.
+@derive(Eq, Show, std.Json)
+pub struct Llm {
+    pub id: str
+    pub provider: str
+    pub model: str
+    pub endpoint: str
+    pub api_key_configured: bool
+    pub max_tokens: u64
+}
+
+pub fn llm() -> Llm {
+    Llm {
+        id: "".clone(),
+        provider: "".clone(),
+        model: "".clone(),
+        endpoint: "".clone(),
+        api_key_configured: false,
+        max_tokens: 4096u64,
+    }
+}
+
+pub fn llm_description() -> str {
+    "Llm: LLM provider configuration for agents with model and endpoint."
+}

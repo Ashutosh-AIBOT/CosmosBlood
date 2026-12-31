@@ -1,0 +1,40 @@
+namespace cosmos.agent_blood
+
+/// Agent registry — Combined agent profiles, workspaces, tools, crews, and LLM providers.
+@derive(Eq, Show, std.Json)
+pub struct AgentRegistry {
+    pub profiles: Vec<AgentProfile>
+    pub workspaces: Vec<AgentWorkspace>
+    pub tools: Vec<AgentTool>
+    pub crews: Vec<AgentCrew>
+    pub llm_providers: Vec<AgentLlmProvider>
+    pub total_agents: u64
+}
+
+pub fn agent_registry() -> AgentRegistry {
+    AgentRegistry {
+        profiles: [],
+        workspaces: [],
+        tools: [],
+        crews: [],
+        llm_providers: [],
+        total_agents: 0u64,
+    }
+}
+
+pub fn agent_registry_description() -> str {
+    "Agent registry: Combined agent profiles, workspaces, tools, crews, and LLM providers."
+}
+
+pub fn register_profile(move reg: AgentRegistry, move profile: AgentProfile) -> AgentRegistry {
+    let profiles = reg.profiles
+    profiles.push(profile)
+    AgentRegistry {
+        profiles: profiles,
+        workspaces: reg.workspaces,
+        tools: reg.tools,
+        crews: reg.crews,
+        llm_providers: reg.llm_providers,
+        total_agents: reg.total_agents + 1u64,
+    }
+}

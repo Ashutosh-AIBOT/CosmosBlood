@@ -1,0 +1,30 @@
+namespace cosmos.agent_frontend_blood
+
+/// Agent frontend registry — All frontend components combined.
+pub struct AgentFrontendRegistry {
+    pub app_component: AppComponent
+    pub api_client: ApiClient
+    pub theme: Theme
+    pub store: Store
+    pub hook: Hook
+    pub page: Page
+    pub component: Component
+    pub total_components: u64
+}
+
+pub fn agent_frontend_registry() -> AgentFrontendRegistry {
+    AgentFrontendRegistry {
+        app_component: app_component(),
+        api_client: api_client(),
+        theme: theme(),
+        store: store(),
+        hook: hook(),
+        page: page(),
+        component: component(),
+        total_components: 7u64,
+    }
+}
+
+pub fn agent_frontend_registry_description() -> str {
+    "Agent frontend registry: All frontend components combined."
+}

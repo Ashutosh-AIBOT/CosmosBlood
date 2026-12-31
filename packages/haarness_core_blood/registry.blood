@@ -1,0 +1,34 @@
+namespace cosmos.haarness_core_blood
+
+/// Core registry — Combined modules, configs, and events.
+@derive(Eq, Show, std.Json)
+pub struct CoreRegistry {
+    pub modules: Vec<CoreModule>
+    pub configs: Vec<CoreConfig>
+    pub events: Vec<CoreEvent>
+    pub total_modules: u64
+}
+
+pub fn core_registry() -> CoreRegistry {
+    CoreRegistry {
+        modules: [core_module()],
+        configs: [],
+        events: [],
+        total_modules: 1u64,
+    }
+}
+
+pub fn core_registry_description() -> str {
+    "Core registry: Combined modules, configs, and events."
+}
+
+pub fn register_module(move reg: CoreRegistry, move module: CoreModule) -> CoreRegistry {
+    let modules = reg.modules
+    modules.push(module)
+    CoreRegistry {
+        modules: modules,
+        configs: reg.configs,
+        events: reg.events,
+        total_modules: reg.total_modules + 1u64,
+    }
+}

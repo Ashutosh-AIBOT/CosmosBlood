@@ -1,0 +1,31 @@
+namespace cosmos.plugins_blood
+
+/// Plugins registry — Combined plugin definitions and hosts.
+@derive(Eq, Show, std.Json)
+pub struct PluginsRegistry {
+    pub definitions: Vec<PluginDefinition>
+    pub hosts: Vec<PluginHost>
+    pub total_plugins: u64
+}
+
+pub fn plugins_registry() -> PluginsRegistry {
+    PluginsRegistry {
+        definitions: [],
+        hosts: [plugin_host()],
+        total_plugins: 0u64,
+    }
+}
+
+pub fn plugins_registry_description() -> str {
+    "Plugins registry: Combined plugin definitions and hosts."
+}
+
+pub fn register_plugin(move reg: PluginsRegistry, move definition: PluginDefinition) -> PluginsRegistry {
+    let definitions = reg.definitions
+    definitions.push(definition)
+    PluginsRegistry {
+        definitions: definitions,
+        hosts: reg.hosts,
+        total_plugins: reg.total_plugins + 1u64,
+    }
+}

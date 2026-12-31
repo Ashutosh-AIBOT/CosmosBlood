@@ -1,0 +1,31 @@
+namespace cosmos.frontend_blood
+
+/// Frontend registry — All frontend components combined.
+@derive(Eq, Show, std.Json)
+pub struct FrontendRegistry {
+    pub app_state: AppState
+    pub app_body: AppBody
+    pub app_topbar: AppTopbar
+    pub app_modals: AppModals
+    pub sidebar_container: SidebarContainer
+    pub world_switch_bar: WorldSwitchBar
+    pub hub_modals: HubModals
+    pub total_components: u64
+}
+
+pub fn frontend_registry() -> FrontendRegistry {
+    FrontendRegistry {
+        app_state: app_state(),
+        app_body: app_body(),
+        app_topbar: app_topbar(),
+        app_modals: app_modals(),
+        sidebar_container: sidebar_container(),
+        world_switch_bar: world_switch_bar(),
+        hub_modals: hub_modals(),
+        total_components: 7u64,
+    }
+}
+
+pub fn frontend_registry_description() -> str {
+    "Frontend registry: All frontend components combined."
+}

@@ -1,0 +1,33 @@
+namespace cosmos.cross_repo_tests
+
+/// Cross-repo test case — Test case spanning multiple repositories.
+@derive(Eq, Show, std.Json)
+pub struct CrossRepoTestCase {
+    pub id: str
+    pub name: str
+    pub source_repo: str
+    pub target_repo: str
+    pub test_category: str
+    pub preconditions: Vec<str>
+    pub test_steps: Vec<str>
+    pub expected_outcome: str
+    pub timeout_ms: u64
+}
+
+pub fn cross_repo_test_case() -> CrossRepoTestCase {
+    CrossRepoTestCase {
+        id: "".clone(),
+        name: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        test_category: "integration".clone(),
+        preconditions: [],
+        test_steps: [],
+        expected_outcome: "pass".clone(),
+        timeout_ms: 30000u64,
+    }
+}
+
+pub fn cross_repo_test_case_description() -> str {
+    "Cross-repo test case: Test case spanning multiple repositories."
+}

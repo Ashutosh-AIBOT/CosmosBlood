@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L1 — The Void: Root of the cosmic hierarchy.
+/// System mode: None. MCP Scope: Full tools (president).
+@derive(Eq, Show, std.Json)
+pub struct LayerL1Void {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l1_void() -> LayerL1Void {
+    LayerL1Void {
+        level: 1u8,
+        blueprint: "The Void".clone(),
+        system_schedules: [],
+        mcp_scope: "president".clone(),
+    }
+}
+
+pub fn layer_l1_description() -> str {
+    "L1 — The Void: Root of the cosmic hierarchy. System mode: None. MCP Scope: Full tools (president)."
+}

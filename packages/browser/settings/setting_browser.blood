@@ -1,0 +1,25 @@
+namespace cosmos.browser.settings
+
+/// Browser settings section.
+@derive(Eq, Show, std.Json)
+pub struct BrowserSettings {
+    pub section: str
+    pub default_search_engine: str
+    pub homepage: str
+    pub block_popups: bool
+    pub do_not_track: bool
+}
+
+pub fn browser_settings() -> BrowserSettings {
+    BrowserSettings {
+        section: "browser".clone(),
+        default_search_engine: "cosmos".clone(),
+        homepage: "https://cosmos.app".clone(),
+        block_popups: true,
+        do_not_track: true,
+    }
+}
+
+pub fn browser_section_id() -> str {
+    "browser".clone()
+}

@@ -1,0 +1,23 @@
+namespace cosmos.browser.reports
+
+/// Report entry — Single journal entry.
+@derive(Eq, Show, std.Json)
+pub struct ReportEntry {
+    pub id: str
+    pub timestamp: u64
+    pub event_type: str
+    pub details: str
+}
+
+pub fn report_entry() -> ReportEntry {
+    ReportEntry {
+        id: "".clone(),
+        timestamp: 0u64,
+        event_type: "".clone(),
+        details: "".clone(),
+    }
+}
+
+pub fn report_entry_description() -> str {
+    "Report entry: Single journal entry in the Report Centre."
+}

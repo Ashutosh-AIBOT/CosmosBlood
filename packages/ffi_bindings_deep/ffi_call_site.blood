@@ -1,0 +1,29 @@
+namespace cosmos.ffi_bindings_deep
+
+/// FFI call site — Location where an FFI function is called.
+@derive(Eq, Show, std.Json)
+pub struct FfiCallSite {
+    pub id: str
+    pub function_id: str
+    pub file_path: str
+    pub line_number: u64
+    pub column_number: u64
+    pub call_count: u64
+    pub last_called_ms: u64
+}
+
+pub fn ffi_call_site() -> FfiCallSite {
+    FfiCallSite {
+        id: "".clone(),
+        function_id: "".clone(),
+        file_path: "".clone(),
+        line_number: 0u64,
+        column_number: 0u64,
+        call_count: 0u64,
+        last_called_ms: 0u64,
+    }
+}
+
+pub fn ffi_call_site_description() -> str {
+    "FFI call site: Location where an FFI function is called."
+}

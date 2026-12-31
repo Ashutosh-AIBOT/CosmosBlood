@@ -1,0 +1,10 @@
+Package {
+    name: "cosmos.desktop_blood"
+    version: "0.2.0"
+    src: "."
+    caps: [.Env, .Process, .Fs, .Stdio]
+    test_caps: [.Env, .Process, .Fs, .Stdio]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}

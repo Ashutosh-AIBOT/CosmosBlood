@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Plugins & skills settings section.
+@derive(Eq, Show, std.Json)
+pub struct PluginsSkillsSettings {
+    pub section: str
+    pub installed_plugins: Vec<str>
+    pub enabled_skills: Vec<str>
+}
+
+pub fn plugins_skills_settings() -> PluginsSkillsSettings {
+    PluginsSkillsSettings {
+        section: "plugins-skills".clone(),
+        installed_plugins: [],
+        enabled_skills: [],
+    }
+}
+
+pub fn plugins_skills_section_id() -> str {
+    "plugins-skills".clone()
+}

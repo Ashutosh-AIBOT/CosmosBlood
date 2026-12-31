@@ -1,0 +1,27 @@
+namespace cosmos.skills_blood
+
+/// Skill execution — Skill execution record.
+@derive(Eq, Show, std.Json)
+pub struct SkillExecution {
+    pub id: str
+    pub skill_id: str
+    pub status: str
+    pub started_at_ms: u64
+    pub completed_at_ms: u64
+    pub result: Option<str>
+}
+
+pub fn skill_execution() -> SkillExecution {
+    SkillExecution {
+        id: "".clone(),
+        skill_id: "".clone(),
+        status: "pending".clone(),
+        started_at_ms: 0u64,
+        completed_at_ms: 0u64,
+        result: .None,
+    }
+}
+
+pub fn skill_execution_description() -> str {
+    "Skill execution: Skill execution record."
+}

@@ -1,0 +1,21 @@
+namespace cosmos.browser.settings
+
+/// Remote control settings section.
+@derive(Eq, Show, std.Json)
+pub struct RemoteControlSettings {
+    pub section: str
+    pub remote_access_enabled: bool
+    pub allowed_devices: Vec<str>
+}
+
+pub fn remote_control_settings() -> RemoteControlSettings {
+    RemoteControlSettings {
+        section: "remote-control".clone(),
+        remote_access_enabled: false,
+        allowed_devices: [],
+    }
+}
+
+pub fn remote_control_section_id() -> str {
+    "remote-control".clone()
+}

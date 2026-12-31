@@ -1,0 +1,23 @@
+namespace cosmos.frontend_blood
+
+/// Sidebar container — Left sidebar navigation component.
+@derive(Eq, Show, std.Json)
+pub struct SidebarContainer {
+    pub id: str
+    pub is_collapsed: bool
+    pub sections: Vec<str>
+    pub width_px: u32
+}
+
+pub fn sidebar_container() -> SidebarContainer {
+    SidebarContainer {
+        id: "sidebar-container".clone(),
+        is_collapsed: false,
+        sections: ["projects".clone(), "cards".clone(), "settings".clone()],
+        width_px: 280u32,
+    }
+}
+
+pub fn sidebar_container_description() -> str {
+    "Sidebar container: Left sidebar navigation component with collapsible sections."
+}

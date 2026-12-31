@@ -1,0 +1,53 @@
+namespace cosmos.ffi_bindings
+
+/// Shared library binding — Cross-repo shared library reference.
+@derive(Eq, Show, std.Json)
+pub struct SharedLibBinding {
+    pub id: str
+    pub lib_name: str
+    pub lib_path: str
+    pub repo_source: str
+    pub is_loaded: bool
+    pub load_error: Option<str>
+}
+
+pub fn shared_lib_binding() -> SharedLibBinding {
+    SharedLibBinding {
+        id: "".clone(),
+        lib_name: "".clone(),
+        lib_path: "".clone(),
+        repo_source: "".clone(),
+        is_loaded: false,
+        load_error: .None,
+    }
+}
+
+pub fn shared_lib_binding_description() -> str {
+    "Shared lib binding: Cross-repo shared library reference with load state."
+}
+
+/// FFI symbol — Exported function symbol from a shared library.
+@derive(Eq, Show, std.Json)
+pub struct FfiSymbol {
+    pub id: str
+    pub symbol_name: str
+    pub return_type: str
+    pub param_types: Vec<str>
+    pub lib_id: str
+    pub is_async: bool
+}
+
+pub fn ffi_symbol() -> FfiSymbol {
+    FfiSymbol {
+        id: "".clone(),
+        symbol_name: "".clone(),
+        return_type: "void".clone(),
+        param_types: [],
+        lib_id: "".clone(),
+        is_async: false,
+    }
+}
+
+pub fn ffi_symbol_description() -> str {
+    "FFI symbol: Exported function symbol from a shared library."
+}

@@ -1,0 +1,58 @@
+namespace cosmos.browser.knowledge
+
+test "knowledge_article has correct defaults" {
+    let a = knowledge_article()
+    assert a.id == ""
+    assert a.title == ""
+    assert a.content == ""
+    assert a.tags.len() == 0u64
+    assert a.last_updated_ms == 0u64
+    assert knowledge_article_description() == "Knowledge article: Single knowledge base article in the Knowledge Desk."
+}
+
+test "knowledge_base has correct defaults" {
+    let b = knowledge_base()
+    assert b.articles.len() == 0u64
+    assert b.total_articles == 0u64
+    assert knowledge_base_description() == "Knowledge base: Collection of knowledge articles in the Knowledge Desk."
+}
+
+test "search_knowledge finds matching articles" {
+    let base = knowledge_base()
+    let article1 = KnowledgeArticle {
+        id: "1".clone(),
+        title: "Cosmos Browser Guide".clone(),
+        content: "A comprehensive guide to Cosmos Browser.".clone(),
+        tags: ["browser".clone(), "guide".clone()],
+        last_updated_ms: 1000u64,
+    }
+    let article2 = KnowledgeArticle {
+        id: "2".clone(),
+        title: "Settings Reference".clone(),
+        content: "All settings sections explained.".clone(),
+        tags: ["settings".clone()],
+        last_updated_ms: 2000u64,
+    }
+    let base_copy = base
+    base_copy.articles.push(article1)
+    base_copy.articles.push(article2)
+    base_copy.total_articles = 2u64
+
+    let results = search_knowledge(base_copy.clone(), "Cosmos")
+    assert results.len() == 1u64
+    assert results[0].title == "Cosmos Browser Guide"
+
+    let results2 = search_knowledge(base_copy.clone(), "settings")
+    assert results2.len() == 1u64
+    assert results2[0].title == "Settings Reference"
+
+    let results3 = search_knowledge(base_copy, "nonexistent")
+    assert results3.len() == 0u64
+}
+
+test "knowledge_registry has correct defaults" {
+    let r = knowledge_registry()
+    assert r.base.articles.len() == 0u64
+    assert r.total_searches == 0u64
+    assert knowledge_registry_description() == "Knowledge registry: Combined knowledge base and search tracking."
+}

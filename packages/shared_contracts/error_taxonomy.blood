@@ -1,0 +1,41 @@
+namespace cosmos.shared_contracts
+
+/// Error taxonomy — Unified error types shared across repos.
+@derive(Eq, Show, std.Json)
+pub struct ErrorTaxonomy {
+    pub code: str
+    pub category: str
+    pub message: str
+    pub http_status: u16
+    pub is_retryable: bool
+}
+
+pub fn error_taxonomy() -> ErrorTaxonomy {
+    ErrorTaxonomy {
+        code: "".clone(),
+        category: "general".clone(),
+        message: "".clone(),
+        http_status: 500u16,
+        is_retryable: false,
+    }
+}
+
+pub fn error_taxonomy_description() -> str {
+    "Error taxonomy: Unified error types shared across repos."
+}
+
+/// Error categories — Canonical error categories.
+@derive(Eq, Show, std.Json)
+pub enum ErrorCategory {
+    Validation
+    Authentication
+    Authorization
+    NotFound
+    Conflict
+    Internal
+    Unavailable
+}
+
+pub fn error_category_description() -> str {
+    "Error categories: Canonical error categories for shared contracts."
+}

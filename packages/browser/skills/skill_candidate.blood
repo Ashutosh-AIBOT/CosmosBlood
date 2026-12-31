@@ -1,0 +1,27 @@
+namespace cosmos.browser.skills
+
+/// Skill candidate — A skill waiting for promotion.
+@derive(Eq, Show, std.Json)
+pub struct SkillCandidate {
+    pub id: str
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub domain_general: bool
+    pub contains_private_person_data: bool
+}
+
+pub fn skill_candidate() -> SkillCandidate {
+    SkillCandidate {
+        id: "".clone(),
+        cue: "".clone(),
+        lesson: "".clone(),
+        evidence: "".clone(),
+        domain_general: false,
+        contains_private_person_data: false,
+    }
+}
+
+pub fn skill_candidate_description() -> str {
+    "Skill candidate: A skill waiting for promotion through the gate."
+}

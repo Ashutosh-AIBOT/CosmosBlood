@@ -1,0 +1,27 @@
+namespace cosmos.dual_score_audit
+
+/// Audit result — Complete audit result for a module.
+@derive(Eq, Show, std.Json)
+pub struct AuditResult {
+    pub module_id: str
+    pub contract_score: ContractScore
+    pub live_score: LiveScore
+    pub dual_score: DualScore
+    pub audited_at_ms: u64
+    pub auditor: str
+}
+
+pub fn audit_result() -> AuditResult {
+    AuditResult {
+        module_id: "".clone(),
+        contract_score: contract_score(),
+        live_score: live_score(),
+        dual_score: dual_score(),
+        audited_at_ms: 0u64,
+        auditor: "cosmos-audit".clone(),
+    }
+}
+
+pub fn audit_result_description() -> str {
+    "Audit result: Complete audit result for a module."
+}

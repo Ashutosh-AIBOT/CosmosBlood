@@ -1,0 +1,40 @@
+namespace cosmos.shared_contracts
+
+/// IPC envelope — Standard message envelope shared across repos.
+@derive(Eq, Show, std.Json)
+pub struct Envelope {
+    pub id: str
+    pub source_repo: str
+    pub message_type: str
+    pub payload: str
+    pub timestamp_ms: u64
+    pub correlation_id: Option<str>
+}
+
+pub fn envelope() -> Envelope {
+    Envelope {
+        id: "".clone(),
+        source_repo: "".clone(),
+        message_type: "".clone(),
+        payload: "".clone(),
+        timestamp_ms: 0u64,
+        correlation_id: .None,
+    }
+}
+
+pub fn envelope_description() -> str {
+    "IPC envelope: Standard message envelope shared across repos."
+}
+
+/// Envelope status — Status codes for envelopes.
+@derive(Eq, Show, std.Json)
+pub enum EnvelopeStatus {
+    Pending
+    Delivered
+    Failed
+    Expired
+}
+
+pub fn envelope_status_description() -> str {
+    "Envelope status: Status codes for IPC envelopes."
+}

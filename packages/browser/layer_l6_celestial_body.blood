@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L6 — Celestial Body (Earth): Check Earth observer & regional pulse (2h–2h30m jitter).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL6CelestialBody {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l6_celestial_body() -> LayerL6CelestialBody {
+    LayerL6CelestialBody {
+        level: 6u8,
+        blueprint: "Celestial Body (Earth)".clone(),
+        system_schedules: ["check_earth_observer_pulse_2h_2h30m_jitter", "check_regional_pulse_2h_2h30m_jitter"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l6_description() -> str {
+    "L6 — Celestial Body (Earth): Check Earth observer & regional pulse (2h–2h30m jitter). MCP Scope: cardPack: true."
+}

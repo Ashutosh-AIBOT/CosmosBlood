@@ -1,0 +1,10 @@
+Package {
+    name: "cosmos.llm_provider_blood"
+    version: "0.2.0"
+    src: "."
+    caps: [.Clock, .Fs, .Env, .Random, .Net]
+    test_caps: [.Clock, .Fs, .Env, .Random]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}

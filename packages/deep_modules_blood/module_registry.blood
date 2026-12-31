@@ -1,0 +1,28 @@
+namespace cosmos.deep_modules_blood
+
+/// Deep module registry — All deep modules in the system.
+@derive(Eq, Show, std.Json)
+pub struct DeepModuleRegistry {
+    pub modules: Vec<DeepModule>
+    pub total_modules: u64
+}
+
+pub fn deep_module_registry() -> DeepModuleRegistry {
+    DeepModuleRegistry {
+        modules: [],
+        total_modules: 0u64,
+    }
+}
+
+pub fn deep_module_registry_description() -> str {
+    "Deep module registry: All deep modules in the system with total count."
+}
+
+pub fn register_module(move reg: DeepModuleRegistry, move module: DeepModule) -> DeepModuleRegistry {
+    let modules = reg.modules
+    modules.push(module)
+    DeepModuleRegistry {
+        modules: modules,
+        total_modules: reg.total_modules + 1u64,
+    }
+}

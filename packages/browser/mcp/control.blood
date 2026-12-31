@@ -1,0 +1,21 @@
+namespace cosmos.browser.mcp
+
+/// MCP Control — External agent control interface for browser operations.
+@derive(Eq, Show, std.Json)
+pub struct McpControl {
+    pub enabled: bool
+    pub allowed_operations: Vec<str>
+    pub max_concurrent_sessions: u64
+}
+
+pub fn mcp_control() -> McpControl {
+    McpControl {
+        enabled: false,
+        allowed_operations: ["read".clone(), "navigate".clone()],
+        max_concurrent_sessions: 1u64,
+    }
+}
+
+pub fn mcp_control_description() -> str {
+    "MCP Control: External agent MCP control interface for browser operations."
+}

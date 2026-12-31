@@ -1,0 +1,37 @@
+namespace cosmos.browser.modes
+
+/// Registry of all 4 browser modes.
+@derive(Eq, Show, std.Json)
+pub struct ModeRegistry {
+    pub modes: Vec<str>
+}
+
+pub fn mode_registry() -> ModeRegistry {
+    ModeRegistry {
+        modes: ["read".clone(), "write".clone(), "system".clone(), "admin".clone()],
+    }
+}
+
+pub fn mode_count() -> u64 {
+    4u64
+}
+
+pub fn is_valid_mode(mode: str) -> bool {
+    match (mode) {
+        "read" => true
+        "write" => true
+        "system" => true
+        "admin" => true
+        _ => false,
+    }
+}
+
+pub fn mode_permissions(mode: str) -> Option<(bool, bool, bool, bool)> {
+    match (mode) {
+        "read" => .Some((true, false, false, false))
+        "write" => .Some((true, true, false, false))
+        "system" => .Some((true, true, false, true))
+        "admin" => .Some((true, true, true, true))
+        _ => .None,
+    }
+}

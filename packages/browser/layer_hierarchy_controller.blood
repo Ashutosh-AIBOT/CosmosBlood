@@ -1,0 +1,71 @@
+namespace cosmos.browser.layers
+
+/// Whole-Hierarchy Controller MCP for L7 (Observer) and L8 (Identity).
+/// Controls the controller layer and all descendant cards.
+@derive(Eq, Show, std.Json)
+pub struct HierarchyControllerMCP {
+    pub controller_name: str
+    pub hierarchy_level: u8
+    pub controlled_levels: Vec<u8>
+    pub controller_type: str
+}
+
+pub fn observer_controller_mcp() -> HierarchyControllerMCP {
+    HierarchyControllerMCP {
+        controller_name: "cosmic-observer-controller".clone(),
+        hierarchy_level: 7u8,
+        controlled_levels: [7u8, 8u8, 9u8, 10u8, 11u8, 12u8],
+        controller_type: "observer".clone(),
+    }
+}
+
+pub fn identity_controller_mcp() -> HierarchyControllerMCP {
+    HierarchyControllerMCP {
+        controller_name: "cosmic-identity-controller".clone(),
+        hierarchy_level: 8u8,
+        controlled_levels: [8u8, 9u8, 10u8, 11u8, 12u8],
+        controller_type: "identity".clone(),
+    }
+}
+
+/// Resolve all layers from L1 to L12 in order.
+pub fn all_layers() -> Vec<str> {
+    [
+        "L1 — The Void",
+        "L2 — Void Instance (Void 01)",
+        "L3 — Galaxy (Milky Way)",
+        "L4 — Spiral Arm (Orion Spur)",
+        "L5 — Star System (Solar System)",
+        "L6 — Celestial Body (Earth)",
+        "L7 — Observatory (WorldEScrapers)",
+        "L8 — Identity (Earthly Identity)",
+        "L9 — Workspace / Company",
+        "L10 — Profile / Account",
+        "L11 — Profile Home",
+        "L12 — Project Card",
+    ]
+}
+
+/// Validate that a level is within L1–L12 range.
+pub fn validate_level(level: u8) -> bool {
+    level >= 1u8 && level <= 12u8
+}
+
+/// Get the blueprint name for a given level.
+pub fn blueprint_for_level(level: u8) -> Option<str> {
+    match (level) {
+        1u8 => .Some("The Void".clone()),
+        2u8 => .Some("Void Instance (Void 01)".clone()),
+        3u8 => .Some("Galaxy (Milky Way)".clone()),
+        4u8 => .Some("Spiral Arm (Orion Spur)".clone()),
+        5u8 => .Some("Star System (Solar System)".clone()),
+        6u8 => .Some("Celestial Body (Earth)".clone()),
+        7u8 => .Some("Observatory (WorldEScrapers)".clone()),
+        8u8 => .Some("Identity (Earthly Identity)".clone()),
+        9u8 => .Some("Workspace / Company".clone()),
+        10u8 => .Some("Profile / Account".clone()),
+        11u8 => .Some("Profile Home".clone()),
+        12u8 => .Some("Project Card".clone()),
+        _ => .None,
+    }
+}

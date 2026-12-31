@@ -1,0 +1,24 @@
+namespace cosmos.agent_frontend_blood
+
+/// App component — Root React application component.
+pub struct AppComponent {
+    pub id: str
+    pub component_name: str
+    pub children: Vec<str>
+    pub is_mounted: bool
+    pub props: Vec<(str, str)>
+}
+
+pub fn app_component() -> AppComponent {
+    AppComponent {
+        id: "root-app".clone(),
+        component_name: "App".clone(),
+        children: [],
+        is_mounted: false,
+        props: [],
+    }
+}
+
+pub fn app_component_description() -> str {
+    "App component: Root React application component."
+}

@@ -1,0 +1,41 @@
+namespace cosmos.contract_extensions
+
+/// Contract extensions registry — Combined extensions, types, and points.
+@derive(Eq, Show, std.Json)
+pub struct ContractExtensionsRegistry {
+    pub extensions: Vec<ContractExtension>
+    pub extension_points: Vec<ExtensionPoint>
+    pub total_extensions: u64
+}
+
+pub fn contract_extensions_registry() -> ContractExtensionsRegistry {
+    ContractExtensionsRegistry {
+        extensions: [],
+        extension_points: [],
+        total_extensions: 0u64,
+    }
+}
+
+pub fn contract_extensions_registry_description() -> str {
+    "Contract extensions registry: Combined extensions, types, and points."
+}
+
+pub fn register_extension(move reg: ContractExtensionsRegistry, move ext: ContractExtension) -> ContractExtensionsRegistry {
+    let extensions = reg.extensions
+    extensions.push(ext)
+    ContractExtensionsRegistry {
+        extensions: extensions,
+        extension_points: reg.extension_points,
+        total_extensions: reg.total_extensions + 1u64,
+    }
+}
+
+pub fn register_extension_point(move reg: ContractExtensionsRegistry, move point: ExtensionPoint) -> ContractExtensionsRegistry {
+    let points = reg.extension_points
+    points.push(point)
+    ContractExtensionsRegistry {
+        extensions: reg.extensions,
+        extension_points: points,
+        total_extensions: reg.total_extensions + 1u64,
+    }
+}

@@ -1,0 +1,115 @@
+namespace cosmos.final_audit
+
+test "audit_summary has correct defaults" {
+    let s = audit_summary()
+    assert s.id == ""
+    assert s.total_repos == 0u64
+    assert s.total_modules == 0u64
+    assert s.total_contracts == 0u64
+    assert s.total_implemented == 0u64
+    assert s.overall_contract_score == 0u64
+    assert s.overall_live_score == 0u64
+    assert s.overall_combined_score == 0u64
+    assert s.audited_at_ms == 0u64
+    assert audit_summary_description() == "Audit summary: Summary of final audit across all repos."
+}
+
+test "repo_audit_result has correct defaults" {
+    let r = repo_audit_result()
+    assert r.repo_name == ""
+    assert r.repo_path == ""
+    assert r.total_modules == 0u64
+    assert r.audited_modules == 0u64
+    assert r.contract_score == 0u64
+    assert r.live_score == 0u64
+    assert r.combined_score == 0u64
+    assert r.grade == "F"
+    assert r.issues_found == 0u64
+    assert r.issues_fixed == 0u64
+    assert repo_audit_result_description() == "Repo audit result: Audit result for a single repository."
+}
+
+test "cross_repo_audit_result has correct defaults" {
+    let r = cross_repo_audit_result()
+    assert r.id == ""
+    assert r.source_repo == ""
+    assert r.target_repo == ""
+    assert r.integration_score == 0u64
+    assert r.ffi_bindings_score == 0u64
+    assert r.type_mapping_score == 0u64
+    assert r.combined_integration_score == 0u64
+    assert r.issues.len() == 0u64
+    assert r.recommendations.len() == 0u64
+    assert cross_repo_audit_result_description() == "Cross-repo audit result: Audit result spanning multiple repositories."
+}
+
+test "final_audit_registry has correct defaults" {
+    let reg = final_audit_registry()
+    assert reg.summaries.len() == 0u64
+    assert reg.repo_results.len() == 0u64
+    assert reg.cross_repo_results.len() == 0u64
+    assert reg.total_audits == 0u64
+    assert final_audit_registry_description() == "Final audit registry: Combined audit summaries, repo results, and cross-repo results."
+}
+
+test "register_summary adds summary and increments count" {
+    let reg = final_audit_registry()
+    let s = AuditSummary {
+        id: "sum-1".clone(),
+        total_repos: 3u64,
+        total_modules: 50u64,
+        total_contracts: 200u64,
+        total_implemented: 150u64,
+        overall_contract_score: 75u64,
+        overall_live_score: 65u64,
+        overall_combined_score: 70u64,
+        audited_at_ms: 1000u64,
+    }
+    let reg2 = register_summary(reg, s)
+    assert reg2.summaries.len() == 1u64
+    assert reg2.total_audits == 1u64
+    assert reg2.summaries[0].total_repos == 3u64
+    assert reg2.summaries[0].overall_combined_score == 70u64
+}
+
+test "register_repo_result adds result and increments count" {
+    let reg = final_audit_registry()
+    let r = RepoAuditResult {
+        repo_name: "cosmic-browser".clone(),
+        repo_path: "/repos/cosmic-browser".clone(),
+        total_modules: 20u64,
+        audited_modules: 18u64,
+        contract_score: 85u64,
+        live_score: 75u64,
+        combined_score: 80u64,
+        grade: "B".clone(),
+        issues_found: 5u64,
+        issues_fixed: 3u64,
+    }
+    let reg2 = register_repo_result(reg, r)
+    assert reg2.repo_results.len() == 1u64
+    assert reg2.total_audits == 1u64
+    assert reg2.repo_results[0].repo_name == "cosmic-browser"
+    assert reg2.repo_results[0].grade == "B"
+}
+
+test "register_cross_repo_result adds result and increments count" {
+    let reg = final_audit_registry()
+    let r = CrossRepoAuditResult {
+        id: "xra-1".clone(),
+        source_repo: "cosmic-browser".clone(),
+        target_repo: "agentworks".clone(),
+        integration_score: 80u64,
+        ffi_bindings_score: 75u64,
+        type_mapping_score: 85u64,
+        combined_integration_score: 80u64,
+        issues: ["ffi_type_mismatch".clone()],
+        recommendations: ["align_ffi_types".clone()],
+    }
+    let reg2 = register_cross_repo_result(reg, r)
+    assert reg2.cross_repo_results.len() == 1u64
+    assert reg2.total_audits == 1u64
+    assert reg2.cross_repo_results[0].source_repo == "cosmic-browser"
+    assert reg2.cross_repo_results[0].target_repo == "agentworks"
+    assert reg2.cross_repo_results[0].combined_integration_score == 80u64
+}

@@ -1,0 +1,27 @@
+namespace cosmos.llm_provider_blood
+
+/// LLM provider registry — Combined account usage, certifications, contracts, security, and token usage.
+@derive(Eq, Show, std.Json)
+pub struct LlmProviderRegistry {
+    pub accounts: Vec<AccountUsage>
+    pub certifications: Vec<CodingAgentCertification>
+    pub contracts: Vec<CodingAgentContract>
+    pub security: Vec<CodingAgentSecurity>
+    pub token_usage: Vec<CodingAgentTokenUsageRegistry>
+    pub total_providers: u64
+}
+
+pub fn llm_provider_registry() -> LlmProviderRegistry {
+    LlmProviderRegistry {
+        accounts: [],
+        certifications: [],
+        contracts: [],
+        security: [],
+        token_usage: [],
+        total_providers: 0u64,
+    }
+}
+
+pub fn llm_provider_registry_description() -> str {
+    "LLM provider registry: Combined account usage, certifications, contracts, security, and token usage."
+}

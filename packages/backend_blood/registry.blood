@@ -1,0 +1,29 @@
+namespace cosmos.backend_blood
+
+/// Backend registry — All backend components combined.
+@derive(Eq, Show, std.Json)
+pub struct BackendRegistry {
+    pub auth: Auth
+    pub db: Db
+    pub server: Server
+    pub setup: Setup
+    pub store: Store
+    pub vault: Vault
+    pub total_components: u64
+}
+
+pub fn backend_registry() -> BackendRegistry {
+    BackendRegistry {
+        auth: auth(),
+        db: db(),
+        server: server(),
+        setup: setup(),
+        store: store(),
+        vault: vault(),
+        total_components: 6u64,
+    }
+}
+
+pub fn backend_registry_description() -> str {
+    "Backend registry: All backend components combined."
+}

@@ -1,0 +1,25 @@
+namespace cosmos.browser.knowledge
+
+/// Knowledge article — Single knowledge base article.
+@derive(Eq, Show, std.Json)
+pub struct KnowledgeArticle {
+    pub id: str
+    pub title: str
+    pub content: str
+    pub tags: Vec<str>
+    pub last_updated_ms: u64
+}
+
+pub fn knowledge_article() -> KnowledgeArticle {
+    KnowledgeArticle {
+        id: "".clone(),
+        title: "".clone(),
+        content: "".clone(),
+        tags: [],
+        last_updated_ms: 0u64,
+    }
+}
+
+pub fn knowledge_article_description() -> str {
+    "Knowledge article: Single knowledge base article in the Knowledge Desk."
+}

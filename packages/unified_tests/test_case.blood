@@ -1,0 +1,29 @@
+namespace cosmos.unified_tests
+
+/// Test case — Unified test case definition for cross-repo testing.
+@derive(Eq, Show, std.Json)
+pub struct TestCase {
+    pub id: str
+    pub name: str
+    pub source_repo: str
+    pub target_repo: Option<str>
+    pub test_type: str
+    pub expected_result: str
+    pub is_automated: bool
+}
+
+pub fn test_case() -> TestCase {
+    TestCase {
+        id: "".clone(),
+        name: "".clone(),
+        source_repo: "".clone(),
+        target_repo: .None,
+        test_type: "unit".clone(),
+        expected_result: "pass".clone(),
+        is_automated: true,
+    }
+}
+
+pub fn test_case_description() -> str {
+    "Test case: Unified test case definition for cross-repo testing."
+}

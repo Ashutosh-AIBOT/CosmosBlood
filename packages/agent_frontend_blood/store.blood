@@ -1,0 +1,20 @@
+namespace cosmos.agent_frontend_blood
+
+/// Store — Frontend state store.
+pub struct Store {
+    pub name: str
+    pub state: Vec<(str, str)>
+    pub persisted: bool
+}
+
+pub fn store() -> Store {
+    Store {
+        name: "app-store".clone(),
+        state: [],
+        persisted: false,
+    }
+}
+
+pub fn store_description() -> str {
+    "Store: Frontend state store with persistence option."
+}

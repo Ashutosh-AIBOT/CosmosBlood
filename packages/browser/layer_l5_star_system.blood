@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L5 — Star System (Solar System): Check explored planets & life status (Daily).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL5StarSystem {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l5_star_system() -> LayerL5StarSystem {
+    LayerL5StarSystem {
+        level: 5u8,
+        blueprint: "Star System (Solar System)".clone(),
+        system_schedules: ["check_explored_planets_daily", "check_life_status_daily"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l5_description() -> str {
+    "L5 — Star System (Solar System): Check explored planets & life status (Daily). MCP Scope: cardPack: true."
+}

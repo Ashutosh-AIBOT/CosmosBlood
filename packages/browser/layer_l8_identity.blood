@@ -1,0 +1,29 @@
+namespace cosmos.browser.layers
+
+/// L8 — Identity (Earthly Identity): Runs FIRST on launch & powerMonitor wake.
+/// Centralized whole-laptop scan → Workspace.
+/// MCP Scope: cardPack: true, OR Identity Whole-Hierarchy Controller MCP (--hierarchy identity)
+@derive(Eq, Show, std.Json)
+pub struct LayerL8Identity {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+    pub controller_mcp: str
+    pub runs_first_on_launch: bool
+}
+
+pub fn layer_l8_identity() -> LayerL8Identity {
+    LayerL8Identity {
+        level: 8u8,
+        blueprint: "Identity (Earthly Identity)".clone(),
+        system_schedules: ["centralized_whole_laptop_scan_on_launch", "centralized_whole_laptop_scan_on_wake"],
+        mcp_scope: "cardPack".clone(),
+        controller_mcp: "cosmic-identity-controller".clone(),
+        runs_first_on_launch: true,
+    }
+}
+
+pub fn layer_l8_description() -> str {
+    "L8 — Identity (Earthly Identity): Runs FIRST on launch & powerMonitor wake. Centralized whole-laptop scan → Workspace."
+}

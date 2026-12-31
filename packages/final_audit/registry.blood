@@ -1,0 +1,56 @@
+namespace cosmos.final_audit
+
+/// Final audit registry — Combined audit summaries, repo results, and cross-repo results.
+@derive(Eq, Show, std.Json)
+pub struct FinalAuditRegistry {
+    pub summaries: Vec<AuditSummary>
+    pub repo_results: Vec<RepoAuditResult>
+    pub cross_repo_results: Vec<CrossRepoAuditResult>
+    pub total_audits: u64
+}
+
+pub fn final_audit_registry() -> FinalAuditRegistry {
+    FinalAuditRegistry {
+        summaries: [],
+        repo_results: [],
+        cross_repo_results: [],
+        total_audits: 0u64,
+    }
+}
+
+pub fn final_audit_registry_description() -> str {
+    "Final audit registry: Combined audit summaries, repo results, and cross-repo results."
+}
+
+pub fn register_summary(move reg: FinalAuditRegistry, move summary: AuditSummary) -> FinalAuditRegistry {
+    let summaries = reg.summaries
+    summaries.push(summary)
+    FinalAuditRegistry {
+        summaries: summaries,
+        repo_results: reg.repo_results,
+        cross_repo_results: reg.cross_repo_results,
+        total_audits: reg.total_audits + 1u64,
+    }
+}
+
+pub fn register_repo_result(move reg: FinalAuditRegistry, move result: RepoAuditResult) -> FinalAuditRegistry {
+    let results = reg.repo_results
+    results.push(result)
+    FinalAuditRegistry {
+        summaries: reg.summaries,
+        repo_results: results,
+        cross_repo_results: reg.cross_repo_results,
+        total_audits: reg.total_audits + 1u64,
+    }
+}
+
+pub fn register_cross_repo_result(move reg: FinalAuditRegistry, move result: CrossRepoAuditResult) -> FinalAuditRegistry {
+    let results = reg.cross_repo_results
+    results.push(result)
+    FinalAuditRegistry {
+        summaries: reg.summaries,
+        repo_results: reg.repo_results,
+        cross_repo_results: results,
+        total_audits: reg.total_audits + 1u64,
+    }
+}
