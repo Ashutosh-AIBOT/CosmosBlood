@@ -2,7 +2,7 @@
 
 Blood-first (`v0.0.27`), server-deployable, multi-user architecture unifying the `L1`–`L12` universal identity hierarchy, 4 top-level modes (`Workspace`, `Profile`, `AI`, `Settings`), 3-mode per-card workspace (`Normal`, `Code`, `System`), and 17-section Global Settings Hub.
 
-## 1. Module Topology (`5 apps/` + `16 packages/` = `21` Blood Modules)
+## 1. Module Topology (`5 apps/` + `16 packages/` + `tests/` = `22` Blood Workspace Members)
 
 ### Client & Host Applications (`apps/`)
 - `apps/desktop/` — Native desktop shell (Blood `pkg/ui/app`, Wayland/X11/macOS/Windows)
@@ -43,6 +43,12 @@ Blood-first (`v0.0.27`), server-deployable, multi-user architecture unifying the
 Provider precedence: **`L12 Card → L9 Workspace → L8 Person → Global`**.
 
 ## 3. Hard Invariants
+
+See also:
+- [BRANCHING_AND_ACCOUNTS.md](./BRANCHING_AND_ACCOUNTS.md) — `28` `mod/*` branches, enterprise PR flow & 3-account lanes (`Ashutosh-AIBOT`, `yamilogic`, `yamiclaws`)
+- [PROTOCOLS_MCP_A2A_A2C.md](./PROTOCOLS_MCP_A2A_A2C.md) — MCP, A2A, and A2C protocol contracts & invariants
+- [SECURITY_AND_GUARDS.md](./SECURITY_AND_GUARDS.md) — security invariants & automated pre-commit/CI checks
+- [RELEASE_GATE.md](./RELEASE_GATE.md) — verified workspace matrix & live E2E release gates
 - Zero legacy brand identifiers, zero secrets in repo, zero hardcoded laptop paths/ports.
 - Source files `<= 300` lines; test files `<= 400` lines; token-only CSS.
 - Single backend store with strict tenant/scope isolation across every route, stream, and cache.
