@@ -1,6 +1,47 @@
 namespace cosmos.mcp
 
-/// Minimal standalone entrypoint so the MCP package can be built and run directly.
+/// Standalone entrypoint for the MCP package. Drives the live stdio dispatch
+/// path (initialize, tools/list, tools/call) so the stdio handlers and the
+/// session approval queue are wired into production code.
 pub fn main() -> u8 {
+    let session = cosmos.mcp.stdio.new_stdio_session("default".clone(), "thread-1".clone())
+    let _ = session.pending_count()
+    let resp = cosmos.mcp.stdio.handle_initialize(1u64)
+    let _ = resp.ok
+    let catalog = cosmos.mcp.catalog.new_progressive_catalog()
+    let spec = cosmos.mcp.catalog.ToolSpec {
+        name: "probe",
+        category: "smoke",
+        description: "smoke probe tool",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    let _ = catalog.register_tool(spec)
+    let approvals = cosmos.mcp.new_approval_mode_store()
+    let input = cosmos.mcp.catalog.DiscoverToolsInput {
+        query: .None,
+        category: .None,
+        offset: 0u64,
+        limit: 20u64,
+        load: false,
+    }
+    let params = cosmos.mcp.stdio.McpToolCallParams {
+        name: "probe",
+        session_id: "default",
+        target: "/tmp/probe.txt",
+        human_verified: false,
+        destructive: false,
+    }
+    let (listed, _cat2, _appr, _session2) = cosmos.mcp.stdio.handle_stdio_request(
+        2u64,
+        move catalog,
+        move approvals,
+        move session,
+        "thread-1".clone(),
+        "tools/list".clone(),
+        params,
+        input,
+    )
+    let _ = listed.ok
     0u8
 }

@@ -21,6 +21,27 @@ fn sample_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
     cat
 }
 
+fn auto_store() -> cosmos.mcp.ApprovalModeStore {
+    let store = cosmos.mcp.new_approval_mode_store()
+    store.upsert("thread-1", .None, .Auto)
+    store
+}
+
+/// Load the cold `dangerous_write` tool for the session so it can be invoked.
+fn load_dangerous_for(
+    move cat: cosmos.mcp.catalog.ProgressiveCatalog,
+    move session: StdioSession,
+) -> (cosmos.mcp.catalog.ProgressiveCatalog, StdioSession) {
+    let (listed, cat2, session2) = handle_tools_list(
+        0u64,
+        move cat,
+        move session,
+        cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("dangerous"), category: .None, offset: 0u64, limit: 20u64, load: true },
+    )
+    assert listed.ok
+    (cat2, session2)
+}
+
 test "jsonrpc initialize and tools list dispatch" {
     let init = handle_initialize(1u64)
     assert init.ok
@@ -28,29 +49,33 @@ test "jsonrpc initialize and tools list dispatch" {
     assert body.contains("cosmos-mcp")
     assert body.contains("tools")
 
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
     let cat = sample_catalog()
-    let (listed, cat2) = handle_tools_list(
+    let (listed, cat2, session2) = handle_tools_list(
         2u64,
         move cat,
-        "sess-1",
+        move session,
         cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 20u64, load: false },
     )
     assert listed.ok
     let listed_body = listed.result_json.unwrap_or("")
     assert listed_body.contains("discover_tools")
     assert listed_body.contains("total_matching")
+    assert listed_body.contains("\"pending_approvals\":0")
     assert cat2.tools.len() == 2
+    let _ = session2.pending_count()
 }
 
 test "tools call blocks unloaded and destructive without approval" {
     let cat = sample_catalog()
-    let approvals = cosmos.mcp.new_approval_mode_store()
-    approvals.upsert("thread-1", .None, .Review)
+    let approvals = auto_store()
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
 
-    let (not_loaded, cat2, appr2) = handle_tools_call(
+    let (not_loaded, cat2, _appr2, session2) = handle_tools_call(
         3u64,
         move cat,
         move approvals,
+        move session,
         "thread-1",
         McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
     )
@@ -60,18 +85,19 @@ test "tools call blocks unloaded and destructive without approval" {
         .None => assert false,
     }
 
-    let (listed, cat3) = handle_tools_list(
+    let (listed, cat3, session3) = handle_tools_list(
         4u64,
         move cat2,
-        "sess-1",
+        move session2,
         cosmos.mcp.catalog.DiscoverToolsInput { query: .Some("dangerous"), category: .None, offset: 0u64, limit: 20u64, load: true },
     )
     assert listed.ok
 
-    let (blocked, cat4, appr3) = handle_tools_call(
+    let (blocked, cat4, _appr3, session4) = handle_tools_call(
         5u64,
         move cat3,
-        move appr2,
+        auto_store(),
+        move session3,
         "thread-1",
         McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
     )
@@ -80,11 +106,14 @@ test "tools call blocks unloaded and destructive without approval" {
         .Some(e) => assert e.code == -32010i64,
         .None => assert false,
     }
+    // the rejected submission was enqueued as pending
+    assert session4.queue.pending_count("sess-1") == 1u64
 
-    let (ok, _cat5, _appr4) = handle_tools_call(
+    let (ok, _cat5, _appr4, session5) = handle_tools_call(
         6u64,
         move cat4,
-        move appr3,
+        auto_store(),
+        move session4,
         "thread-1",
         McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: true, destructive: true },
     )
@@ -92,4 +121,148 @@ test "tools call blocks unloaded and destructive without approval" {
     let body = ok.result_json.unwrap_or("")
     assert body.contains("dangerous_write")
     assert body.contains("accepted")
+    // the human decision resolved the queued request
+    assert session5.queue.pending_count("sess-1") == 0u64
+}
+
+test "tools call enqueues a pending approval for destructive submission without human verification" {
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let (cat, session) = load_dangerous_for(sample_catalog(), session)
+
+    let (rejected, cat2, _appr2, session2) = handle_tools_call(
+        7u64,
+        move cat,
+        auto_store(),
+        move session,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !rejected.ok
+    match rejected.error {
+        .Some(e) => assert e.code == -32010i64,
+        .None => assert false,
+    }
+    assert session2.queue.pending_count("sess-1") == 1u64
+
+    // a second submission queues another pending request
+    let (rejected2, _cat3, _appr3, session3) = handle_tools_call(
+        8u64,
+        move cat2,
+        auto_store(),
+        move session2,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !rejected2.ok
+    assert session3.queue.pending_count("sess-1") == 2u64
+}
+
+test "human verification decides the queued approval and dispatches the tool" {
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let (cat, session) = load_dangerous_for(sample_catalog(), session)
+
+    let (rejected, cat2, approvals, session2) = handle_tools_call(
+        9u64,
+        move cat,
+        auto_store(),
+        move session,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !rejected.ok
+    assert session2.queue.pending_count("sess-1") == 1u64
+
+    let (accepted, cat3, _appr3, session3) = handle_tools_call(
+        10u64,
+        move cat2,
+        move approvals,
+        move session2,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: true, destructive: true },
+    )
+    assert accepted.ok
+    let body = accepted.result_json.unwrap_or("")
+    assert body.contains("dangerous_write")
+    assert body.contains("accepted")
+    assert session3.queue.pending_count("sess-1") == 0u64
+}
+
+test "agent sender cannot decide a queued approval" {
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let (cat, session) = load_dangerous_for(sample_catalog(), session)
+
+    let (rejected, cat2, _appr2, session2) = handle_tools_call(
+        14u64,
+        move cat,
+        auto_store(),
+        move session,
+        "thread-1",
+        McpToolCallParams { name: "dangerous_write", session_id: "sess-1", target: "/tmp/out.txt", human_verified: false, destructive: true },
+    )
+    assert !rejected.ok
+    assert session2.queue.pending_count("sess-1") == 1u64
+    // an agent subprocess sender is blocked from deciding the queue
+    let decision = session2.queue.decide(.AgentSubprocess, "apr:dangerous_write:/tmp/out.txt", .AllowOnce, 1u64)
+    assert decision == .AgentSenderBlocked
+    assert session2.queue.pending_count("sess-1") == 1u64
+}
+
+test "protected target requires an enqueued decision even when not destructive" {
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let cat = sample_catalog()
+
+    let (rejected, _cat2, _appr2, session2) = handle_tools_call(
+        11u64,
+        move cat,
+        auto_store(),
+        move session,
+        "thread-1",
+        McpToolCallParams { name: "discover_tools", session_id: "sess-1", target: "/etc/cosmos/master.key", human_verified: false, destructive: false },
+    )
+    assert !rejected.ok
+    match rejected.error {
+        .Some(e) => assert e.code == -32010i64,
+        .None => assert false,
+    }
+    assert session2.queue.pending_count("sess-1") == 1u64
+}
+
+test "stdio dispatcher routes initialize and tools/list through the wired handlers" {
+    let session = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let cat = sample_catalog()
+    let approvals = auto_store()
+    let input = cosmos.mcp.catalog.DiscoverToolsInput { query: .None, category: .None, offset: 0u64, limit: 20u64, load: false }
+
+    let (resp, _cat2, _appr, session2) = handle_stdio_request(
+        20u64,
+        move cat,
+        move approvals,
+        move session,
+        "thread-1".clone(),
+        "tools/list".clone(),
+        McpToolCallParams { name: "discover_tools", session_id: "sess-1", target: "", human_verified: false, destructive: false },
+        input.clone(),
+    )
+    assert resp.ok
+    let body = resp.result_json.unwrap_or("")
+    assert body.contains("discover_tools")
+    assert body.contains("\"pending_approvals\":0")
+    let _ = session2.pending_count()
+
+    let session3 = new_stdio_session("sess-1".clone(), "thread-1".clone())
+    let cat3 = sample_catalog()
+    let approvals3 = auto_store()
+    let (init_resp, _cat4, _appr4, _session4) = handle_stdio_request(
+        21u64,
+        move cat3,
+        move approvals3,
+        move session3,
+        "thread-1".clone(),
+        "initialize".clone(),
+        McpToolCallParams { name: "", session_id: "sess-1", target: "", human_verified: false, destructive: false },
+        input,
+    )
+    assert init_resp.ok
+    let init_body = init_resp.result_json.unwrap_or("")
+    assert init_body.contains("cosmos-mcp")
 }

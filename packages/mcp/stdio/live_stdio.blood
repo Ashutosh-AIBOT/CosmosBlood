@@ -56,16 +56,47 @@ pub fn handle_initialize(id: u64) -> JsonRpcResponse {
     mcp_ok(id, "{\"protocolVersion\":\"2025-03-26\",\"serverInfo\":{\"name\":\"cosmos-mcp\",\"version\":\"0.1.0\"},\"capabilities\":{\"tools\":{}}}")
 }
 
+/// A live stdio session: each session owns its own approval queue so
+/// destructive/protected tool submissions can be enqueued and decided.
+pub struct StdioSession {
+    pub session_id: str
+    pub thread_id: str
+    pub queue: cosmos.mcp.approval.ApprovalQueue
+}
+
+/// Create a new stdio session backed by an empty approval queue.
+pub fn new_stdio_session(session_id: str, thread_id: str) -> StdioSession {
+    StdioSession {
+        session_id: session_id.clone(),
+        thread_id: thread_id.clone(),
+        queue: cosmos.mcp.approval.new_approval_queue(),
+    }
+}
+
+/// Pending approval count for this session's scope.
+pub fn StdioSession.pending_count(session: StdioSession) -> u64 {
+    session.queue.pending_count(session.session_id.clone())
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ToolsListStatus {
+    pub result: cosmos.mcp.catalog.DiscoverToolsResult
+    pub pending_approvals: u64
+}
+
 pub fn handle_tools_list(
     id: u64,
     move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
-    session_id: str,
+    move session: StdioSession,
     input: cosmos.mcp.catalog.DiscoverToolsInput,
-) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog) {
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, StdioSession) {
+    let session_id = session.session_id.clone()
     let cat = catalog
-    let res = cat.discover_tools(session_id, input)
-    let body = std.json.encode<cosmos.mcp.catalog.DiscoverToolsResult>(res)
-    (mcp_ok(id, body), cat)
+    let res = cat.discover_tools(session_id.clone(), input)
+    let pending = session.queue.pending_count(session_id)
+    let status = ToolsListStatus { result: res, pending_approvals: pending }
+    let body = std.json.encode<ToolsListStatus>(status)
+    (mcp_ok(id, body), cat, session)
 }
 
 fn is_blocked_destructive(
@@ -81,25 +112,77 @@ pub fn handle_tools_call(
     id: u64,
     move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
     move approvals: cosmos.mcp.ApprovalModeStore,
+    move session: StdioSession,
     thread_id: str,
     params: McpToolCallParams,
-) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore) {
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, StdioSession) {
     let name = params.name.trim()
     if (name.is_empty()) {
-        return (mcp_error(id, -32602i64, "tool_name_required"), catalog, approvals)
+        return (mcp_error(id, -32602i64, "tool_name_required"), catalog, approvals, session)
     }
     if (!catalog.can_invoke(params.session_id.clone(), name.clone())) {
-        return (mcp_error(id, -32004i64, "tool_not_loaded"), catalog, approvals)
+        return (mcp_error(id, -32004i64, "tool_not_loaded"), catalog, approvals, session)
     }
     let eff = approvals.effective(thread_id.clone())
+    let needs_approval = params.destructive || cosmos.mcp.approval.is_protected_target(params.target.clone())
+    let approval_id = "apr:${name}:${params.target}"
+    // Tool submission flow: destructive or protected tools must be enqueued for
+    // human decision before they can be dispatched.
+    if (needs_approval && !params.human_verified) {
+        session.queue.enqueue(
+            approval_id.clone(),
+            "tenant-1".clone(),
+            params.session_id.clone(),
+            thread_id.clone(),
+            name.clone(),
+            params.target.clone(),
+            0u64,
+        )
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, session)
+    }
+    // Tool dispatch path: a human-verified submission decides the queued request.
+    if (needs_approval && params.human_verified) {
+        let decided = session.queue.decide(.HumanUi, approval_id.clone(), .AllowOnce, 1u64)
+        if (decided == .AgentSenderBlocked || decided == .StaleRevision || decided == .ProtectedAlwaysForbidden) {
+            return (mcp_error(id, -32010i64, "approval_not_decided"), catalog, approvals, session)
+        }
+    }
     if (is_blocked_destructive(eff.mode, params.target.clone(), params.destructive)) {
         if (!params.human_verified) {
-            return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
+            return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, session)
         }
     }
     if (params.destructive && !params.human_verified && cosmos.mcp.approval.is_protected_target(params.target.clone())) {
-        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, session)
     }
     let result = "{\"tool\":\"${name}\",\"status\":\"accepted\",\"effective_mode\":\"${eff.mode}\"}"
-    (mcp_ok(id, result), catalog, approvals)
+    (mcp_ok(id, result), catalog, approvals, session)
+}
+
+/// Dispatch an inbound JSON-RPC method on a live stdio session. This is the
+/// production call path that wires initialize, tools/list, and tools/call
+/// together with the session's approval queue.
+pub fn handle_stdio_request(
+    id: u64,
+    move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
+    move approvals: cosmos.mcp.ApprovalModeStore,
+    move session: StdioSession,
+    thread_id: str,
+    method: str,
+    params: McpToolCallParams,
+    input: cosmos.mcp.catalog.DiscoverToolsInput,
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, StdioSession) {
+    if (method == "initialize") {
+        let resp = handle_initialize(id)
+        return (resp, catalog, approvals, session)
+    }
+    if (method == "tools/list") {
+        let (resp, cat2, session2) = handle_tools_list(id, move catalog, move session, input)
+        return (resp, cat2, approvals, session2)
+    }
+    if (method == "tools/call") {
+        let (resp, cat2, appr2, session2) = handle_tools_call(id, move catalog, move approvals, move session, thread_id, params)
+        return (resp, cat2, appr2, session2)
+    }
+    (mcp_error(id, -32601i64, "method_not_found"), catalog, approvals, session)
 }
