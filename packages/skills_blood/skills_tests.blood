@@ -1,0 +1,48 @@
+namespace cosmos.skills_blood
+
+test "skill_definition has correct defaults" {
+    let s = skill_definition()
+    assert s.id == ""
+    assert s.name == ""
+    assert s.version == "0.1.0"
+    assert s.category == "general"
+    assert s.is_active == false
+    assert s.capabilities.len() == 0u64
+    assert skill_definition_description() == "Skill definition: Haarness skill definition."
+}
+
+test "skill_execution has correct defaults" {
+    let e = skill_execution()
+    assert e.id == ""
+    assert e.skill_id == ""
+    assert e.status == "pending"
+    assert e.started_at_ms == 0u64
+    assert e.completed_at_ms == 0u64
+    assert e.result == .None
+    assert skill_execution_description() == "Skill execution: Skill execution record."
+}
+
+test "skills_registry has correct defaults" {
+    let r = skills_registry()
+    assert r.definitions.len() == 0u64
+    assert r.executions.len() == 0u64
+    assert r.total_skills == 0u64
+    assert skills_registry_description() == "Skills registry: Combined skill definitions and executions."
+}
+
+test "register_skill adds definition and increments count" {
+    let reg = skills_registry()
+    let definition = SkillDefinition {
+        id: "skill-1".clone(),
+        name: "Test Skill".clone(),
+        version: "1.0.0".clone(),
+        category: "automation".clone(),
+        is_active: true,
+        capabilities: ["read".clone(), "write".clone()],
+    }
+    let reg2 = register_skill(reg, definition)
+    assert reg2.definitions.len() == 1u64
+    assert reg2.total_skills == 1u64
+    assert reg2.definitions[0].name == "Test Skill"
+    assert reg2.definitions[0].category == "automation"
+}

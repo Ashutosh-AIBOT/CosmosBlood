@@ -1,0 +1,10 @@
+Package {
+    name: "cosmos.skills_blood"
+    version: "0.2.0"
+    src: "."
+    caps: [.Fs, .Env, .Clock, .Random]
+    test_caps: [.Fs, .Env, .Clock, .Random]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}
