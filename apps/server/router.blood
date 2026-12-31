@@ -7,9 +7,25 @@ pub struct HttpReply {
     pub body: str
 }
 
+/// Escape untrusted text for safe inclusion inside a JSON string literal.
+fn json_escape(raw: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(raw.len() + 8u64)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b == 34u8) { buf.push_byte(92u8); buf.push_byte(34u8) }
+        else if (b == 92u8) { buf.push_byte(92u8); buf.push_byte(92u8) }
+        else if (b == 10u8) { buf.push_byte(92u8); buf.push_byte(110u8) }
+        else if (b == 13u8) { buf.push_byte(92u8); buf.push_byte(114u8) }
+        else if (b == 9u8) { buf.push_byte(92u8); buf.push_byte(116u8) }
+        else if (b < 32u8) { buf.push_byte(32u8) }
+        else { buf.push_byte(b) }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
 /// Build JSON listing all 8 canonical CLI contracts from `cosmos.providers`.
 fn cli_registry_json() -> str {
-    let out = "[".clone()
+    let out = "["
     let first = true
     for cli in cosmos.providers.all_cli_kinds() {
         let c = cosmos.providers.contract_for_cli(cli)
@@ -44,10 +60,16 @@ pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
         return HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: "${page}${nav}" }
     }
     if (p == "/health" || p == "/api/v1/health") {
+        let snap = health_snapshot(
+            ServerBindConfig { data_dir: ".cosmos-data", state_root: ".cosmos-data" },
+            .Ready,
+            0u32,
+            false,
+        )
         return HttpReply {
             status: 200u16,
             content_type: "application/json",
-            body: "{\"status\":\"ok\",\"engine\":\"blood\",\"members\":22}",
+            body: "{\"status\":\"ok\",\"engine\":\"blood\",\"state\":\"${snap.state}\",\"db_ok\":${snap.db_ok}}",
         }
     }
     if (p == "/api/v1/cli-registry/detect") {
@@ -65,9 +87,10 @@ pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
             body: "{\"visible\":${badge.visible},\"connected_clients\":${badge.connected_clients},\"pending_approvals\":${badge.pending_approvals},\"mode\":\"view\"}",
         }
     }
+    let safe_path = json_escape(p)
     HttpReply {
         status: 404u16,
         content_type: "application/json",
-        body: "{\"error\":\"not_found\",\"path\":\"${p}\"}",
+        body: "{\"error\":\"not_found\",\"path\":\"${safe_path}\"}",
     }
 }

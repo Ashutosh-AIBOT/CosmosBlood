@@ -3,7 +3,7 @@ import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
 import { join, resolve, relative } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
-const SCAN_ROOTS = ['packages', 'apps', 'frontend', 'desktop', 'deploy', 'scripts'];
+const DEFAULT_SCAN_ROOTS = ['packages', 'apps', 'frontend', 'desktop', 'deploy', 'scripts', 'tests', 'docs'];
 const EXCLUDED_DIRS = new Set(['.git', 'node_modules', 'dist', 'target', '.worktrees']);
 const SELF_EXCLUDED = new Set([
   'scripts/check-brand-leaks.mjs',
@@ -15,40 +15,42 @@ const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '
 function parseArgs(argv) {
   let root = process.cwd();
   let staged = false;
+  const dirs = [];
   for (let i = 0; i < argv.length; i += 1) {
     if (argv[i] === '--root' && argv[i + 1]) {
       root = resolve(argv[++i]);
     } else if (argv[i] === '--staged') {
       staged = true;
+    } else if (!argv[i].startsWith('-')) {
+      dirs.push(argv[i].replace(/\\/g, '/').replace(/\/+$/, ''));
     }
   }
-  return { root, staged };
+  return { root, staged, scanRoots: dirs.length > 0 ? dirs : DEFAULT_SCAN_ROOTS };
 }
 
-function isScannable(rel) {
+function isScannable(rel, scanRoots) {
   const norm = rel.replace(/\\/g, '/');
   if (SELF_EXCLUDED.has(norm)) return false;
-  const top = norm.split('/')[0];
-  if (!SCAN_ROOTS.includes(top)) return false;
+  if (!scanRoots.some((d) => norm === d || norm.startsWith(`${d}/`))) return false;
   const dot = norm.lastIndexOf('.');
   if (dot !== -1 && BINARY_EXTS.has(norm.slice(dot).toLowerCase())) return false;
   return true;
 }
 
-function walk(dir, root, out) {
+function walk(dir, root, scanRoots, out) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (EXCLUDED_DIRS.has(entry.name)) continue;
     const full = join(dir, entry.name);
     if (entry.isDirectory()) {
-      walk(full, root, out);
+      walk(full, root, scanRoots, out);
     } else if (entry.isFile()) {
       const rel = relative(root, full).replace(/\\/g, '/');
-      if (isScannable(rel)) out.push(rel);
+      if (isScannable(rel, scanRoots)) out.push(rel);
     }
   }
 }
 
-function collectFiles(root, staged) {
+function collectFiles(root, staged, scanRoots) {
   if (staged) {
     const out = execFileSync('git', ['diff', '--cached', '--name-only', '--diff-filter=ACM'], {
       cwd: root,
@@ -57,19 +59,19 @@ function collectFiles(root, staged) {
     return out
       .split('\n')
       .map((f) => f.trim().replace(/\\/g, '/'))
-      .filter((f) => f && isScannable(f) && existsSync(join(root, f)) && statSync(join(root, f)).isFile());
+      .filter((f) => f && isScannable(f, scanRoots) && existsSync(join(root, f)) && statSync(join(root, f)).isFile());
   }
   const files = [];
-  for (const dirName of SCAN_ROOTS) {
+  for (const dirName of scanRoots) {
     const full = join(root, dirName);
-    if (existsSync(full) && statSync(full).isDirectory()) walk(full, root, files);
+    if (existsSync(full) && statSync(full).isDirectory()) walk(full, root, scanRoots, files);
   }
   return files.sort();
 }
 
 function main() {
-  const { root, staged } = parseArgs(process.argv.slice(2));
-  const files = collectFiles(root, staged);
+  const { root, staged, scanRoots } = parseArgs(process.argv.slice(2));
+  const files = collectFiles(root, staged, scanRoots);
   const violations = [];
 
   for (const rel of files) {

@@ -20,7 +20,7 @@ fn read_stream(fd: std.os.Fd) -> str needs { std.os.Libc } {
     } catch {
         std.os.Errno { .. } => 0u64,
     }
-    if (got == 0u64) { return "".clone() }
+    if (got == 0u64) { return "" }
     let out = std.bytes.Bytes.with_capacity(got)
     for i in 0..got {
         out.push_byte(buf[i])
@@ -64,7 +64,7 @@ fn parse_head(raw: str) -> Option<std.text.Pair> {
     .Some(std.text.Pair { before: parts[0].clone(), after: parts[1].clone() })
 }
 
-fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc, std.sys.Net } {
+fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc } {
     let accepted: Option<std.os.Fd> = try {
         .Some(std.os.accept(listener)?)
     } catch {
@@ -91,7 +91,7 @@ fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc, std.sys.Net } {
 /// Live pure-Blood `cosmos-server` entrypoint.
 /// Binds a real TCP listener and serves HTTP/1.1 requests via `dispatch_http_request`.
 pub fn main() -> u8
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+    needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio }
 {
     std.sys.Process.ignore_sigpipe()
     let host = env_or("COSMOS_BIND_HOST", env_or("COSMOS_HOST", "127.0.0.1"))
@@ -101,6 +101,12 @@ pub fn main() -> u8
     let cfg = ServerBindConfig { host: host.clone(), port: port.to_u16(), data_dir, state_root, web_dist_dir: std.sys.Env.var("COSMOS_WEB_DIST"), mcp_bridge_bin: std.sys.Env.var("COSMOS_MCP_BRIDGE_BIN") }
     if (!validate_bind(cfg.clone())) {
         std.sys.Stdio.eprintln("cosmos-server: invalid bind configuration")
+        return 1u8
+    }
+    let public_origin = env_or("COSMOS_PUBLIC_ORIGIN", "http://${cfg.host}:${cfg.port}")
+    let tls_enabled = public_origin.trim().lower().starts_with("https://")
+    if (!is_valid_deploy_config(DeployConfig { public_origin, tls_enabled })) {
+        std.sys.Stdio.eprintln("cosmos-server: invalid deploy configuration")
         return 1u8
     }
     let addr = try {
@@ -144,9 +150,15 @@ pub fn main() -> u8
         .None => -1i32,
     }
     let listener_fd = std.os.BorrowedFd.raw_fd(std.os.Fd.borrow(listener))
-    let _ = try { std.sys.Poll.register(mut poll, listener_fd, std.sys.Token { raw: LISTENER_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => false }
+    let reg_listener = try { std.sys.Poll.register(mut poll, listener_fd, std.sys.Token { raw: LISTENER_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => { std.sys.Stdio.eprintln("cosmos-server: poll register listener failed: ${e}"); false } }
+    if (!reg_listener) {
+        std.sys.Signals.close(move signals) ?? ()
+        std.sys.Poll.close(mut poll) ?? ()
+        std.os.close_quiet(move listener)
+        return 1u8
+    }
     if (sig_fd >= 0i32) {
-        let _ = try { std.sys.Poll.register(mut poll, sig_fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => false }
+        let _reg_sig = try { std.sys.Poll.register(mut poll, sig_fd, std.sys.Token { raw: SIGNAL_TOKEN }, std.sys.Interest.of(.Readable))?; true } catch { e => { std.sys.Stdio.eprintln("cosmos-server: poll register signal failed: ${e}"); false } }
     }
     let state = transition_server_state(.Booting, .Ready) ?? .Booting
     std.sys.Stdio.eprintln("COSMOS_SERVER_URL=http://${cfg.host}:${cfg.port}")
@@ -171,14 +183,14 @@ pub fn main() -> u8
                     }
                 }
             } else if (ev.token.raw == LISTENER_TOKEN) {
-                let keep_accepting = !draining
+                let keep_accepting = !draining && accepts_new_requests(state)
                 while (keep_accepting) {
                     let did = serve_once(listener)
                     if (!did) { keep_accepting = false }
                 }
             }
         }
-        if (draining) { break }
+        if (draining && can_finish_drain(0u32, 0u64, 0u64)) { break }
     }
     let _ = transition_server_state(state, .Draining) ?? .Draining
     std.sys.Signals.close(move signals) ?? ()

@@ -106,7 +106,7 @@ pub fn in_window(day_iso: str, since_day_iso: str, until_day_iso: str) -> bool {
 fn aggregate_by(events: Vec<UsageEvent>, since: str, until: str, kind: str) -> Vec<AggregateRow> {
     let out: Vec<AggregateRow> = []
     for ev in events {
-        if (!in_window(ev.day_iso.clone(), since.clone(), until.clone())) { continue }
+        if (!in_window(ev.day_iso, since, until)) { continue }
         let key = match kind {
             "provider" => ev.provider.clone(),
             "model" => ev.model_id.clone(),

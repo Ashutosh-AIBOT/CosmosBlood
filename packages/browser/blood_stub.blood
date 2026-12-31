@@ -44,9 +44,15 @@ pub fn blood_screenshot_unsupported() -> cosmos.contracts.ScreenshotResult fails
 
 pub fn is_loopback_http_origin(origin: str) -> bool {
     let lower = std.text.ascii_lower_str(origin.trim())
-    lower.starts_with("http://127.0.0.1")
-        || lower.starts_with("http://localhost")
-        || lower.starts_with("http://[::1]")
+    let hosts = ["http://127.0.0.1", "http://localhost", "http://[::1]"]
+    for prefix in hosts {
+        if (lower == prefix) { return true }
+        if (lower.starts_with(prefix)) {
+            let next_byte = lower.byte(prefix.len())
+            if (next_byte == 58u8 || next_byte == 47u8) { return true }
+        }
+    }
+    false
 }
 
 @derive(Copy)
