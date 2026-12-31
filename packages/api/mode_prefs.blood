@@ -1,0 +1,31 @@
+namespace cosmos.api
+
+@derive(Eq, Show, std.Json)
+pub struct AppModePrefs {
+    pub base_mode: str = "advanced"
+    pub profile_sidebar_collapsed: bool = false
+    pub revision: u64 = 1
+}
+
+pub fn is_valid_base_mode(raw: str) -> bool {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "advanced" | "profile" | "ai" => true
+        _ => false
+    }
+}
+
+pub fn update_mode_prefs(
+    current: AppModePrefs,
+    next_base_mode: str,
+    sidebar_collapsed: bool,
+) -> AppModePrefs fails { cosmos.contracts.AppError } {
+    let normalized = std.text.ascii_lower_str(next_base_mode.trim())
+    if (!is_valid_base_mode(normalized.clone())) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_base_mode", "use_advanced_profile_or_ai")
+    }
+    AppModePrefs {
+        base_mode: normalized,
+        profile_sidebar_collapsed: sidebar_collapsed,
+        revision: current.revision + 1,
+    }
+}
