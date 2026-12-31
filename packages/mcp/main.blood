@@ -1,6 +1,8 @@
 namespace cosmos.mcp
 
-/// Minimal standalone entrypoint so the MCP package can be built and run directly.
-pub fn main() -> u8 {
-    0u8
+/// Live pure-Blood `cosmos-mcp-bridge` stdio JSON-RPC daemon entrypoint.
+/// Reads newline-delimited JSON-RPC requests from stdin, writes responses to
+/// stdout, and sends diagnostics strictly to stderr.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    cosmos.mcp.stdio.run_stdio_daemon()
 }

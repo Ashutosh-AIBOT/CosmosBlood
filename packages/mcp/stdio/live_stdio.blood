@@ -53,7 +53,7 @@ pub fn mcp_ok(id: u64, result_json: str) -> JsonRpcResponse {
 }
 
 pub fn handle_initialize(id: u64) -> JsonRpcResponse {
-    mcp_ok(id, "{\"protocolVersion\":\"2025-03-26\",\"serverInfo\":{\"name\":\"cosmos-mcp\",\"version\":\"0.1.0\"},\"capabilities\":{\"tools\":{}}}")
+    mcp_ok(id, "{\"protocolVersion\":\"2025-03-26\",\"serverInfo\":{\"name\":\"cosmos-mcp-bridge\",\"version\":\"0.1.0\"},\"capabilities\":{\"tools\":{}}}")
 }
 
 pub fn handle_tools_list(

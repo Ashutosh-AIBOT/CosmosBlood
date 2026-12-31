@@ -2,14 +2,13 @@ Package {
     name: "cosmos.verification"
     version: "0.1.0"
     src: "."
-    caps: [.Clock, .Env, .Fs, .Random]
-    test_caps: [.Clock, .Env, .Fs, .Random]
+    caps: [.Clock, .Env, .Fs, .Random, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Random, .Stdio]
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.config", caps: [.Env, .Fs] }
         Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
         Dep { name: "cosmos.providers", caps: [.Env, .Fs] }
-        Dep { name: "cosmos.mcp", caps: [.Clock, .Fs, .Random] }
         Dep { name: "cosmos.ui_core" }
     ]
 }
