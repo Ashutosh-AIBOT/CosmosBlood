@@ -1,0 +1,60 @@
+namespace cosmos.ui_core.workspace
+
+pub const MAX_ATTACHMENTS: u32 = 10u32
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TriggerKind {
+    MentionFile,
+    ProjectRef,
+    SlashCommand,
+    SkillRef,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ParsedTrigger {
+    pub kind: TriggerKind
+    pub query: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AttachmentItem {
+    pub id: str
+    pub name: str
+    pub size_bytes: u64
+}
+
+pub fn parse_composer_trigger(token: str) -> Option<ParsedTrigger> {
+    let t = token.trim()
+    if (t.len() < 2) { return .None }
+    let rest = t[1..t.len()].clone()
+    if (t.starts_with("@")) { return .Some(ParsedTrigger { kind: .MentionFile, query: rest }) }
+    if (t.starts_with("#")) { return .Some(ParsedTrigger { kind: .ProjectRef, query: rest }) }
+    if (t.starts_with("/")) { return .Some(ParsedTrigger { kind: .SlashCommand, query: rest }) }
+    if (t.starts_with("$")) { return .Some(ParsedTrigger { kind: .SkillRef, query: rest }) }
+    .None
+}
+
+pub fn add_attachment(
+    tray: Vec<AttachmentItem>,
+    item: AttachmentItem,
+) -> Vec<AttachmentItem> fails { cosmos.contracts.AppError } {
+    if (tray.len() >= MAX_ATTACHMENTS.to_u64()) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "max_attachments_reached", "remove_an_attachment")
+    }
+    if (item.id.trim().is_empty() || item.name.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "attachment_fields_required", "provide_id_and_name")
+    }
+    let out = tray.clone()
+    out.push(item.clone())
+    out
+}
+
+pub fn remove_attachment(tray: Vec<AttachmentItem>, id: str) -> Vec<AttachmentItem> {
+    let out: Vec<AttachmentItem> = []
+    for a in tray {
+        if (a.id != id) {
+            out.push(a.clone())
+        }
+    }
+    out
+}

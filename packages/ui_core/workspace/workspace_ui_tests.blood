@@ -1,0 +1,56 @@
+namespace cosmos.ui_core.workspace
+
+test "composer trigger parser recognizes @, #, /, and $ prefixes" {
+    let .Some(t1) = parse_composer_trigger("@main.blood") else { assert false }
+    assert t1.kind == .MentionFile
+    assert t1.query == "main.blood"
+
+    let .Some(t2) = parse_composer_trigger("#cosmos") else { assert false }
+    assert t2.kind == .ProjectRef
+
+    let .Some(t3) = parse_composer_trigger("/plan") else { assert false }
+    assert t3.kind == .SlashCommand
+
+    let .Some(t4) = parse_composer_trigger("$$tdd") else { assert false }
+    assert t4.kind == .SkillRef
+
+    assert parse_composer_trigger("plain") is .None
+    assert parse_composer_trigger("@") is .None
+}
+
+test "attachment tray enforces max limit and removes cleanly" {
+    let tray: Vec<AttachmentItem> = []
+    for i in 0..10 {
+        tray = add_attachment(tray, AttachmentItem { id: "a${i}", name: "f${i}.txt", size_bytes: 12 })?
+    }
+    assert tray.len() == 10
+
+    let overflow = match (try { add_attachment(tray.clone(), AttachmentItem { id: "extra", name: "x.txt", size_bytes: 1 })? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ResourceLimitExceeded
+    }
+    assert overflow
+
+    let after = remove_attachment(tray, "a3")
+    assert after.len() == 9
+}
+
+test "right context panel gates tabs by role and clamps width" {
+    assert clamp_right_panel_width(120u16) == 260u16
+    assert clamp_right_panel_width(800u16) == 520u16
+    assert can_view_tab(.Mcp, .ExternalMcp)
+    assert !can_view_tab(.Git, .ExternalMcp)
+    assert can_view_tab(.Git, .Member)
+
+    let s0 = RightPanelState {}
+    let s1 = open_tab_safely(s0.clone(), .Git, .ExternalMcp)
+    assert !s1.open
+
+    let s2 = defer_tab_activation(s0, "  skills-tab ")
+    assert s2.pending_tab_id == .Some("skills-tab")
+
+    let s3 = open_tab_safely(s2, .Skills, .Owner)
+    assert s3.open
+    assert s3.active_tab == .Skills
+    assert s3.pending_tab_id is .None
+}
