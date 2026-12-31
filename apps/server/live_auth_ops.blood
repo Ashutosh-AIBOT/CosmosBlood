@@ -7,7 +7,7 @@ pub fn handle_register(
 ) -> AuthResult
     needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let email = parse_json_string_field(body, "email") ?? ""
+    let email = parse_json_string_field(body, "email") ?? parse_json_string_field(body, "identifier") ?? ""
     let password = parse_json_string_field(body, "password") ?? ""
     let name = parse_json_string_field(body, "display_name") ?? "Owner"
     if (email.trim().is_empty() || password.len() < 10u64) {

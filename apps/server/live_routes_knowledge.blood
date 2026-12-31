@@ -1,0 +1,37 @@
+namespace cosmos.server
+
+pub fn handle_get_knowledge(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let items = try {
+        cosmos.modules.knowledge.load_desk_items(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.knowledge.DeskItem>>(items)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_post_knowledge(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Random }
+{
+    let item = std.json.decode<cosmos.modules.knowledge.DeskItem>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_desk_item_json"), set_cookie: .None } }
+    }
+    if (item.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "knowledge_scope_forbidden"), set_cookie: .None }
+    }
+    try {
+        cosmos.modules.knowledge.append_desk_item(state_root, scope_id.clone(), item)?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"scope_id\":\"${json_escape(scope_id)}\"}", set_cookie: .None }
+}

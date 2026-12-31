@@ -1,0 +1,47 @@
+namespace cosmos.server
+
+pub fn handle_post_schedules_leases_acquire(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs, ServerNative }
+{
+    let input = std.json.decode<LeaseAcquireInput>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_lease_acquire_json"), set_cookie: .None } }
+    }
+    if (input.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "schedule_scope_forbidden"), set_cookie: .None }
+    }
+    let outcome = try {
+        cosmos.modules.schedules.acquire_lease_persisted(
+            state_root,
+            scope_id.clone(),
+            input.schedule_id.clone(),
+            input.owner_id.clone(),
+            now_ms_i64(),
+            input.ttl_ms,
+        )?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let status = if (outcome == cosmos.modules.schedules.LeaseOutcome.Acquired) { 200u16 } else { 409u16 }
+    let outcome_str = match outcome { .Acquired => "acquired", .Busy => "busy" }
+    let body = "{\"ok\":${outcome == cosmos.modules.schedules.LeaseOutcome.Acquired},\"outcome\":\"${json_escape(outcome_str)}\",\"schedule_id\":\"${json_escape(input.schedule_id)}\"}"
+    HttpReply { status, content_type: "application/json", body, set_cookie: .None }
+}
+
+fn now_ms_i64() -> i64
+    needs { ServerNative }
+{
+    let ms = ServerNative.now_ms()
+    if (ms > 0i64) { ms } else { 1700000000001i64 }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct LeaseAcquireInput {
+    pub schedule_id: str
+    pub owner_id: str
+    pub scope_id: str
+    pub ttl_ms: i64
+}
