@@ -1,0 +1,95 @@
+namespace cosmos.server
+
+test "route_registry ServerRoute matches method and path" {
+    let route = ServerRoute.new("POST", "/api/v1/auth/login", "handle_login", false, false)
+    assert route.matches("POST", "/api/v1/auth/login")
+    assert !route.matches("GET", "/api/v1/auth/login")
+    assert !route.matches("POST", "/api/v1/auth/register")
+    assert route.requires_csrf() == false
+    assert route.requires_origin() == false
+}
+
+test "route_registry ServerRoute requires_csrf and requires_origin" {
+    let csrf_route = ServerRoute.new("POST", "/api/v1/auth/logout", "handle_logout", true, true)
+    assert csrf_route.requires_csrf() == true
+    assert csrf_route.requires_origin() == true
+
+    let no_csrf_route = ServerRoute.new("GET", "/api/v1/auth/me", "handle_me", false, true)
+    assert no_csrf_route.requires_csrf() == false
+    assert no_csrf_route.requires_origin() == true
+}
+
+test "route_registry RouteRegistry register and len" {
+    let mut reg = RouteRegistry.new()
+    assert reg.len() == 0u64
+
+    reg = reg.register(ServerRoute.new("GET", "/api/v1/test", "handler", false, false))
+    assert reg.len() == 1u64
+
+    reg = reg.register(ServerRoute.new("POST", "/api/v1/test2", "handler2", true, true))
+    assert reg.len() == 2u64
+}
+
+test "route_registry RouteRegistry find returns matching route" {
+    let reg = RouteRegistry.new()
+        .register(ServerRoute.new("GET", "/api/v1/items", "list_items", false, false))
+        .register(ServerRoute.new("POST", "/api/v1/items", "create_item", true, true))
+
+    let found = reg.find("GET", "/api/v1/items")
+    match (found) {
+        .Some(r) => {
+            assert r.handler == "list_items"
+            assert r.requires_csrf() == false
+        }
+        .None => assert false,
+    }
+
+    let found_post = reg.find("POST", "/api/v1/items")
+    match (found_post) {
+        .Some(r) => {
+            assert r.handler == "create_item"
+            assert r.requires_csrf() == true
+        }
+        .None => assert false,
+    }
+
+    let not_found = reg.find("DELETE", "/api/v1/items")
+    assert not_found == .None
+
+    let wrong_path = reg.find("GET", "/api/v1/other")
+    assert wrong_path == .None
+}
+
+test "route_registry default_registry has expected routes" {
+    let reg = default_registry()
+    assert reg.len() > 0u64
+
+    // Auth routes present
+    assert reg.find("POST", "/api/v1/auth/register") is .Some(_)
+    assert reg.find("POST", "/api/v1/auth/login") is .Some(_)
+    assert reg.find("POST", "/api/v1/auth/logout") is .Some(_)
+    assert reg.find("GET", "/api/v1/auth/me") is .Some(_)
+
+    // Settings routes present
+    assert reg.find("GET", "/api/v1/settings/*") is .Some(_)
+    assert reg.find("PUT", "/api/v1/settings/*") is .Some(_)
+
+    // Costs routes present
+    assert reg.find("GET", "/api/v1/costs") is .Some(_)
+    assert reg.find("POST", "/api/v1/costs") is .Some(_)
+    assert reg.find("GET", "/api/v1/costs/export.csv") is .Some(_)
+
+    // CSRF/Origin guards on mutating routes
+    let logout_route = reg.find("POST", "/api/v1/auth/logout")
+    match (logout_route) {
+        .Some(r) => assert r.requires_csrf() == true && r.requires_origin() == true
+        .None => assert false,
+    }
+}
+
+test "route_registry mount_all_routes runs without error" {
+    let reg = default_registry()
+    mount_all_routes(reg)
+    // If we reach here without panic, mount succeeded
+    assert true
+}
