@@ -1,0 +1,10 @@
+Package {
+    name: "cosmos.contract_extensions"
+    version: "0.2.0"
+    src: "."
+    caps: [.Fs, .Env]
+    test_caps: [.Fs, .Env]
+    deps: [
+        Dep { name: "cosmos.contracts" }
+    ]
+}

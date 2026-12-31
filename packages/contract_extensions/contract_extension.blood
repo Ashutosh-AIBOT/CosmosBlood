@@ -1,0 +1,27 @@
+namespace cosmos.contract_extensions
+
+/// Contract extension — Extension to a shared contract.
+@derive(Eq, Show, std.Json)
+pub struct ContractExtension {
+    pub id: str
+    pub base_contract: str
+    pub extension_name: str
+    pub source_repo: str
+    pub extension_data: str
+    pub is_active: bool
+}
+
+pub fn contract_extension() -> ContractExtension {
+    ContractExtension {
+        id: "".clone(),
+        base_contract: "".clone(),
+        extension_name: "".clone(),
+        source_repo: "".clone(),
+        extension_data: "".clone(),
+        is_active: true,
+    }
+}
+
+pub fn contract_extension_description() -> str {
+    "Contract extension: Extension to a shared contract."
+}
