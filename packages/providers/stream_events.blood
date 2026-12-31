@@ -107,7 +107,7 @@ fn first_nonempty_string(values: Vec<Option<str>>) -> Option<str> {
     for v in values {
         match v {
             .Some(s) => {
-                let t = trim_ascii_ws(s.clone())
+                let t = trim_ascii_ws(s)
                 if (!t.is_empty()) { return .Some(t.clone()) }
             },
             .None => {},
@@ -168,11 +168,11 @@ fn parse_one_line(line: str) -> Option<ProviderStreamEvent> {
         .None => {},
     }
 
-    if (looks_like_done(trimmed, typ.clone())) {
+    if (looks_like_done(trimmed, typ)) {
         return .Some(ProviderStreamEvent.Done)
     }
 
-    if (looks_like_tool_call(trimmed, typ.clone())) {
+    if (looks_like_tool_call(trimmed, typ)) {
         let name = extract_tool_name(trimmed) ?? "tool"
         let call_id = extract_tool_call_id(trimmed) ?? ""
         return .Some(ProviderStreamEvent.ToolCall { name: name, call_id: call_id })

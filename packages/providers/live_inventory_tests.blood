@@ -1,0 +1,111 @@
+namespace cosmos.providers
+
+fn mk_inv_env() -> Vec<(str, str)> {
+    [("PATH", "/usr/bin:/bin")]
+}
+
+fn write_inv_mock_script(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, cosmos.contracts.AppError } {
+    std.sys.write_text(path.clone(), body)?
+    let _ = run_resolved_binary(
+        "/bin/chmod",
+        ["+x", path.clone()],
+        "/tmp",
+        [("PATH", "/usr/bin:/bin")],
+        2000000000u64,
+        4096u64,
+    )?
+}
+
+test "live inventory all 8 CLIs: claude OK, kilo outdated, 6 missing" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-inv-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock_claude = std.path.join(bin_dir, "claude")
+        write_inv_mock_script(mock_claude, "#!/bin/sh\necho \"claude 2.1.278\"\n")?
+        let mock_kilo = std.path.join(bin_dir, "kilo")
+        write_inv_mock_script(mock_kilo, "#!/bin/sh\necho \"kilo 1.0.0\"\n")?
+
+        let inv = inventory_all_clis_in_path(bin_dir, mk_inv_env(), 5000000000u64, 65536u64)
+        assert inv.len() == 8u64
+
+        // Claude is index 0 (first in all_cli_kinds), Kilo is index 7 (last)
+        let claude = inv[0]
+        assert claude.id == "claude"
+        assert claude.installed
+        assert claude.version_status == .Ok
+        assert claude.installed_version == .Some("2.1.278")
+        assert claude.remediation is .None
+        assert claude.resolved_path == .Some(mock_claude.clone())
+        assert claude.binary == "claude"
+        assert claude.min_version == "2.1.278"
+        assert inventory_is_healthy(claude.clone())
+
+        let kilo = inv[7]
+        assert kilo.id == "kilo"
+        assert kilo.installed
+        assert kilo.version_status == .Outdated
+        assert kilo.installed_version == .Some("1.0.0")
+        let .Some(rem) = kilo.remediation else { assert false }
+        assert rem == "upgrade_cli_kilo_to_7.8.0"
+        assert kilo.resolved_path == .Some(mock_kilo.clone())
+        assert kilo.binary == "kilo"
+        assert kilo.min_version == "7.8.0"
+        assert !inventory_is_healthy(kilo.clone())
+
+        // Remaining 6 are missing
+        let k: u64 = 1u64
+        while (k < 7u64) {
+            let e = inv[k]
+            assert !e.installed
+            assert e.resolved_path is .None
+            assert e.installed_version is .None
+            assert e.remediation is .None
+            assert !inventory_is_healthy(e.clone())
+            k = k + 1u64
+        }
+    }
+}
+
+test "live inventory entry remediation and healthy helpers" {
+    let ok_entry = CliInventoryEntry {
+        id: "kilo".clone(),
+        binary: "kilo".clone(),
+        min_version: "7.8.0".clone(),
+        installed: true,
+        resolved_path: .Some("/usr/bin/kilo".clone()),
+        version_status: .Ok,
+        installed_version: .Some("7.9.0".clone()),
+        remediation: .None,
+    }
+    assert inventory_is_healthy(ok_entry.clone())
+    assert inventory_remediation(ok_entry.clone()) is .None
+
+    let outdated_entry = CliInventoryEntry {
+        id: "kilo".clone(),
+        binary: "kilo".clone(),
+        min_version: "7.8.0".clone(),
+        installed: true,
+        resolved_path: .Some("/usr/bin/kilo".clone()),
+        version_status: .Outdated,
+        installed_version: .Some("1.0.0".clone()),
+        remediation: .Some("upgrade_cli_kilo_to_7.8.0".clone()),
+    }
+    assert !inventory_is_healthy(outdated_entry.clone())
+    let .Some(rem) = inventory_remediation(outdated_entry.clone()) else { assert false }
+    assert rem == "upgrade_cli_kilo_to_7.8.0"
+
+    let missing_entry = CliInventoryEntry {
+        id: "claude".clone(),
+        binary: "claude".clone(),
+        min_version: "2.1.278".clone(),
+        installed: false,
+        resolved_path: .None,
+        version_status: .SpawnFailed,
+        installed_version: .None,
+        remediation: .None,
+    }
+    assert !inventory_is_healthy(missing_entry.clone())
+    assert inventory_remediation(missing_entry.clone()) is .None
+}

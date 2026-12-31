@@ -11,7 +11,7 @@ fn mk_env() -> Vec<(str, str)> {
 }
 
 fn write_mock_script(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, cosmos.contracts.AppError } {
-    std.sys.write_text(path.clone(), body)?
+    std.sys.write_text(path, body)?
     let _ = run_resolved_binary(
         "/bin/chmod",
         ["+x", path.clone()],

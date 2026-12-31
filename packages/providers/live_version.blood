@@ -98,30 +98,30 @@ pub fn probe_cli_version(
     let min_version = c.min_version.clone()
     let bin = resolved_binary.clone()
     let result = try {
-        run_resolved_binary(bin.clone(), ["--version"], ".", env_entries, timeout_ns, max_output_bytes)?
+        run_resolved_binary(bin, ["--version"], ".", env_entries, timeout_ns, max_output_bytes)?
     } catch {
         cosmos.contracts.AppError { .. } => {
             return probe_failure(cli, bin, min_version, .SpawnFailed, -1, false)
         }
     }
     if (result.timed_out) {
-        return probe_failure(cli, bin.clone(), min_version.clone(), .TimedOut, result.exit_code, true)
+        return probe_failure(cli, bin, min_version, .TimedOut, result.exit_code, true)
     }
     if (result.exit_code != 0) {
-        return probe_failure(cli, bin.clone(), min_version.clone(), .NonZeroExit, result.exit_code, false)
+        return probe_failure(cli, bin, min_version, .NonZeroExit, result.exit_code, false)
     }
     let raw = result.stdout_text.clone()
     let parsed = extract_semver_from_text(raw)
     match parsed {
         .Some(v) => {
-            let ok = version_meets_minimum(v.clone(), min_version.clone())
+            let ok = version_meets_minimum(v, min_version)
             let status = if (ok) { VersionProbeStatus.Ok } else { VersionProbeStatus.Outdated }
-            let remediation: Option<str> = if (ok) { .None } else { .Some(cli_version_remediation(cli, min_version.clone())) }
+            let remediation: Option<str> = if (ok) { .None } else { .Some(cli_version_remediation(cli, min_version)) }
             VersionProbeResult {
                 cli: cli,
-                binary: bin.clone(),
+                binary: bin,
                 installed_version: .Some(v),
-                min_version: min_version.clone(),
+                min_version: min_version,
                 meets_minimum: ok,
                 status: status,
                 remediation: remediation,

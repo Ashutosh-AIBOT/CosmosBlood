@@ -1,0 +1,114 @@
+namespace cosmos.providers
+
+fn write_mock_bridge(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, cosmos.contracts.AppError } {
+    let p = path.clone()
+    std.sys.write_text(p, body)?
+    let _ = run_resolved_binary(
+        "/bin/chmod",
+        ["+x", p.clone()],
+        "/tmp",
+        [("PATH", "/usr/bin:/bin")],
+        2000000000u64,
+        4096u64,
+    )?
+}
+
+fn mk_acp_env() -> Vec<(str, str)> {
+    [("PATH", "/usr/bin:/bin"), ("COSMOS_AUTH_SECRET", "must-not-leak"), ("COSMOS_DB_URL", "postgres://u:pw@localhost/db")]
+}
+
+test "live acp client rejects CWD relative bridge path" {
+    provide { std.sys.Host } {
+        let raised = try {
+            build_bridge_command("./cosmos-mcp-bridge", mk_acp_env(), 5000000000u64)?
+            false
+        } catch {
+            cosmos.contracts.AppError { .. } => true
+        }
+        assert raised
+
+        let raised2 = try {
+            build_bridge_command("cosmos-mcp-bridge", mk_acp_env(), 5000000000u64)?
+            false
+        } catch {
+            cosmos.contracts.AppError { .. } => true
+        }
+        assert raised2
+
+        let raised3 = try {
+            build_bridge_command("/opt/../bin/cosmos-mcp-bridge", mk_acp_env(), 5000000000u64)?
+            false
+        } catch {
+            cosmos.contracts.AppError { .. } => true
+        }
+        assert raised3
+    }
+}
+
+test "live acp client resolves and builds valid bridge command" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-acp-")?
+        defer { tmp.close() ?? () }
+        let bridge_path = std.path.join(tmp.path(), "cosmos-mcp-bridge")
+        write_mock_bridge(bridge_path, "#!/bin/sh\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverName\":\"test-bridge\",\"serverVersion\":\"0.1.0\",\"protocolVersion\":\"2024-11-05\",\"capabilities\":{}}}'\n")?
+
+        let cmd = try { build_bridge_command(bridge_path, mk_acp_env(), 5000000000u64)? } catch {
+            cosmos.contracts.AppError { .. } => { assert false }
+        }
+        assert cmd.program == bridge_path
+        assert cmd.env is .Some(_)
+        let .Some(env_strs) = cmd.env else { assert false }
+        let j: u64 = 0u64
+        while (j < env_strs.len()) {
+            assert !env_strs[j].contains("COSMOS_AUTH_SECRET")
+            j = j + 1u64
+        }
+    }
+}
+
+test "live acp client run_bridge_initialize with mock bridge" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-acp-handshake-")?
+        defer { tmp.close() ?? () }
+        let bridge_path = std.path.join(tmp.path(), "cosmos-mcp-bridge")
+        write_mock_bridge(bridge_path, "#!/bin/sh\necho '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverName\":\"test-bridge\",\"serverVersion\":\"0.1.0\",\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"completion\":true}}}'\n")?
+
+        let cmd = try { build_bridge_command(bridge_path, mk_acp_env(), 5000000000u64)? } catch {
+            cosmos.contracts.AppError { .. } => { assert false }
+        }
+        let result = run_bridge_initialize(cmd)
+        assert result.ok
+        let .Some(caps) = result.capabilities else { assert false }
+        assert caps.server_name == "test-bridge"
+        assert caps.server_version == "0.1.0"
+        assert caps.protocol_version == "2024-11-05"
+        assert result.error is .None
+    }
+}
+
+test "live acp client parse_initialize_response handles NDJSON" {
+    let text = "data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"serverName\":\"mcp-test\",\"serverVersion\":\"1.0.0\",\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":true}}}\n\n"
+    let .Some(caps) = parse_initialize_response(text) else { assert false }
+    assert caps.server_name == "mcp-test"
+    assert caps.server_version == "1.0.0"
+
+    // Empty text returns None
+    assert parse_initialize_response("") is .None
+    assert parse_initialize_response("\n\n") is .None
+}
+
+test "live acp client resolve_and_build_bridge rejects missing and CWD" {
+    // Missing bridge
+    let r1 = resolve_and_build_bridge(.None, .None, .None, mk_acp_env(), 5000000000u64)
+    match r1 {
+        .Err(e) => assert e == "bridge_missing",
+        .Ok(_) => assert false,
+    }
+
+    // CWD rejected
+    let r2 = resolve_and_build_bridge(.Some("./cosmos-mcp-bridge"), .None, .None, mk_acp_env(), 5000000000u64)
+    match r2 {
+        .Err(e) => assert e == "bridge_cwd_rejected",
+        .Ok(_) => assert false,
+    }
+}
