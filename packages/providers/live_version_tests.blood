@@ -1,0 +1,97 @@
+namespace cosmos.providers
+
+fn mk_env() -> Vec<(str, str)> {
+    [
+        ("PATH", "/usr/bin:/bin"),
+        ("COSMOS_AUTH_SECRET", "must-not-leak"),
+        ("COSMOS_DB_URL", "postgres://u:pw@localhost/db"),
+        ("COSMOS_DB_PASSWORD", "db-secret"),
+        ("GH_TOKEN", "ghp-redacted"),
+    ]
+}
+
+fn write_mock_script(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, cosmos.contracts.AppError } {
+    std.sys.write_text(path.clone(), body)?
+    let _ = run_resolved_binary(
+        "/bin/chmod",
+        ["+x", path.clone()],
+        "/tmp",
+        [("PATH", "/usr/bin:/bin")],
+        2000000000u64,
+        4096u64,
+    )?
+}
+
+test "live version probe passes for supported mock binary" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ver-pass-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "kilo")
+        write_mock_script(mock, "#!/bin/sh\necho \"kilo 7.8.1\"\n")?
+
+        let resolved = find_binary_in_path_value(bin_dir, "kilo")
+        let .Some(path) = resolved else { assert false }
+        let r = probe_cli_version(.Kilo, path, mk_env(), 5000000000u64, 65536u64)
+        assert r.status == .Ok
+        assert r.meets_minimum
+        assert r.installed_version == .Some("7.8.1")
+        assert r.min_version == "7.8.0"
+        assert r.remediation is .None
+        assert r.exit_code == 0
+        assert !r.timed_out
+    }
+}
+
+test "live version probe reports outdated with remediation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ver-old-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "kilo")
+        write_mock_script(mock, "#!/bin/sh\necho \"kilo 1.0.0\"\n")?
+
+        let .Some(path) = find_binary_in_path_value(bin_dir, "kilo") else { assert false }
+        let r = probe_cli_version(.Kilo, path, mk_env(), 5000000000u64, 65536u64)
+        assert r.status == .Outdated
+        assert !r.meets_minimum
+        assert r.installed_version == .Some("1.0.0")
+        let .Some(rem) = r.remediation else { assert false }
+        assert rem == cli_version_remediation(.Kilo, "7.8.0")
+    }
+}
+
+test "live version probe handles timeout and failing exit gracefully" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ver-fail-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+
+        let hang = std.path.join(bin_dir, "kilo")
+        write_mock_script(hang, "#!/bin/sh\nsleep 2\n")?
+        let .Some(hang_path) = find_binary_in_path_value(bin_dir, "kilo") else { assert false }
+        let timed = probe_cli_version(.Kilo, hang_path, mk_env(), 50000000u64, 4096u64)
+        assert timed.status == .TimedOut
+        assert timed.timed_out
+        assert timed.installed_version is .None
+        assert !timed.meets_minimum
+
+        let bad = std.path.join(bin_dir, "claude")
+        write_mock_script(bad, "#!/bin/sh\necho broken >&2\nexit 2\n")?
+        let .Some(bad_path) = find_binary_in_path_value(bin_dir, "claude") else { assert false }
+        let failed = probe_cli_version(.Claude, bad_path, mk_env(), 2000000000u64, 4096u64)
+        assert failed.status == .NonZeroExit
+        assert !failed.timed_out
+        assert failed.exit_code == 2
+        assert failed.installed_version is .None
+    }
+}
+
+test "extract_semver_from_text finds embedded versions" {
+    assert extract_semver_from_text("kilo 7.8.1") == .Some("7.8.1")
+    assert extract_semver_from_text("claude-code v2.1.278 (build)") == .Some("2.1.278")
+    assert extract_semver_from_text("no version here") is .None
+}
