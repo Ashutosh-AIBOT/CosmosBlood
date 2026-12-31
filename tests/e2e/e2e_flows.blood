@@ -1,0 +1,84 @@
+namespace cosmos.tests.e2e
+
+pub struct E2eTestFlow {
+    pub name: str
+    pub steps: Vec<str>
+    pub expected_status: u16
+}
+
+pub fn e2e_auth_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "auth register/login",
+        steps: ["register", "login", "verify_session", "logout"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn e2e_settings_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "settings save/reload",
+        steps: ["load_settings", "modify", "save", "reload", "verify"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn e2e_csrf_origin_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "CSRF/Origin protection",
+        steps: ["cross_origin_post", "verify_403"],
+        expected_status: 403u16,
+    }
+}
+
+pub fn e2e_workspace_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "workspace write/read/search/git",
+        steps: ["create_card", "read_card", "search", "git_status"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn e2e_costs_csv_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "costs CSV formula safety",
+        steps: ["export_csv", "verify_no_formula_injection"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn e2e_skills_gate_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "skills 5-gate",
+        steps: ["submit_promotion", "verify_gate_result"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn e2e_scraper_ssrf_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "scraper SSRF protection",
+        steps: ["submit_malicious_url", "verify_403"],
+        expected_status: 403u16,
+    }
+}
+
+pub fn e2e_dark_light_flow() -> E2eTestFlow {
+    E2eTestFlow {
+        name: "dark/light toggle",
+        steps: ["toggle_dark", "reload", "verify_persistence"],
+        expected_status: 200u16,
+    }
+}
+
+pub fn all_e2e_flows() -> Vec<E2eTestFlow> {
+    [
+        e2e_auth_flow(),
+        e2e_settings_flow(),
+        e2e_csrf_origin_flow(),
+        e2e_workspace_flow(),
+        e2e_costs_csv_flow(),
+        e2e_skills_gate_flow(),
+        e2e_scraper_ssrf_flow(),
+        e2e_dark_light_flow(),
+    ]
+}
