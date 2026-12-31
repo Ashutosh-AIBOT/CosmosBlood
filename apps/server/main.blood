@@ -14,17 +14,29 @@ fn parse_port_or(text: str, fallback: u64) -> u64 {
 }
 
 fn read_stream(fd: std.os.Fd) -> str needs { std.os.Libc } {
+    let out = std.bytes.Bytes.with_capacity(4096u64)
     let buf = [0u8; 4096]
-    let got: u64 = try {
-        std.os.recv(fd, mut buf)?
-    } catch {
-        std.os.Errno { .. } => 0u64,
+    let total: u64 = 0u64
+    let max_read = MAX_HTTP_HEAD_BYTES + 65536u64
+    loop {
+        if (total >= max_read) { break }
+        let got: u64 = try {
+            std.os.recv(fd, mut buf)?
+        } catch {
+            std.os.Errno { .. } => 0u64,
+        }
+        if (got == 0u64) { break }
+        for i in 0..got {
+            out.push_byte(buf[i])
+        }
+        total = total + got
+        let so_far = std.text.from_utf8_lossy(out.view_of())
+        let has_head_end = so_far.contains("\r\n\r\n") || so_far.contains("\n\n")
+        if (has_head_end) {
+            if (got < 4096u64) { break }
+        }
     }
-    if (got == 0u64) { return "" }
-    let out = std.bytes.Bytes.with_capacity(got)
-    for i in 0..got {
-        out.push_byte(buf[i])
-    }
+    if (total == 0u64) { return "" }
     std.text.from_utf8_lossy(out.view_of())
 }
 
@@ -46,25 +58,46 @@ fn send_all(fd: std.os.Fd, text: str) -> bool needs { std.os.Libc } {
 
 fn http_response(reply: HttpReply) -> str {
     let reason = if (reply.status == 200u16) { "OK" }
+        else if (reply.status == 204u16) { "No Content" }
+        else if (reply.status == 400u16) { "Bad Request" }
         else if (reply.status == 404u16) { "Not Found" }
         else if (reply.status == 405u16) { "Method Not Allowed" }
         else { "OK" }
-    "HTTP/1.1 ${reply.status} ${reason}\r\nContent-Type: ${reply.content_type}\r\nContent-Length: ${reply.body.len()}\r\nConnection: close\r\nCache-Control: no-store\r\n\r\n${reply.body}"
-}
-
-fn parse_head(raw: str) -> Option<std.text.Pair> {
-    let line_end = try {
-        std.text.find(raw, "\r\n")?
-    } catch {
-        std.NotFound {} => return .None,
+    let extra = if (reply.content_type.starts_with("text/event-stream")) {
+        "X-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n"
+    } else {
+        "X-Content-Type-Options: nosniff\r\n"
     }
-    let line = raw[0u64..line_end].clone()
-    let parts = std.text.split(line, " ")
-    if (parts.len() < 2u64) { return .None }
-    .Some(std.text.Pair { before: parts[0].clone(), after: parts[1].clone() })
+    "HTTP/1.1 ${reply.status} ${reason}\r\nContent-Type: ${reply.content_type}\r\nContent-Length: ${reply.body.len()}\r\n${extra}Connection: close\r\nCache-Control: no-store\r\n\r\n${reply.body}"
 }
 
-fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc } {
+fn try_serve_static(web_dist: Option<str>, raw_path: str) -> Option<HttpReply> needs { std.sys.Fs } {
+    let dist_dir = match web_dist {
+        .Some(d) => d.trim(),
+        .None => return .None,
+    }
+    if (dist_dir.is_empty()) { return .None }
+    let rel = match safe_static_rel_path(raw_path) {
+        .Some(r) => r,
+        .None => return .None,
+    }
+    let full = std.path.join(dist_dir, rel)
+    let exists = std.sys.Fs.exists(full) catch {
+        std.sys.IoError { .. } => false,
+    }
+    if (!exists) { return .None }
+    let text = std.sys.Fs.read_text(full) catch {
+        std.sys.IoError { .. } => return .None,
+        std.Malformed { .. } => return .None,
+    }
+    .Some(HttpReply {
+        status: 200u16,
+        content_type: mime_type_for_path(rel),
+        body: text,
+    })
+}
+
+fn serve_once(listener: std.os.Fd, web_dist: Option<str>) -> bool needs { std.os.Libc, std.sys.Fs } {
     let accepted: Option<std.os.Fd> = try {
         .Some(std.os.accept(listener)?)
     } catch {
@@ -74,9 +107,16 @@ fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc } {
         .None => false,
         .Some(client) => {
             let raw = read_stream(client)
-            let _handled = match (parse_head(raw)) {
+            let _handled = match (parse_http_request(raw)) {
                 .Some(req) => {
-                    let reply = dispatch_http_request(req.before, req.after)
+                    let reply = if (req.method == "GET") {
+                        match try_serve_static(web_dist, req.path) {
+                            .Some(static_reply) => static_reply,
+                            .None => dispatch_http_request_full(req),
+                        }
+                    } else {
+                        dispatch_http_request_full(req)
+                    }
                     let resp = http_response(reply)
                     send_all(client, resp)
                 },
@@ -89,9 +129,9 @@ fn serve_once(listener: std.os.Fd) -> bool needs { std.os.Libc } {
 }
 
 /// Live pure-Blood `cosmos-server` entrypoint.
-/// Binds a real TCP listener and serves HTTP/1.1 requests via `dispatch_http_request`.
+/// Binds a real TCP listener and serves HTTP/1.1 + SSE requests via `dispatch_http_request_full`.
 pub fn main() -> u8
-    needs { std.os.Libc, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Signals, std.sys.Stdio }
 {
     std.sys.Process.ignore_sigpipe()
     let host = env_or("COSMOS_BIND_HOST", env_or("COSMOS_HOST", "127.0.0.1"))
@@ -185,7 +225,7 @@ pub fn main() -> u8
             } else if (ev.token.raw == LISTENER_TOKEN) {
                 let keep_accepting = !draining && accepts_new_requests(state)
                 while (keep_accepting) {
-                    let did = serve_once(listener)
+                    let did = serve_once(listener, cfg.web_dist_dir)
                     if (!did) { keep_accepting = false }
                 }
             }

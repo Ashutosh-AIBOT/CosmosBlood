@@ -22,6 +22,48 @@ test "server router serves live html health 8-cli registry mcp status and 404" {
     let miss = dispatch_http_request("GET", "/api/v1/does-not-exist")
     assert miss.status == 404u16
 
+    let injected = dispatch_http_request("GET", "/bad\"\\path\nline")
+    assert injected.status == 404u16
+    assert injected.body.contains("\\\"")
+    assert injected.body.contains("\\\\")
+    assert injected.body.contains("\\n")
+
     let post_bad = dispatch_http_request("POST", "/api/v1/health")
     assert post_bad.status == 405u16
+}
+
+test "phase 1 http parser query params headers static path guard and sse" {
+    let raw = "GET /api/v1/events?after_cursor=42&mode=ai HTTP/1.1\r\nHost: 127.0.0.1\r\nLast-Event-ID: 7\r\nContent-Length: 0\r\n\r\n"
+    let parsed = parse_http_request(raw)
+    assert parsed is .Some(_)
+    let req = parsed ?? HttpRequest { method: "", raw_target: "", path: "", query: "", headers: [], body: "" }
+    assert req.method == "GET"
+    assert req.path == "/api/v1/events"
+    assert query_param(req.query, "after_cursor") == .Some("42")
+    assert query_param(req.query, "mode") == .Some("ai")
+    assert header_value(req, "last-event-id") == .Some("7")
+    assert content_length_or_zero(req) == 0u64
+
+    let sse = dispatch_http_request_full(req)
+    assert sse.status == 200u16
+    assert sse.content_type.starts_with("text/event-stream")
+    assert sse.body == ":connected\n\n"
+
+    let bad_sse = dispatch_http_request("GET", "/api/v1/events?after_cursor=notanumber")
+    assert bad_sse.status == 400u16
+
+    let sections = dispatch_http_request("GET", "/api/v1/settings/sections")
+    assert sections.status == 200u16
+    assert sections.body.contains("\"count\":17")
+
+    let opt = dispatch_http_request("OPTIONS", "/api/v1/health")
+    assert opt.status == 204u16
+
+    assert safe_static_rel_path("/") == .Some("index.html")
+    assert safe_static_rel_path("/assets/app.js") == .Some("assets/app.js")
+    assert safe_static_rel_path("/../etc/passwd") is .None
+    assert safe_static_rel_path("//evil.com/x") is .None
+    assert safe_static_rel_path("/a\\b") is .None
+    assert mime_type_for_path("app.css").starts_with("text/css")
+    assert mime_type_for_path("app.wasm") == "application/wasm"
 }

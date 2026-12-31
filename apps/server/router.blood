@@ -38,11 +38,41 @@ fn cli_registry_json() -> str {
     "{\"clis\":${out}}"
 }
 
-/// Unified pure-Blood HTTP request dispatcher for `cosmos-server`.
-/// Zero silent error swallowing: unknown paths always return HTTP 404 JSON.
-pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
-    let m = method.trim().lower()
-    let p = raw_path.trim()
+fn settings_sections_json() -> str {
+    "{\"sections\":[\"profile\",\"services\",\"ai-accounts\",\"browser\",\"mcp-servers\",\"plugins-skills\",\"secrets-vault\",\"users-access\",\"connected-servers\",\"remote-control\",\"costs-usage\",\"notifications\",\"chat\",\"voice\",\"appearance\",\"about\",\"system-maintenance\"],\"count\":17}"
+}
+
+fn validate_sse_cursor(req: HttpRequest) -> bool {
+    let raw_hdr = header_value(req, "last-event-id")
+    let raw_q = query_param(req.query, "after_cursor")
+    let candidate = match raw_hdr {
+        .Some(v) => v.trim(),
+        .None => match raw_q {
+            .Some(v) => v.trim(),
+            .None => return true,
+        },
+    }
+    if (candidate.is_empty()) { return true }
+    try {
+        let _ = std.num.parse_u64(candidate)?
+        true
+    } catch {
+        std.Malformed { .. } => false,
+        std.Overflow {} => false,
+    }
+}
+
+/// Full HTTP/1.1 request dispatcher supporting query params, headers, SSE, and preflight.
+pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply {
+    let m = req.method.trim().lower()
+    let p = req.path.trim()
+    if (m == "options") {
+        return HttpReply {
+            status: 204u16,
+            content_type: "text/plain; charset=utf-8",
+            body: "",
+        }
+    }
     if (m != "get") {
         return HttpReply {
             status: 405u16,
@@ -51,7 +81,8 @@ pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
         }
     }
     if (p == "/" || p == "/index.html") {
-        let html = cosmos.web.render_cosmos_html("ai", 0u32, true)
+        let mode = query_param(req.query, "mode") ?? "ai"
+        let html = cosmos.web.render_cosmos_html(mode, 0u32, true)
         return HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: html }
     }
     if (p == "/settings") {
@@ -72,11 +103,32 @@ pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
             body: "{\"status\":\"ok\",\"engine\":\"blood\",\"state\":\"${snap.state}\",\"db_ok\":${snap.db_ok}}",
         }
     }
+    if (p == "/api/v1/events") {
+        if (!validate_sse_cursor(req)) {
+            return HttpReply {
+                status: 400u16,
+                content_type: "application/json",
+                body: "{\"error\":\"invalid_cursor\"}",
+            }
+        }
+        return HttpReply {
+            status: 200u16,
+            content_type: "text/event-stream; charset=utf-8",
+            body: ":connected\n\n",
+        }
+    }
     if (p == "/api/v1/cli-registry/detect") {
         return HttpReply {
             status: 200u16,
             content_type: "application/json",
             body: cli_registry_json(),
+        }
+    }
+    if (p == "/api/v1/settings/sections") {
+        return HttpReply {
+            status: 200u16,
+            content_type: "application/json",
+            body: settings_sections_json(),
         }
     }
     if (p == "/api/v1/mcp/status") {
@@ -93,4 +145,18 @@ pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
         content_type: "application/json",
         body: "{\"error\":\"not_found\",\"path\":\"${safe_path}\"}",
     }
+}
+
+/// Unified pure-Blood HTTP request dispatcher for `cosmos-server`.
+/// Zero silent error swallowing: unknown paths always return HTTP 404 JSON.
+pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
+    let (path, query) = split_target(raw_path)
+    dispatch_http_request_full(HttpRequest {
+        method: method.trim().upper(),
+        raw_target: raw_path.clone(),
+        path,
+        query,
+        headers: [],
+        body: "",
+    })
 }

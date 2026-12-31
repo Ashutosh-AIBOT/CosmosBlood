@@ -1,0 +1,156 @@
+namespace cosmos.server
+
+pub const MAX_HTTP_HEAD_BYTES: u64 = 16384u64
+pub const MAX_HTTP_BODY_BYTES: u64 = 10485760u64
+
+@derive(Eq, Show)
+pub struct HttpHeader {
+    pub name: str
+    pub value: str
+}
+
+@derive(Eq, Show)
+pub struct HttpRequest {
+    pub method: str
+    pub raw_target: str
+    pub path: str
+    pub query: str
+    pub headers: Vec<HttpHeader>
+    pub body: str
+}
+
+/// Split a request target like `/api/v1/events?after_cursor=3` into `(path, query)`.
+pub fn split_target(raw_target: str) -> (str, str) {
+    let t = raw_target.trim()
+    let q_idx = try {
+        std.text.find(t, "?")?
+    } catch {
+        std.NotFound {} => { return (t, "") }
+    }
+    (t[0u64..q_idx].clone(), t[(q_idx + 1u64)..t.len()].clone())
+}
+
+/// Parse an HTTP/1.1 request buffer into method, path, query, headers, and body.
+pub fn parse_http_request(raw: str) -> Option<HttpRequest> {
+    let head_end = try {
+        std.text.find(raw, "\r\n\r\n")?
+    } catch {
+        std.NotFound {} => {
+            try {
+                std.text.find(raw, "\n\n")?
+            } catch {
+                std.NotFound {} => return .None,
+            }
+        }
+    }
+    if (head_end > MAX_HTTP_HEAD_BYTES) {
+        return .None
+    }
+    let sep_len = if (raw[head_end..raw.len()].starts_with("\r\n\r\n")) { 4u64 } else { 2u64 }
+    let head_text = raw[0u64..head_end]
+    let body_start = head_end + sep_len
+    let body = if (body_start <= raw.len()) { raw[body_start..raw.len()].clone() } else { "" }
+    if (body.len() > MAX_HTTP_BODY_BYTES) {
+        return .None
+    }
+    let lines = head_text.lines()
+    if (lines.len() == 0u64) { return .None }
+    let req_parts = std.text.split(lines[0].trim(), " ")
+    if (req_parts.len() < 2u64) { return .None }
+    let method = req_parts[0].trim().upper()
+    let raw_target = req_parts[1].trim()
+    if (method.is_empty() || raw_target.is_empty()) { return .None }
+    let (path, query) = split_target(raw_target)
+    let headers: Vec<HttpHeader> = []
+    for i in 1..lines.len() {
+        let line = lines[i].trim()
+        if (line.is_empty()) { continue }
+        let colon = try {
+            std.text.find(line, ":")?
+        } catch {
+            std.NotFound {} => continue,
+        }
+        let name = line[0u64..colon].trim().lower()
+        let value = line[(colon + 1u64)..line.len()].trim()
+        if (!name.is_empty()) {
+            headers.push(HttpHeader { name, value })
+        }
+    }
+    .Some(HttpRequest { method, raw_target, path, query, headers, body })
+}
+
+/// Case-insensitive HTTP header lookup.
+pub fn header_value(req: HttpRequest, name: str) -> Option<str> {
+    let needle = name.trim().lower()
+    for i in 0..req.headers.len() {
+        if (req.headers[i].name == needle) {
+            return .Some(req.headers[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Parse Content-Length header safely, returning 0 when absent or invalid.
+pub fn content_length_or_zero(req: HttpRequest) -> u64 {
+    match header_value(req, "content-length") {
+        .None => 0u64,
+        .Some(v) => try {
+            std.num.parse_u64(v.trim())?
+        } catch {
+            std.Malformed { .. } => 0u64,
+            std.Overflow {} => 0u64,
+        },
+    }
+}
+
+/// Extract a query parameter value by exact key (no allocation for missing keys).
+pub fn query_param(query: str, key: str) -> Option<str> {
+    let q = query.trim()
+    if (q.is_empty()) { return .None }
+    let pairs = std.text.split(q, "&")
+    for i in 0..pairs.len() {
+        let pair = pairs[i]
+        let eq = try {
+            std.text.find(pair, "=")?
+        } catch {
+            std.NotFound {} => continue,
+        }
+        let k = pair[0u64..eq].trim()
+        if (k == key) {
+            return .Some(pair[(eq + 1u64)..pair.len()].clone())
+        }
+    }
+    .None
+}
+
+/// Validate and normalize a static asset URL path for serving from COSMOS_WEB_DIST.
+/// Rejects path traversal (`..`), backslashes, null bytes, and double leading slashes.
+pub fn safe_static_rel_path(raw_path: str) -> Option<str> {
+    let p = raw_path.trim()
+    if (p.is_empty() || !p.starts_with("/")) { return .None }
+    if (p.contains("..") || p.contains("\\") || p.contains("\0") || p.starts_with("//")) {
+        return .None
+    }
+    let rel = p[1u64..p.len()]
+    if (rel.is_empty()) {
+        return .Some("index.html")
+    }
+    .Some(rel.clone())
+}
+
+/// Map common static web asset extensions to strict MIME types.
+pub fn mime_type_for_path(path: str) -> str {
+    let lower = path.trim().lower()
+    if (lower.ends_with(".html") || lower.ends_with(".htm")) { "text/html; charset=utf-8" }
+    else if (lower.ends_with(".js") || lower.ends_with(".mjs")) { "application/javascript; charset=utf-8" }
+    else if (lower.ends_with(".css")) { "text/css; charset=utf-8" }
+    else if (lower.ends_with(".json")) { "application/json; charset=utf-8" }
+    else if (lower.ends_with(".svg")) { "image/svg+xml" }
+    else if (lower.ends_with(".png")) { "image/png" }
+    else if (lower.ends_with(".jpg") || lower.ends_with(".jpeg")) { "image/jpeg" }
+    else if (lower.ends_with(".webp")) { "image/webp" }
+    else if (lower.ends_with(".ico")) { "image/x-icon" }
+    else if (lower.ends_with(".wasm")) { "application/wasm" }
+    else if (lower.ends_with(".woff2")) { "font/woff2" }
+    else { "application/octet-stream" }
+}
