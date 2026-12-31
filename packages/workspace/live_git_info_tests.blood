@@ -1,0 +1,75 @@
+namespace cosmos.workspace
+
+test "git current branch and diff stat in a live repo" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-git-info-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let base = std.sys.command("/usr/bin/git")
+
+        let _init = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "init"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin", "GIT_TERMINAL_PROMPT=0"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _c1 = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "config", "user.email", "test@test"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _c2 = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "config", "user.name", "Test"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let f1 = std.path.join(root, "readme.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("initial\n"))?
+
+        let _add = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "add", "readme.txt"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _commit = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "commit", "-m", "init"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let branch = git_current_branch(root)?
+        assert branch.len() > 0u64
+
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("modified\n"))?
+        let stat = git_diff_stat(root)?
+        assert stat.contains("readme.txt")
+    }
+}

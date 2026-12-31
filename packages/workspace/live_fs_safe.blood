@@ -1,0 +1,135 @@
+namespace cosmos.workspace
+
+/// File mode for workspace files (0644).
+pub const WORKSPACE_FILE_MODE: u32 = 384u32
+
+/// Read a file safely within the workspace root.
+/// Blocks traversal, absolute paths, null bytes, symlinks, and oversized files.
+pub fn read_workspace_file(root_dir: str, rel_path: str, max_bytes: u64) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (!is_safe_relative_path(rel_path)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_path_traversal_blocked", "use_relative_path")
+    }
+
+    let root = root_dir.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
+    }
+
+    let full = if (root.ends_with("/")) {
+        "${root}${rel_path.trim()}"
+    } else {
+        "${root}/${rel_path.trim()}"
+    }
+
+    // lstat to reject symlinks and non-regular files, and check size
+    let st = std.sys.Fs.lstat(full) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_read_stat_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+    if (st.kind == .Symlink) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_symlink_escape", "use_regular_file")
+    }
+    if (st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.NotFound, "workspace_not_a_file", "use_regular_file")
+    }
+    if (st.len > max_bytes) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "file_too_large", "reduce_max_bytes")
+    }
+
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(full, max_bytes) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_read_failed:${path}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+
+    std.text.from_utf8_lossy(raw)
+}
+
+/// Write a file atomically within the workspace root.
+/// Blocks writing into .git/, auth.key, .env, traversal paths, and symlinks.
+pub fn write_workspace_file(root_dir: str, rel_path: str, contents: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let clean = rel_path.trim()
+    let lower = std.text.ascii_lower_str(clean)
+
+    if (is_sensitive_filename(clean)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_secret_file_blocked", "use_vault_api")
+    }
+
+    if (lower == ".git"
+        || lower.starts_with(".git/")
+        || lower.contains("/.git/")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_git_dir_blocked", "use_git_api")
+    }
+
+    if (!is_safe_relative_path(clean)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_path_traversal_blocked", "use_relative_path")
+    }
+
+    let root = root_dir.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "workspace_root_invalid", "use_absolute_workspace_root")
+    }
+
+    let full = if (root.ends_with("/")) {
+        "${root}${clean}"
+    } else {
+        "${root}/${clean}"
+    }
+
+    // lstat to reject symlinks at an existing target
+    let exists = std.sys.Fs.exists(full) catch { std.sys.IoError { .. } => false }
+    if (exists) {
+        let st = std.sys.Fs.lstat(full) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(
+                    .InternalError,
+                    "workspace_write_stat_failed:${path}:${std.sys.IoKind.message(kind)}",
+                    "check_workspace_permissions",
+                )
+            }
+        }
+        if (st.kind == .Symlink) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "workspace_symlink_escape", "use_regular_file")
+        }
+    }
+
+    // Atomic write via temp file + rename
+    let af = std.sys.AtomicFile.create(full, WORKSPACE_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_write_open_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+    let payload = std.bytes.of_str(contents)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_write_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "workspace_write_commit_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_workspace_permissions",
+            )
+        }
+    }
+}

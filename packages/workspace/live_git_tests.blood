@@ -16,7 +16,7 @@ test "live git root validation blocks traversal and symlink escape" {
         assert trav
 
         let link_path = std.path.join(root, "linkroot")
-        let link_ok = match (try { std.sys.Fs.symlink(root, link_path.clone())? }) {
+        let link_ok = match (try { std.sys.Fs.symlink(root, link_path)? }) {
             .Ok(_) => true
             .Err(_) => false
         }
@@ -76,13 +76,13 @@ test "run live git executes read-only commands in confined repo" {
             raw_win_args: .None,
         })?
 
-        let safe = validate_live_git_root(root.clone())?
+        let safe = validate_live_git_root(root)?
         assert safe == root
 
-        let cmd = build_git_command(root.clone(), "status", ["--short"])?
+        let cmd = build_git_command(root, "status", ["--short"])?
         assert cmd.program == "/usr/bin/git"
 
-        let status = run_live_git(root.clone(), "status", ["--short"])?
+        let status = run_live_git(root, "status", ["--short"])?
         assert status.exit_code == 0
 
         let rev = run_live_git(root, "rev-parse", ["--is-inside-work-tree"])?

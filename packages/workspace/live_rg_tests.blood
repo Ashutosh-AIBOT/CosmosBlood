@@ -1,0 +1,106 @@
+namespace cosmos.workspace
+
+test "rg finds exact match in workspace files" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let f1 = std.path.join(root, "hello.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("hello world\nfoo bar\n"))?
+
+        let result = run_guarded_rg(root, "hello", .None, .None)?
+        assert result.exit_code == 0
+        assert result.matches.len() >= 1u64
+        assert result.matches[0].path.contains("hello.txt")
+        assert result.matches[0].text.contains("hello")
+    }
+}
+
+test "rg supports regex patterns" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-regex-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let f1 = std.path.join(root, "data.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("item-42\nitem-99\nother\n"))?
+
+        let result = run_guarded_rg(root, "item-[0-9]+", .None, .None)?
+        assert result.exit_code == 0
+        assert result.matches.len() == 2u64
+    }
+}
+
+test "rg max_count limits number of matches" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-max-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let f1 = std.path.join(root, "repeat.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("aaa\naaa\naaa\naaa\naaa\n"))?
+
+        let result = run_guarded_rg(root, "aaa", .None, .Some(2u64))?
+        assert result.exit_code == 0
+        assert result.matches.len() <= 2u64
+    }
+}
+
+test "rg rejects traversal subpath with Forbidden" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-trav-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let denied = match (try { run_guarded_rg(root, "x", .Some("../escape"), .None)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert denied
+    }
+}
+
+test "rg does not follow symlinks outside root" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-sym-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let visible = std.path.join(root, "visible.txt")
+        let _ = std.sys.Fs.write(visible, std.bytes.of_str("visible content\n"))?
+
+        let outside_secret = "${root}_outside.txt"
+        let _ = std.sys.Fs.write(outside_secret, std.bytes.of_str("classified\n"))?
+
+        let link = std.path.join(root, "link.txt")
+        let _ = std.sys.Fs.symlink(outside_secret, link)?
+
+        let result = run_guarded_rg(root, "classified", .None, .None)?
+        // With --no-follow, symlinks outside root should not be followed
+        assert result.matches.len() == 0u64
+        let found_link = false
+        for m in result.matches {
+            if (m.path.contains("link.txt")) { found_link = true }
+        }
+        assert !found_link
+
+        let result2 = run_guarded_rg(root, "visible", .None, .None)?
+        assert result2.exit_code == 0
+        assert result2.matches.len() == 1u64
+    }
+}
+
+test "rg missing match returns empty list cleanly" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rg-empty-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let f1 = std.path.join(root, "hello.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("hello world\n"))?
+
+        let result = run_guarded_rg(root, "zzznomatch", .None, .None)?
+        assert result.matches.len() == 0u64
+    }
+}

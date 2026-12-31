@@ -29,10 +29,10 @@ pub fn is_sensitive_filename(rel_path: str) -> bool {
 
 /// Joins a workspace root with a validated relative path; rejects traversal and secret files.
 pub fn resolve_safe_path(root: WorkspaceRoot, rel_path: str) -> str fails { cosmos.contracts.AppError } {
-    if (!is_safe_relative_path(rel_path.clone())) {
+    if (!is_safe_relative_path(rel_path)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_path_traversal_blocked", "use_relative_path")
     }
-    if (is_sensitive_filename(rel_path.clone())) {
+    if (is_sensitive_filename(rel_path)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "workspace_secret_file_blocked", "use_vault_api")
     }
     let base = root.root_dir.trim()

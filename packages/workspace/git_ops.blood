@@ -18,7 +18,7 @@ pub fn is_protected_branch(branch: str) -> bool {
 
 pub fn is_valid_agent_branch(branch: str) -> bool {
     let b = branch.trim()
-    if (b.is_empty() || is_protected_branch(b.clone())) { return false }
+    if (b.is_empty() || is_protected_branch(b)) { return false }
     if (b.contains("..") || b.contains(" ") || b.contains("\\")) { return false }
     b.starts_with("feat/")
         || b.starts_with("fix/")
