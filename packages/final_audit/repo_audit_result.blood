@@ -1,0 +1,35 @@
+namespace cosmos.final_audit
+
+/// Repo audit result — Audit result for a single repository.
+@derive(Eq, Show, std.Json)
+pub struct RepoAuditResult {
+    pub repo_name: str
+    pub repo_path: str
+    pub total_modules: u64
+    pub audited_modules: u64
+    pub contract_score: u64
+    pub live_score: u64
+    pub combined_score: u64
+    pub grade: str
+    pub issues_found: u64
+    pub issues_fixed: u64
+}
+
+pub fn repo_audit_result() -> RepoAuditResult {
+    RepoAuditResult {
+        repo_name: "".clone(),
+        repo_path: "".clone(),
+        total_modules: 0u64,
+        audited_modules: 0u64,
+        contract_score: 0u64,
+        live_score: 0u64,
+        combined_score: 0u64,
+        grade: "F".clone(),
+        issues_found: 0u64,
+        issues_fixed: 0u64,
+    }
+}
+
+pub fn repo_audit_result_description() -> str {
+    "Repo audit result: Audit result for a single repository."
+}
