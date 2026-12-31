@@ -1,0 +1,215 @@
+namespace cosmos.ui_core
+
+/// Extern bindings to the Cosmos display server (windowing + compositing IPC).
+extern service DisplayServer {
+    fn display_connect(display_id: [u8]) -> u64 = "cosmos_display_connect"
+    fn display_create_window(conn: u64, title: [u8], width: u32, height: u32) -> u64 = "cosmos_display_create_window"
+    fn display_create_surface(conn: u64, window: u64, kind: u32) -> u64 = "cosmos_display_create_surface"
+    fn display_swap_buffers(conn: u64, surface: u64) -> i32 = "cosmos_display_swap_buffers"
+    fn display_close_window(conn: u64, window: u64) -> i32 = "cosmos_display_close_window"
+    fn display_disconnect(conn: u64) -> i32 = "cosmos_display_disconnect"
+}
+
+/// Numeric surface kind code passed to the display server when creating a surface.
+fn surface_kind_code(kind: SurfaceKind) -> u32 {
+    match kind {
+        .Desktop => 1u32
+        .Web => 2u32
+        .Android => 3u32
+        .Terminal => 4u32
+    }
+}
+
+/// Max bytes read for a single UI asset (font, image, shader).
+pub const MAX_ASSET_BYTES: u64 = 1_048_576u64
+
+/// Default display server socket id.
+pub const DEFAULT_DISPLAY_ID: str = "cosmos:display:0"
+
+/// Display server host binary launched to own a window surface.
+pub const DISPLAY_SERVER_BIN: str = "/usr/bin/cosmos-display-server"
+
+/// A live OS window backed by the display server.
+@derive(Copy)
+pub struct LiveWindow {
+    pub conn: u64
+    pub window: u64
+    pub surface: u64
+    pub width: u32
+    pub height: u32
+}
+
+/// Live renderer: owns a window surface and issues display-server draw calls.
+@derive(Copy)
+pub struct LiveRenderer {
+    pub window: LiveWindow
+    pub surface_kind: SurfaceKind
+}
+
+/// Load a UI asset from disk using std.sys.Fs. Bounded by MAX_ASSET_BYTES.
+pub fn load_asset(path: str) -> Vec<u8> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        fail cosmos.contracts.AppError.new(
+            .NotFound,
+            "asset_not_found:${path}",
+            "check_asset_path",
+        )
+    }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "asset_read_failed:${p}:${std.sys.IoKind.message(kind)}",
+                "check_asset_permissions",
+            )
+        }
+        std.Malformed { .. } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "asset_invalid_utf8:${path}",
+                "check_asset_encoding",
+            )
+        }
+    }
+    let bytes: Vec<u8> = []
+    for b in std.bytes.of_str(text) {
+        bytes.push(b)
+    }
+    if (bytes.len() > MAX_ASSET_BYTES) {
+        fail cosmos.contracts.AppError.new(
+            .ResourceLimitExceeded,
+            "asset_too_large:${path}",
+            "reduce_asset_bytes",
+        )
+    }
+    bytes
+}
+
+/// Launch the display server host process and capture its socket id from stdout.
+fn launch_display_server() -> str needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let base = std.sys.command(DISPLAY_SERVER_BIN)
+    let cmd = std.sys.Command {
+        program: DISPLAY_SERVER_BIN,
+        args: ["--socket", DEFAULT_DISPLAY_ID, "--headless"],
+        cwd: "/",
+        env: .Some(["PATH=/usr/bin:/bin", "COSMOS_DISPLAY_HEADLESS=1"]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 5000000000u64,
+        raw_win_args: .None,
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "display_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_display_server_binary",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            let code = match output.status {
+                std.sys.Exit.Code(n) => n.to_i32(),
+                std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+                std.sys.Exit.Unknown => -1i32,
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "display_spawn_failed:exit=${code}",
+                "check_display_server_binary",
+            )
+        },
+    }
+    let id = std.text.from_utf8_lossy(out.stdout)
+    if (id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "display_no_socket_id",
+            "check_display_server_output",
+        )
+    }
+    id.trim()
+}
+
+/// Create a window surface using std.sys.Process (display server host) and the
+/// DisplayServer extern bindings. Returns a LiveRenderer bound to the surface.
+pub fn create_window_surface(
+    title: str,
+    width: u32,
+    height: u32,
+    kind: SurfaceKind,
+) -> LiveRenderer needs { std.sys.Process, DisplayServer } fails { cosmos.contracts.AppError } {
+    let display_id = launch_display_server()?
+    let conn = DisplayServer.display_connect(std.bytes.of_str(display_id).view_of())
+    if (conn == 0u64) {
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "display_connect_failed",
+            "check_display_server_running",
+        )
+    }
+    let window = DisplayServer.display_create_window(
+        conn,
+        std.bytes.of_str(title).view_of(),
+        width,
+        height,
+    )
+    if (window == 0u64) {
+        let _ = DisplayServer.display_disconnect(conn)
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "display_create_window_failed",
+            "check_window_size_and_permissions",
+        )
+    }
+    let kind_code = surface_kind_code(kind)
+    let surface = DisplayServer.display_create_surface(conn, window, kind_code)
+    if (surface == 0u64) {
+        let _ = DisplayServer.display_close_window(conn, window)
+        let _ = DisplayServer.display_disconnect(conn)
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "display_create_surface_failed",
+            "check_surface_kind_support",
+        )
+    }
+    LiveRenderer {
+        window: LiveWindow {
+            conn,
+            window,
+            surface,
+            width,
+            height,
+        },
+        surface_kind: kind,
+    }
+}
+
+/// Present one frame to the window surface (swap buffers).
+pub fn present_frame(renderer: LiveRenderer) -> () needs { DisplayServer } fails { cosmos.contracts.AppError } {
+    let rc = DisplayServer.display_swap_buffers(renderer.window.conn, renderer.window.surface)
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(
+            .InternalError,
+            "display_swap_buffers_failed:rc=${rc}",
+            "check_display_server_connection",
+        )
+    }
+}
+
+/// Close the window and disconnect from the display server.
+pub fn close_renderer(renderer: LiveRenderer) -> () needs { DisplayServer } {
+    let _ = DisplayServer.display_close_window(renderer.window.conn, renderer.window.window)
+    let _ = DisplayServer.display_disconnect(renderer.window.conn)
+}
+
+/// Radius in px for a preset on the active surface (Android enforces a 4px floor).
+pub fn radius_for_surface(preset: cosmos.ui_core.settings.RadiusPreset, kind: SurfaceKind) -> u8 {
+    let base = cosmos.ui_core.settings.radius_px(preset)
+    match kind {
+        .Android => if (base < 4u8) { 4u8 } else { base },
+        _ => base,
+    }
+}
