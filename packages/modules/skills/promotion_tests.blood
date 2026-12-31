@@ -83,7 +83,7 @@ test "gate 5 allows L12 to L11 with one verified run but blocks L11 to L10 for s
     c.verified_runs = 1
     c.child_card_ids = ["only-one"]
     c.closed_trajectories = 1
-    let l11 = evaluate_promotion_bar(c.clone(), .L11)
+    let l11 = evaluate_promotion_bar(c, .L11)
     assert l11.passed
     let l10 = evaluate_promotion_bar(c, .L10)
     assert !l10.passed
@@ -124,7 +124,7 @@ test "propose rejects failing candidate with 422 and detailed reasons" {
 test "promote stores skill and retire archives once then conflicts" {
     let c = sample_candidate()
     let state0 = SkillsVaultState.empty()
-    let (state1, proposal) = propose_skill(auth_member(), state0, "t1", "s1", "p1", c.clone(), .L11, 1000)?
+    let (state1, proposal) = propose_skill(auth_member(), state0, "t1", "s1", "p1", c, .L11, 1000)?
     assert proposal.status == .Pending
     let (state2, skill) = promote_proposal(auth_admin(), state1, "t1", "s1", "p1", "skill-1")?
     assert skill.enabled

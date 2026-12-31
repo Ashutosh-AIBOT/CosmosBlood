@@ -6,7 +6,7 @@ fn ev(day: str, provider: str, model: str, card: str, calls: u64, unpriced: u64,
 
 test "record_event validates required fields" {
     let l = empty_ledger()
-    let bad_day = match (try { record_event(l.clone(), ev("", "p", "m", "c", 1, 0, 10))? }) {
+    let bad_day = match (try { record_event(l, ev("", "p", "m", "c", 1, 0, 10))? }) {
         .Ok(_) => false,
         .Err(e) => e.code == .ValidationFailed,
     }
@@ -25,13 +25,13 @@ test "aggregates by model provider and card within window" {
     let l = record_event(l, ev("2026-12-10", "anthropic", "claude-y", "card-a", 3, 0, 200))?
     let l = record_event(l, ev("2026-11-01", "openai", "gpt-x", "card-a", 9, 0, 999))?
 
-    let by_provider = aggregate_by_provider(l.clone(), "2026-12-01", "2026-12-31")
+    let by_provider = aggregate_by_provider(l, "2026-12-01", "2026-12-31")
     assert by_provider.len() == 2
     assert by_provider[0].key == "openai"
     assert by_provider[0].calls == 3
     assert by_provider[0].spend_micro_usd == 150
 
-    let by_model = aggregate_by_model(l.clone(), "2026-12-01", "2026-12-31")
+    let by_model = aggregate_by_model(l, "2026-12-01", "2026-12-31")
     assert by_model.len() == 2
     let by_card = aggregate_by_card(l, "2026-12-01", "2026-12-31")
     assert by_card.len() == 2
@@ -43,11 +43,11 @@ test "aggregates by model provider and card within window" {
 test "budget cap alert triggers when spend exceeds cap" {
     let l = with_budget(100)
     let l = record_event(l, ev("2026-12-01", "p", "m", "c", 1, 0, 60))?
-    assert !is_over_budget(l.clone())
-    assert budget_alert_message(l.clone()) is .None
+    assert !is_over_budget(l)
+    assert budget_alert_message(l) is .None
 
     let l2 = record_event(l, ev("2026-12-02", "p", "m", "c", 1, 0, 50))?
-    assert is_over_budget(l2.clone())
+    assert is_over_budget(l2)
     let msg = budget_alert_message(l2)
     match msg {
         .Some(m) => { assert m.contains("budget_exceeded"); assert m.contains("110") }

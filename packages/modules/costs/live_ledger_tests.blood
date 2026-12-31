@@ -15,8 +15,8 @@ test "live cost ledger appends reads totals and exports safe csv" {
             provider: "local", model_id: "m", total_cost_microusd: 250i64,
             source: .Estimated, billing: .Subscription,
         }
-        append_cost_entry(root, "scope-a", e1.clone())?
-        append_cost_entry(root, "scope-a", e2.clone())?
+        append_cost_entry(root, "scope-a", e1)?
+        append_cost_entry(root, "scope-a", e2)?
 
         let items = read_cost_entries(root, "scope-a", "scope-a")?
         assert items.len() == 2

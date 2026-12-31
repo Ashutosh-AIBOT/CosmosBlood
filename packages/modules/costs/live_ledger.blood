@@ -20,7 +20,7 @@ pub fn ledger_dir(state_root: str, scope_id: str) -> str fails { cosmos.contract
     if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_segment(scope_id.clone())) {
+    if (!is_safe_segment(scope_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
     }
     let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
@@ -88,10 +88,10 @@ pub fn append_cost_entry(state_root: str, scope_id: str, entry: CostEntry) -> ()
     if (entry.scope_id != scope_id) {
         fail cosmos.contracts.AppError.new(.Forbidden, "cost_scope_forbidden", "switch_to_authorized_scope")
     }
-    let dir = ledger_dir(state_root.clone(), scope_id.clone())?
+    let dir = ledger_dir(state_root, scope_id)?
     ensure_dir(dir)?
     let path = ledger_path(state_root, scope_id)?
-    let existing = trim_torn_tail(read_bounded(path.clone())?)
+    let existing = trim_torn_tail(read_bounded(path)?)
     let next = "${existing}${std.json.encode<CostEntry>(entry)}\n"
     if (next.len() > MAX_LEDGER_BYTES) {
         fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "ledger_cap_exceeded", "archive_ledger")
@@ -103,7 +103,7 @@ pub fn read_cost_entries(state_root: str, requester_scope_id: str, scope_id: str
     if (requester_scope_id.trim() != scope_id.trim()) {
         fail cosmos.contracts.AppError.new(.Forbidden, "cost_scope_forbidden", "switch_to_authorized_scope")
     }
-    let path = ledger_path(state_root, scope_id.clone())?
+    let path = ledger_path(state_root, scope_id)?
     let raw = trim_torn_tail(read_bounded(path)?)
     let out: Vec<CostEntry> = []
     let start: u64 = 0u64
@@ -122,7 +122,7 @@ pub fn read_cost_entries(state_root: str, requester_scope_id: str, scope_id: str
 }
 
 pub fn ledger_totals(state_root: str, scope_id: str) -> CostTotals needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let entries = read_cost_entries(state_root, scope_id.clone(), scope_id)?
+    let entries = read_cost_entries(state_root, scope_id, scope_id)?
     compute_cost_totals(entries)
 }
 

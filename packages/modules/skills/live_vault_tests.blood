@@ -24,12 +24,12 @@ test "live skills vault persists candidates and promoted only after gate pass" {
         defer { tmp.close() ?? () }
         let root = tmp.path()
         let cand = sample()
-        append_skill_candidate(root, "scope-a", cand.clone())?
+        append_skill_candidate(root, "scope-a", cand)?
         let loaded = load_skill_candidates(root, "scope-a", "scope-a")?
         assert loaded.len() == 1
         assert loaded[0].id == "cand-1"
 
-        let gate = persist_promoted_skill(root, "scope-a", cand.clone(), .L11, 1000u64)?
+        let gate = persist_promoted_skill(root, "scope-a", cand, .L11, 1000u64)?
         assert gate.passed
         let promoted = load_promoted_skills(root, "scope-a", "scope-a")?
         assert promoted.len() == 1

@@ -73,7 +73,7 @@ pub fn validate_scraper_target_url(url: str) -> () fails { cosmos.contracts.AppE
         fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_host", "provide_valid_host")
     }
     let host = strip_port(hostport)
-    if (is_blocked_scraper_host(host.clone())) {
+    if (is_blocked_scraper_host(host)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "ssrf_target_blocked", "use_public_https_origin")
     }
     // Reject suspicious hostnames that include userinfo-like markers.

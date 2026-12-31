@@ -30,14 +30,14 @@ test "allowlist accepts known enabled tool in scope" {
 test "allowlist rejects unknown tool and path traversal args" {
     let state = allow_state()
     let unknown = ToolExecRequest { tool_key: "unknown_tool", args_text: "x", requested_output_bytes: 0u64 }
-    let denied_unknown = match (try { authorize_tool_exec(auth("s1"), state.clone(), .None, unknown, [])? }) {
+    let denied_unknown = match (try { authorize_tool_exec(auth("s1"), state, .None, unknown, [])? }) {
         .Ok(_) => false
         .Err(e) => e.code == .Forbidden && e.message == "tool_not_allowlisted"
     }
     assert denied_unknown
 
     let traversal = ToolExecRequest { tool_key: "browser", args_text: "../../etc/passwd", requested_output_bytes: 0u64 }
-    let denied_traversal = match (try { authorize_tool_exec(auth("s1"), state.clone(), .None, traversal, [])? }) {
+    let denied_traversal = match (try { authorize_tool_exec(auth("s1"), state, .None, traversal, [])? }) {
         .Ok(_) => false
         .Err(e) => e.code == .Forbidden && e.message == "tool_arg_path_traversal"
     }

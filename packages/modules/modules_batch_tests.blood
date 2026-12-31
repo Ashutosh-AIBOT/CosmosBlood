@@ -35,7 +35,7 @@ test "knowledge desk enforces person id dedup and retention windows" {
         kind: .Critical, age_days: 30, title: "Blood safety invariant",
         summary: "details", score: 50, trust: "operator",
     }
-    assert store.add_item(old_news.clone())
+    assert store.add_item(old_news)
     assert !store.add_item(old_news)
     assert store.duplicates_skipped == 1
     assert store.add_item(old_crit)
@@ -77,7 +77,7 @@ test "cost ledger separates shadow cost redacts private labels and escapes csv" 
     let totals = cosmos.modules.costs.compute_cost_totals([e1.clone(), e2])
     assert totals.metered_api_microusd == 1500000
     assert totals.shadow_subscription_microusd == 500000
-    assert cosmos.modules.costs.redact_project_for_viewer(e1.clone(), "u2", false) == "[Private Project]"
+    assert cosmos.modules.costs.redact_project_for_viewer(e1, "u2", false) == "[Private Project]"
     assert cosmos.modules.costs.redact_project_for_viewer(e1, "u2", true) == "Secret"
     assert cosmos.modules.costs.csv_escape_safe("=SUM(A1)") == "\"'=SUM(A1)\""
 }
