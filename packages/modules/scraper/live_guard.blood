@@ -1,0 +1,83 @@
+namespace cosmos.modules.scraper
+
+pub fn is_blocked_scraper_host(host: str) -> bool {
+    let h = std.text.ascii_lower_str(host.trim())
+    if (h.is_empty()) { return true }
+    if (h == "localhost" || h == "127.0.0.1" || h == "0.0.0.0" || h == "::1" || h == "[::1]") { return true }
+    if (h.starts_with("127.") || h.starts_with("10.") || h.starts_with("192.168.") || h.starts_with("169.254.")) { return true }
+    if (h == "169.254.169.254" || h == "metadata.google.internal" || h == "100.100.100.200" || h.ends_with(".internal")) { return true }
+    if (h.starts_with("172.")) {
+        let rest = h[4..h.len()].clone()
+        let dot: u64 = 0u64
+        while (dot < rest.len() && rest.byte(dot) != 46u8) { dot = dot + 1u64 }
+        let oct = rest[0..dot].clone()
+        if (oct == "16" || oct == "17" || oct == "18" || oct == "19" || oct == "20" || oct == "21" || oct == "22" || oct == "23" || oct == "24" || oct == "25" || oct == "26" || oct == "27" || oct == "28" || oct == "29" || oct == "30" || oct == "31") {
+            return true
+        }
+    }
+    if (h.starts_with("[") || h.contains(":")) {
+        return h == "[::1]" || h.starts_with("fe80:") || h.starts_with("fc") || h.starts_with("fd")
+    }
+    false
+}
+
+fn host_port_from_url(url: str) -> Option<str> {
+    let lower = std.text.ascii_lower_str(url.trim())
+    let rest = if (lower.starts_with("https://")) {
+        lower[8..lower.len()].clone()
+    } else if (lower.starts_with("http://")) {
+        lower[7..lower.len()].clone()
+    } else {
+        return .None
+    }
+    if (rest.is_empty()) { return .None }
+    let end: u64 = 0u64
+    while (end < rest.len()) {
+        let b = rest.byte(end)
+        if (b == 47u8 || b == 63u8 || b == 35u8) { break }
+        end = end + 1u64
+    }
+    let hostport = rest[0..end].clone()
+    if (hostport.is_empty()) { return .None }
+    .Some(hostport)
+}
+
+fn strip_port(hostport: str) -> str {
+    let h = hostport.trim()
+    if (h.starts_with("[")) {
+        let end: u64 = 0u64
+        while (end < h.len()) {
+            if (h.byte(end) == 93u8) { return h[0..(end + 1u64)].clone() }
+            end = end + 1u64
+        }
+        return h.clone()
+    }
+    let colon: i64 = -1i64
+    for i in 0..h.len() {
+        if (h.byte(i) == 58u8) { colon = i.to_i64() }
+    }
+    if (colon < 0i64) { return h.clone() }
+    h[0..colon.to_u64()].clone()
+}
+
+pub fn validate_scraper_target_url(url: str) -> () fails { cosmos.contracts.AppError } {
+    let trimmed = url.trim()
+    if (trimmed.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "url_required", "provide_https_url")
+    }
+    let lower = std.text.ascii_lower_str(trimmed)
+    if (!lower.starts_with("https://") && !lower.starts_with("http://")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_scheme", "use_http_or_https")
+    }
+    let .Some(hostport) = host_port_from_url(trimmed) else {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_url_host", "provide_valid_host")
+    }
+    let host = strip_port(hostport)
+    if (is_blocked_scraper_host(host.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "ssrf_target_blocked", "use_public_https_origin")
+    }
+    // Reject suspicious hostnames that include userinfo-like markers.
+    if (host.contains("@")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "ssrf_target_blocked", "use_public_https_origin")
+    }
+}

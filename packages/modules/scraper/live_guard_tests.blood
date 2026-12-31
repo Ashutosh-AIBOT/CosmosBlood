@@ -1,0 +1,37 @@
+namespace cosmos.modules.scraper
+
+test "scraper guard blocks loopback private metadata and non-http schemes" {
+    let blocked: Vec<str> = [
+        "http://127.0.0.1:8080/",
+        "http://localhost/admin",
+        "http://[::1]/",
+        "http://0.0.0.0/",
+        "http://10.0.0.5/internal",
+        "http://172.16.0.1/",
+        "http://172.31.255.255/",
+        "http://192.168.1.2/",
+        "http://169.254.169.254/latest/meta-data",
+        "http://169.254.10.20/",
+        "file:///etc/passwd",
+        "gopher://example.com/",
+        "ftp://example.com/",
+    ]
+    for u in blocked {
+        let denied = match (try { validate_scraper_target_url(u)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden || e.code == .ValidationFailed
+        }
+        assert denied
+    }
+}
+
+test "scraper guard rejects spoofed localhost prefix and allows public https" {
+    let spoofed = match (try { validate_scraper_target_url("http://127.0.0.1.evil.com/path")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert spoofed
+
+    validate_scraper_target_url("https://example.com/")?
+    validate_scraper_target_url("https://sub.example.com/path?q=1")?
+}

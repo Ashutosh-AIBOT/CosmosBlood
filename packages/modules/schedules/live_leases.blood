@@ -1,0 +1,125 @@
+namespace cosmos.modules.schedules
+
+pub const LEASE_FILE_MODE: u32 = 384u32
+pub const MAX_LEASE_BYTES: u64 = 1048576u64
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn leases_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/schedules/${scope_id.trim()}"
+}
+
+pub fn leases_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${leases_dir(state_root, scope_id)?}/leases.json"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "lease_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "[]" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "lease_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_LEASE_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, LEASE_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "lease_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "lease_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+}
+
+pub fn load_leases(state_root: str, scope_id: str) -> Vec<ScheduleLease> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = leases_path(state_root, scope_id)?
+    let raw = read_bounded(path)?
+    let trimmed = raw.trim()
+    if (trimmed.is_empty()) { return [] }
+    let parsed = std.json.decode<Vec<ScheduleLease>>(trimmed) catch {
+        _ => { fail cosmos.contracts.AppError.new(.InternalError, "lease_decode_failed", "reset_lease_store") }
+    }
+    parsed
+}
+
+pub fn save_leases(state_root: str, scope_id: str, leases: Vec<ScheduleLease>) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = leases_dir(state_root.clone(), scope_id.clone())?
+    ensure_dir(dir)?
+    let path = leases_path(state_root, scope_id)?
+    let next = std.json.encode<Vec<ScheduleLease>>(leases)
+    if (next.len() > MAX_LEASE_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "lease_store_cap_exceeded", "prune_leases")
+    }
+    write_atomic(path, next)?
+}
+
+/// Acquire/release a schedule lease with monotonic fencing token persisted atomically.
+pub fn acquire_lease_persisted(
+    state_root: str,
+    scope_id: str,
+    schedule_id: str,
+    owner_id: str,
+    now_ms: i64,
+    ttl_ms: i64,
+) -> LeaseOutcome needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (schedule_id.trim().is_empty() || owner_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "lease_identity_required", "provide_schedule_and_owner")
+    }
+    if (ttl_ms <= 0i64) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "lease_ttl_invalid", "use_positive_ttl")
+    }
+    let leases = load_leases(state_root.clone(), scope_id.clone())?
+    let outcome = try_acquire_lease(mut leases, schedule_id, owner_id, now_ms, ttl_ms)
+    save_leases(state_root, scope_id, leases)?
+    outcome
+}
+
+/// Refuse cyclic DAG edges before persisting/scheduling.
+pub fn assert_acyclic_edges(edges: Vec<ScheduleEdge>, start_id: str) -> () fails { cosmos.contracts.AppError } {
+    if (has_dependency_cycle(edges, start_id)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "schedule_cycle_detected", "remove_cycle_edge")
+    }
+}
