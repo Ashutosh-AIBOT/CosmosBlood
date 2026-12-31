@@ -1,153 +1,173 @@
-import React, { useEffect, useState } from 'react';
-import { SETTINGS_CATALOG, type SettingsSectionKey } from '../../modes/settings/settingsCatalog.ts';
+import React, { useEffect, useMemo, useState } from 'react';
+import { filterSettingsSections, type SettingsSectionKey } from '../../modes/settings/settingsCatalog.ts';
 import { fetchSettingsSection, saveSettingsSection } from './settingsApi.ts';
+import { defaultValuesForSection, getSettingsSchema } from './settingsSchemas.ts';
 
 interface Props {
   section: SettingsSectionKey;
   onSelectSection: (section: SettingsSectionKey) => void;
   baseUrl: string;
+  csrfToken?: string | null;
 }
 
-type FieldKind = 'text' | 'toggle' | 'select';
+type Status = 'idle' | 'loading' | 'saving' | 'saved' | 'error' | 'offline';
 
-interface FieldDef {
-  key: string;
-  label: string;
-  kind: FieldKind;
-  options?: string[];
-}
-
-function fieldsFor(section: SettingsSectionKey): FieldDef[] {
-  switch (section) {
-    case 'profile': return [
-      { key: 'display_name', label: 'Display name', kind: 'text' },
-      { key: 'email', label: 'Email', kind: 'text' },
-    ];
-    case 'appearance': return [
-      { key: 'theme', label: 'Theme', kind: 'select', options: ['dark', 'light'] },
-      { key: 'density', label: 'Density', kind: 'select', options: ['compact', 'comfortable', 'roomy'] },
-      { key: 'motion', label: 'Reduced motion', kind: 'toggle' },
-    ];
-    case 'ai-accounts': return [
-      { key: 'default_provider', label: 'Default provider', kind: 'text' },
-      { key: 'auto_fallback', label: 'Auto fallback', kind: 'toggle' },
-    ];
-    case 'mcp-servers': return [
-      { key: 'mcp_enabled', label: 'MCP enabled', kind: 'toggle' },
-      { key: 'approval_mode', label: 'Default approval mode', kind: 'select', options: ['Review', 'Auto', 'Yolo'] },
-    ];
-    case 'browser': return [
-      { key: 'default_engine', label: 'Engine', kind: 'select', options: ['chromium', 'blood'] },
-      { key: 'headless', label: 'Headless', kind: 'toggle' },
-    ];
-    case 'notifications': return [
-      { key: 'desktop_notifications', label: 'Desktop notifications', kind: 'toggle' },
-      { key: 'sound', label: 'Sound', kind: 'toggle' },
-    ];
-    default: return [
-      { key: 'enabled', label: 'Enabled', kind: 'toggle' },
-      { key: 'notes', label: 'Notes', kind: 'text' },
-    ];
-  }
-}
-
-export function SettingsPanel({ section, onSelectSection, baseUrl }: Props): React.JSX.Element {
+export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: Props): React.JSX.Element {
   const [values, setValues] = useState<Record<string, unknown>>({});
-  const [status, setStatus] = useState<'idle' | 'loading' | 'saving' | 'saved' | 'offline'>('idle');
-  const activeMeta = SETTINGS_CATALOG.find((s) => s.id === section) ?? SETTINGS_CATALOG[0];
-  const fields = fieldsFor(section);
+  const [status, setStatus] = useState<Status>('idle');
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+
+  const schema = useMemo(() => getSettingsSchema(section), [section]);
+  const visibleSections = useMemo(() => filterSettingsSections(query), [query]);
 
   useEffect(() => {
     let active = true;
     setStatus('loading');
+    setError(null);
     void (async () => {
-      const payload = await fetchSettingsSection(baseUrl, section);
+      const payload = await fetchSettingsSection(baseUrl, section, csrfToken);
       if (!active) return;
+      const defaults = defaultValuesForSection(section);
       if (payload) {
-        setValues(payload.values ?? {});
+        setValues({ ...defaults, ...(payload.values ?? {}) });
         setStatus('idle');
       } else {
-        setValues({});
+        setValues(defaults);
         setStatus('offline');
+        setError('Backend offline. Showing local defaults (not saved).');
       }
     })();
-    return () => { active = false; };
-  }, [baseUrl, section]);
+    return () => {
+      active = false;
+    };
+  }, [baseUrl, section, csrfToken]);
 
   const update = (key: string, value: unknown) => {
     setValues((prev) => ({ ...prev, [key]: value }));
+    setStatus('idle');
+    setError(null);
   };
 
   const save = async () => {
     setStatus('saving');
-    const ok = await saveSettingsSection(baseUrl, section, values);
-    setStatus(ok ? 'saved' : 'offline');
+    setError(null);
+    const result = await saveSettingsSection(baseUrl, section, values, csrfToken);
+    if (result.ok) {
+      setStatus('saved');
+      return;
+    }
+    setStatus(result.status ? 'error' : 'offline');
+    setError(result.error ?? 'Unable to save settings.');
   };
 
   return (
     <section className="cosmos-settings-grid" aria-label="Global Settings Hub">
       <aside className="cosmos-card cosmos-settings-nav">
-        {SETTINGS_CATALOG.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="cosmos-nav-btn"
-            aria-current={section === item.id ? 'page' : undefined}
-            onClick={() => onSelectSection(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
+        <label className="cosmos-stack">
+          <span className="cosmos-muted">Filter settings</span>
+          <input
+            className="cosmos-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search sections..."
+            aria-label="Filter settings sections"
+          />
+        </label>
+        <div className="cosmos-list" role="navigation" aria-label="Settings sections">
+          {visibleSections.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className="cosmos-nav-btn"
+              aria-current={section === item.id ? 'page' : undefined}
+              onClick={() => onSelectSection(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+          {visibleSections.length === 0 && <p className="cosmos-muted">No matching sections.</p>}
+        </div>
       </aside>
+
       <div className="cosmos-card cosmos-stack">
         <div className="cosmos-row">
           <div>
-            <h1>{activeMeta.label}</h1>
-            <p className="cosmos-muted">Group: {activeMeta.group}</p>
+            <h1>{schema.title}</h1>
+            <p className="cosmos-muted">Section: {schema.id}</p>
           </div>
-          <span className="cosmos-badge">
+          <span className="cosmos-badge" aria-live="polite">
             {status === 'loading' && 'Loading…'}
             {status === 'saving' && 'Saving…'}
             {status === 'saved' && 'Saved'}
-            {status === 'offline' && 'Backend offline (local draft)'}
+            {status === 'error' && 'Save failed'}
+            {status === 'offline' && 'Offline'}
             {status === 'idle' && 'Ready'}
           </span>
         </div>
+
+        {error && (
+          <div className="cosmos-banner-error" role="alert">
+            {error}
+          </div>
+        )}
+
         <div className="cosmos-stack">
-          {fields.map((field) => (
-            <label key={field.key} className="cosmos-stack">
-              <span className="cosmos-muted">{field.label}</span>
-              {field.kind === 'text' && (
-                <input
-                  className="cosmos-input"
-                  value={String(values[field.key] ?? '')}
-                  onChange={(e) => update(field.key, e.target.value)}
-                />
-              )}
-              {field.kind === 'toggle' && (
-                <input
-                  type="checkbox"
-                  checked={Boolean(values[field.key])}
-                  onChange={(e) => update(field.key, e.target.checked)}
-                />
-              )}
-              {field.kind === 'select' && (
-                <select
-                  className="cosmos-select"
-                  value={String(values[field.key] ?? field.options?.[0] ?? '')}
-                  onChange={(e) => update(field.key, e.target.value)}
-                >
-                  {(field.options ?? []).map((opt) => (
-                    <option key={opt} value={opt}>{opt}</option>
-                  ))}
-                </select>
-              )}
-            </label>
-          ))}
+          {schema.fields.map((field) => {
+            const value = values[field.key] ?? field.defaultValue;
+            return (
+              <label key={field.key} className="cosmos-stack">
+                <span className="cosmos-muted">{field.label}</span>
+                {field.kind === 'text' && (
+                  <input
+                    className="cosmos-input"
+                    value={String(value ?? '')}
+                    onChange={(e) => update(field.key, e.target.value)}
+                    autoComplete="off"
+                  />
+                )}
+                {field.kind === 'secret' && (
+                  <input
+                    className="cosmos-input"
+                    type="password"
+                    value={String(value ?? '')}
+                    onChange={(e) => update(field.key, e.target.value)}
+                    autoComplete="new-password"
+                  />
+                )}
+                {field.kind === 'toggle' && (
+                  <span className="cosmos-row">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(value)}
+                      onChange={(e) => update(field.key, e.target.checked)}
+                    />
+                    <span className="cosmos-muted">{Boolean(value) ? 'Enabled' : 'Disabled'}</span>
+                  </span>
+                )}
+                {field.kind === 'select' && (
+                  <select
+                    className="cosmos-select"
+                    value={String(value ?? field.options?.[0] ?? '')}
+                    onChange={(e) => update(field.key, e.target.value)}
+                  >
+                    {(field.options ?? []).map((opt) => (
+                      <option key={opt} value={opt}>
+                        {opt}
+                      </option>
+                    ))}
+                  </select>
+                )}
+              </label>
+            );
+          })}
         </div>
+
         <div className="cosmos-row">
-          <p className="cosmos-muted">Persists to /api/v1/settings/:section (GET/PUT). Safe when backend is unavailable.</p>
-          <button type="button" className="cosmos-btn-primary" onClick={() => void save()}>Save section</button>
+          <p className="cosmos-muted">Persists to /api/v1/settings/:section (GET/PUT) with X-Cosmos-CSRF on saves.</p>
+          <button type="button" className="cosmos-btn-primary" onClick={() => void save()} disabled={status === 'saving'}>
+            Save section
+          </button>
         </div>
       </div>
     </section>

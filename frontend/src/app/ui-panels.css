@@ -141,4 +141,30 @@
   :where(.cosmos-muted) {
     color: var(--muted);
   }
+  :where(.cosmos-banner-error) {
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--status-danger, var(--line));
+    background: var(--surface);
+    color: var(--status-danger, var(--text));
+  }
+  :where(.cosmos-palette-item) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--text);
+    cursor: pointer;
+    font: inherit;
+    text-align: left;
+  }
+  :where(.cosmos-palette-item[data-active='true']) {
+    background: var(--selected);
+    border-color: var(--line);
+  }
 }

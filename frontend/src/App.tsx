@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AuthGate } from './app/auth/AuthGate.tsx';
+import { CommandPalette, type PaletteMode } from './app/palette/CommandPalette.tsx';
 import { createSessionRuntime } from './app/session.ts';
 import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
 import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
@@ -13,14 +14,27 @@ import {
   type WorkspaceMode,
 } from './app/workspace/workspaceStore.ts';
 import { McpApprovalPanel, type McpApprovalItem } from './app/mcp/McpApprovalPanel.tsx';
-import { SETTINGS_CATALOG, type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
+import { type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
 import './app/ui-panels.css';
 
 type TopMode = 'workspace' | 'profile' | 'ai' | 'settings';
 
-interface HealthPayload { status?: string; engine?: string; db_ok?: boolean; }
-interface CliEntry { id: string; binary: string; min_version: string; installed?: boolean; }
-interface McpStatus { mode?: string; pending_approvals?: number; connected_clients?: number; }
+interface HealthPayload {
+  status?: string;
+  engine?: string;
+  db_ok?: boolean;
+}
+interface CliEntry {
+  id: string;
+  binary: string;
+  min_version: string;
+  installed?: boolean;
+}
+interface McpStatus {
+  mode?: string;
+  pending_approvals?: number;
+  connected_clients?: number;
+}
 
 const MODES: readonly { id: TopMode; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
@@ -42,10 +56,17 @@ export function App(): React.JSX.Element {
     { id: 'apr-1', toolName: 'dangerous_write', target: '/tmp/demo.txt', status: 'pending' },
   ]);
   const [draft, setDraft] = useState('');
+  const [csrfToken, setCsrfToken] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
+
+  useEffect(() => {
+    return runtime.auth.subscribe((snap) => {
+      setCsrfToken(snap.csrfToken);
+    });
+  }, [runtime.auth]);
 
   useEffect(() => {
     let active = true;
@@ -68,16 +89,20 @@ export function App(): React.JSX.Element {
       }
     };
     void load();
-    return () => { active = false; };
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        setWorkspace((s) => togglePalette(s));
+        setWorkspace((s) => togglePalette(s, true));
       }
-      if (e.key === 'Escape') setWorkspace((s) => togglePalette(s, false));
+      if (e.key === 'Escape') {
+        setWorkspace((s) => (s.paletteOpen ? togglePalette(s, false) : s));
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -87,7 +112,18 @@ export function App(): React.JSX.Element {
   const pending = approvals.filter((a) => a.status === 'pending').length;
 
   const decide = (id: string, action: 'approve' | 'deny') => {
-    setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: action === 'approve' ? 'approved' : 'denied' } : a)));
+    setApprovals((prev) =>
+      prev.map((a) => (a.id === id ? { ...a, status: action === 'approve' ? 'approved' : 'denied' } : a)),
+    );
+  };
+
+  const handlePaletteMode = (next: PaletteMode) => {
+    setMode(next);
+  };
+
+  const handlePaletteSection = (nextSection: SettingsSectionKey) => {
+    setMode('settings');
+    setSection(nextSection);
   };
 
   return (
@@ -111,15 +147,21 @@ export function App(): React.JSX.Element {
             <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
             <span className="cosmos-badge">MCP: {mcp?.mode ?? 'review'} ({pending} pending)</span>
             <span className="cosmos-badge">API: {health?.status ?? 'offline'}</span>
+            <button type="button" className="cosmos-nav-btn" onClick={() => setWorkspace((s) => togglePalette(s, true))}>
+              Command palette
+            </button>
             <button type="button" className="cosmos-nav-btn" onClick={() => setDark((d) => !d)}>
               {dark ? 'Light' : 'Dark'}
+            </button>
+            <button type="button" className="cosmos-nav-btn" onClick={() => void runtime.auth.logout(false)}>
+              Sign out
             </button>
           </div>
         </header>
 
         <main className="cosmos-main">
           {mode === 'settings' ? (
-            <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" />
+            <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" csrfToken={csrfToken} />
           ) : (
             <>
               <WorkspacePanel
@@ -168,20 +210,13 @@ export function App(): React.JSX.Element {
           )}
         </main>
 
-        {workspace.paletteOpen && (
-          <div className="cosmos-modal-backdrop" role="dialog" aria-modal="true" aria-label="Command palette">
-            <div className="cosmos-modal cosmos-stack">
-              <div className="cosmos-row">
-                <h2>Command palette</h2>
-                <button type="button" className="cosmos-btn-secondary" onClick={() => setWorkspace((s) => togglePalette(s, false))}>Close</button>
-              </div>
-              <button type="button" className="cosmos-nav-btn" onClick={() => { setMode('workspace'); setWorkspace((s) => togglePalette(s, false)); }}>Go to Workspace</button>
-              <button type="button" className="cosmos-nav-btn" onClick={() => { setMode('settings'); setSection('appearance'); setWorkspace((s) => togglePalette(s, false)); }}>Open Appearance Settings</button>
-              <button type="button" className="cosmos-nav-btn" onClick={() => { setWorkspace((s) => toggleSplit(s)); }}>Toggle split pane</button>
-              <p className="cosmos-muted">Shortcut: Ctrl/Cmd+K. Esc closes.</p>
-            </div>
-          </div>
-        )}
+        <CommandPalette
+          open={workspace.paletteOpen}
+          onClose={() => setWorkspace((s) => togglePalette(s, false))}
+          onSelectMode={handlePaletteMode}
+          onSelectSettingsSection={handlePaletteSection}
+          onToggleTheme={() => setDark((d) => !d)}
+        />
       </div>
     </AuthGate>
   );

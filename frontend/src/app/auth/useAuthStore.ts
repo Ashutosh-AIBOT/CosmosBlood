@@ -25,6 +25,12 @@ export interface AuthStatusPayload {
   authenticated: boolean;
   user: PublicUser | null;
   csrf_token?: string | null;
+  registration_open?: boolean;
+}
+
+export interface AuthMePayload {
+  user: PublicUser;
+  csrf_token?: string | null;
 }
 
 export type AuthStatusKind = 'loading' | 'uninitialized' | 'unauthenticated' | 'authenticated';
@@ -33,6 +39,7 @@ export interface AuthSessionSnapshot {
   status: AuthStatusKind;
   user: PublicUser | null;
   csrfToken: string | null;
+  registrationOpen: boolean;
   error: AppError | null;
   retryAfterSeconds: number | null;
   busy: boolean;
@@ -43,6 +50,7 @@ export function createInitialAuthSnapshot(): AuthSessionSnapshot {
     status: 'loading',
     user: null,
     csrfToken: null,
+    registrationOpen: false,
     error: null,
     retryAfterSeconds: null,
     busy: false,
@@ -116,6 +124,16 @@ export function createAuthController(client: CosmosClient): AuthController {
     });
   };
 
+  const hydrateMe = async (): Promise<AuthMePayload | null> => {
+    try {
+      const me = await client.get<AuthMePayload>('/auth/me', { skipScopeFencing: true });
+      if (me && me.user) return me;
+      return null;
+    } catch {
+      return null;
+    }
+  };
+
   return {
     getState: () => state,
     subscribe(listener) {
@@ -128,18 +146,28 @@ export function createAuthController(client: CosmosClient): AuthController {
       emit({ error: null, busy: true });
       try {
         const res = await client.get<AuthStatusPayload>('/auth/status', { skipScopeFencing: true });
+        const registrationOpen = Boolean(res.registration_open);
         if (!res.initialized) {
-          emit({ status: 'uninitialized', user: null, csrfToken: null, busy: false, error: null });
+          emit({ status: 'uninitialized', user: null, csrfToken: null, registrationOpen, busy: false, error: null });
           return;
         }
         if (!res.authenticated || !res.user) {
-          emit({ status: 'unauthenticated', user: null, csrfToken: null, busy: false, error: null });
+          emit({ status: 'unauthenticated', user: null, csrfToken: null, registrationOpen, busy: false, error: null });
           return;
+        }
+        let user = res.user;
+        let csrfToken = res.csrf_token ?? null;
+        // Hydrate authoritative identity from /auth/me when available.
+        const me = await hydrateMe();
+        if (me?.user) {
+          user = me.user;
+          csrfToken = me.csrf_token ?? csrfToken;
         }
         emit({
           status: 'authenticated',
-          user: res.user,
-          csrfToken: res.csrf_token ?? null,
+          user,
+          csrfToken,
+          registrationOpen,
           busy: false,
           error: null,
           retryAfterSeconds: null,
@@ -162,6 +190,7 @@ export function createAuthController(client: CosmosClient): AuthController {
           status: 'authenticated',
           user: res.user,
           csrfToken: res.csrf_token ?? null,
+          registrationOpen: Boolean(res.registration_open),
           busy: false,
           error: null,
           retryAfterSeconds: null,
@@ -190,6 +219,7 @@ export function createAuthController(client: CosmosClient): AuthController {
           status: 'authenticated',
           user: res.user,
           csrfToken: res.csrf_token ?? null,
+          registrationOpen: Boolean(res.registration_open),
           busy: false,
           error: null,
           retryAfterSeconds: null,
