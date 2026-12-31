@@ -17,7 +17,7 @@ pub fn create_web_shell(origin: str, scope_id: str) -> WebAppShell {
 pub fn dispatch(shell: WebAppShell, move msg: cosmos.ui_core.CosmosUiMsg) -> WebAppShell {
     WebAppShell {
         origin: shell.origin.clone(),
-        ui: cosmos.ui_core.reduce(shell.ui.clone(), move msg),
+        ui: cosmos.ui_core.reduce(shell.ui, move msg),
     }
 }
 
