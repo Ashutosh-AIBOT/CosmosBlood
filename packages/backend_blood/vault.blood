@@ -1,0 +1,25 @@
+namespace cosmos.backend_blood
+
+/// Vault — Secure vault for secrets and keys.
+@derive(Eq, Show, std.Json)
+pub struct Vault {
+    pub enabled: bool
+    pub provider: str
+    pub auto_lock_ms: u64
+    pub max_secrets: u64
+    pub rotation_period_ms: u64
+}
+
+pub fn vault() -> Vault {
+    Vault {
+        enabled: true,
+        provider: "cosmos-vault".clone(),
+        auto_lock_ms: 300000u64,
+        max_secrets: 1000u64,
+        rotation_period_ms: 604800000u64,
+    }
+}
+
+pub fn vault_description() -> str {
+    "Vault: Secure vault for secrets and keys with auto-lock and rotation settings."
+}
