@@ -108,13 +108,13 @@ pub fn append_work_event(
     state_root: str,
     ev: WorkEvent,
 ) -> u64 needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    if (!is_valid_day(ev.day.clone())) {
+    if (!is_valid_day(ev.day)) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "journal_day_invalid", "use_yyyy_mm_dd")
     }
-    let dir = journal_dir(state_root, ev.scope_id.clone())?
+    let dir = journal_dir(state_root, ev.scope_id)?
     ensure_dir(dir)?
-    let path = journal_path(state_root, ev.scope_id.clone(), ev.day.clone())?
-    let existing = trim_torn_tail(read_bounded_text(path.clone())?)
+    let path = journal_path(state_root, ev.scope_id, ev.day)?
+    let existing = trim_torn_tail(read_bounded_text(path)?)
     let line = std.json.encode<WorkEvent>(ev)
     let next = "${existing}${line}\n"
     if (next.len() > MAX_DAY_BYTES) {
@@ -160,9 +160,9 @@ pub fn fold_old_journal_days(
     let out: Vec<WorkDaySummary> = []
     for d in days {
         let day = d.trim()
-        if (!is_valid_day(day.clone())) { continue }
+        if (!is_valid_day(day)) { continue }
         if (day >= cutoff_day.trim()) { continue }
-        let events = read_work_events(state_root, scope_id, day.clone())?
+        let events = read_work_events(state_root, scope_id, day)?
         let ev_count: u32 = 0u32
         let done_count: u32 = 0u32
         for ev in events {

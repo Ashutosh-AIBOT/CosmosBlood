@@ -20,7 +20,7 @@ pub fn leases_dir(state_root: str, scope_id: str) -> str fails { cosmos.contract
     if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_segment(scope_id.clone())) {
+    if (!is_safe_segment(scope_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
     }
     let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
@@ -86,7 +86,7 @@ pub fn load_leases(state_root: str, scope_id: str) -> Vec<ScheduleLease> needs {
 }
 
 pub fn save_leases(state_root: str, scope_id: str, leases: Vec<ScheduleLease>) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let dir = leases_dir(state_root.clone(), scope_id.clone())?
+    let dir = leases_dir(state_root, scope_id)?
     ensure_dir(dir)?
     let path = leases_path(state_root, scope_id)?
     let next = std.json.encode<Vec<ScheduleLease>>(leases)
@@ -111,7 +111,7 @@ pub fn acquire_lease_persisted(
     if (ttl_ms <= 0i64) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "lease_ttl_invalid", "use_positive_ttl")
     }
-    let leases = load_leases(state_root.clone(), scope_id.clone())?
+    let leases = load_leases(state_root, scope_id)?
     let outcome = try_acquire_lease(mut leases, schedule_id, owner_id, now_ms, ttl_ms)
     save_leases(state_root, scope_id, leases)?
     outcome

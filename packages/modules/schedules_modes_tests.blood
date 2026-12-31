@@ -28,14 +28,14 @@ test "automated project single mode refusal worker clamp and breaker" {
         project_id: "p1", agent_mode: .Single, worker_limit: 2u64,
         circuit_state: .Closed, consecutive_failures: 0u64, revision: 1u64,
     }
-    assert cosmos.modules.automated.check_handoff_allowed(st.clone(), "head", "worker") == .SingleModeRefusal
-    assert cosmos.modules.automated.check_handoff_allowed(st.clone(), "head", "head") == .Allowed
+    assert cosmos.modules.automated.check_handoff_allowed(st, "head", "worker") == .SingleModeRefusal
+    assert cosmos.modules.automated.check_handoff_allowed(st, "head", "head") == .Allowed
 
     cosmos.modules.automated.record_phase_failure(mut st)
     cosmos.modules.automated.record_phase_failure(mut st)
     cosmos.modules.automated.record_phase_failure(mut st)
     assert st.circuit_state == .Open
-    assert cosmos.modules.automated.check_handoff_allowed(st.clone(), "head", "head") == .CircuitOpen
+    assert cosmos.modules.automated.check_handoff_allowed(st, "head", "head") == .CircuitOpen
     cosmos.modules.automated.reset_circuit(mut st)
     assert st.circuit_state == .Closed
 }
@@ -47,11 +47,11 @@ test "trading compliance enforces risk caps and allowed symbols" {
         allowed_symbols: ["BTCUSDT", "ETHUSDT"],
     }
     let bad_amt = cosmos.modules.trading.TradingOrderCheck { symbol: "BTCUSDT", order_usd_cents: -5 }
-    assert cosmos.modules.trading.evaluate_compliance(caps.clone(), bad_amt) == .InvalidAmount
+    assert cosmos.modules.trading.evaluate_compliance(caps, bad_amt) == .InvalidAmount
     let bad_sym = cosmos.modules.trading.TradingOrderCheck { symbol: "DOGEUSDT", order_usd_cents: 100 }
-    assert cosmos.modules.trading.evaluate_compliance(caps.clone(), bad_sym) == .SymbolDisallowed
+    assert cosmos.modules.trading.evaluate_compliance(caps, bad_sym) == .SymbolDisallowed
     let over = cosmos.modules.trading.TradingOrderCheck { symbol: "btcusdt", order_usd_cents: 200000 }
-    assert cosmos.modules.trading.evaluate_compliance(caps.clone(), over) == .OrderCapExceeded
+    assert cosmos.modules.trading.evaluate_compliance(caps, over) == .OrderCapExceeded
     let ok = cosmos.modules.trading.TradingOrderCheck { symbol: "ethusdt", order_usd_cents: 50000 }
     assert cosmos.modules.trading.evaluate_compliance(caps, ok) == .Approved
 }

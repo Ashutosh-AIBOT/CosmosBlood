@@ -15,9 +15,9 @@ test "live journal appends reads and recovers torn tail" {
             kind: "task", status: "running", title: "second",
             timestamp_ms: 200i64, day: "2026-12-30",
         }
-        let n1 = append_work_event(root, ev1.clone())?
+        let n1 = append_work_event(root, ev1)?
         assert n1 == 1u32
-        let n2 = append_work_event(root, ev2.clone())?
+        let n2 = append_work_event(root, ev2)?
         assert n2 == 2u32
 
         let path = journal_path(root, "scope-a", "2026-12-30")?

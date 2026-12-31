@@ -6,13 +6,13 @@ test "live lease store persists fencing token and refuses busy takeover" {
         defer { tmp.close() ?? () }
         let root = tmp.path()
 
-        let a1 = acquire_lease_persisted(root.clone(), "scope-a", "sched-1", "worker-a", 100i64, 500i64)?
+        let a1 = acquire_lease_persisted(root, "scope-a", "sched-1", "worker-a", 100i64, 500i64)?
         assert a1 == .Acquired
 
-        let busy = acquire_lease_persisted(root.clone(), "scope-a", "sched-1", "worker-b", 200i64, 500i64)?
+        let busy = acquire_lease_persisted(root, "scope-a", "sched-1", "worker-b", 200i64, 500i64)?
         assert busy == .Busy
 
-        let takeover = acquire_lease_persisted(root.clone(), "scope-a", "sched-1", "worker-b", 700i64, 500i64)?
+        let takeover = acquire_lease_persisted(root, "scope-a", "sched-1", "worker-b", 700i64, 500i64)?
         assert takeover == .Acquired
 
         let leases = load_leases(root, "scope-a")?

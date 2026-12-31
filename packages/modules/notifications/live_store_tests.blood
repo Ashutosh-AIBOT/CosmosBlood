@@ -18,7 +18,7 @@ test "live notification store round-trips and enforces quiet focus suppression" 
         let midnight_ms: u64 = 30u64 * 60000u64
 
         let delivered = enqueue_notification(
-            root.clone(),
+            root,
             "tenant-a",
             "scope-a",
             "n1",
@@ -33,7 +33,7 @@ test "live notification store round-trips and enforces quiet focus suppression" 
         assert delivered.suppressed_reason is .None
 
         let suppressed = enqueue_notification(
-            root.clone(),
+            root,
             "tenant-a",
             "scope-a",
             "n2",
@@ -47,7 +47,7 @@ test "live notification store round-trips and enforces quiet focus suppression" 
         assert !suppressed.delivered
         assert suppressed.suppressed_reason == .Some("quiet_hours_or_off")
 
-        let rows = read_notifications(root.clone(), "scope-a", "scope-a")?
+        let rows = read_notifications(root, "scope-a", "scope-a")?
         assert rows.len() == 2u64
         assert rows[0].notif_id == "n1"
         assert rows[1].notif_id == "n2"
@@ -69,7 +69,7 @@ test "live notification store refuses cross-scope read" {
             quiet_end_minute: 0u16,
         }
         let _ = enqueue_notification(
-            root.clone(),
+            root,
             "tenant-a",
             "scope-a",
             "n1",

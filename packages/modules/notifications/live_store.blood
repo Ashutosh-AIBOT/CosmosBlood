@@ -33,7 +33,7 @@ pub fn notifications_dir(state_root: str, scope_id: str) -> str fails { cosmos.c
     if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_segment(scope_id.clone())) {
+    if (!is_safe_segment(scope_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
     }
     let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
@@ -132,10 +132,10 @@ pub fn enqueue_notification(
         delivered: delivered,
         suppressed_reason: suppressed_reason,
     }
-    let dir = notifications_dir(state_root.clone(), scope_id.clone())?
+    let dir = notifications_dir(state_root, scope_id)?
     ensure_dir(dir)?
-    let path = notifications_path(state_root, scope_id.clone())?
-    let existing = trim_torn_tail(read_bounded(path.clone())?)
+    let path = notifications_path(state_root, scope_id)?
+    let existing = trim_torn_tail(read_bounded(path)?)
     let next = "${existing}${std.json.encode<ScopedNotificationRecord>(rec)}\n"
     if (next.len() > MAX_NOTIF_LOG_BYTES) {
         fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "notification_log_cap_exceeded", "archive_notifications")
@@ -152,7 +152,7 @@ pub fn read_notifications(
     if (requester_scope_id.trim() != scope_id.trim()) {
         fail cosmos.contracts.AppError.new(.Forbidden, "notification_scope_forbidden", "switch_to_authorized_scope")
     }
-    let path = notifications_path(state_root, scope_id.clone())?
+    let path = notifications_path(state_root, scope_id)?
     let raw = trim_torn_tail(read_bounded(path)?)
     let out: Vec<ScopedNotificationRecord> = []
     let start: u64 = 0u64

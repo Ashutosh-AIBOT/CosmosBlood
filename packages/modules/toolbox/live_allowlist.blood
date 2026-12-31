@@ -77,15 +77,15 @@ pub fn authorize_tool_exec(
     req: ToolExecRequest,
     denied_tools: [str],
 ) -> () fails { cosmos.contracts.AppError } {
-    assert_scope_state_access(auth, state.clone())?
+    assert_scope_state_access(auth, state)?
     let key = normalize_key(req.tool_key)
     if (key.is_empty()) {
         fail cosmos.contracts.AppError.validation("tool_key must not be empty", "provide_tool_key")
     }
-    if (!state_has_tool(state.clone(), key.clone())) {
+    if (!state_has_tool(state, key)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "tool_not_allowlisted", "select_known_tool")
     }
-    if (is_denied_tool(key.clone(), denied_tools)) {
+    if (is_denied_tool(key, denied_tools)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "tool_denied_by_role_policy", "request_allowed_tool")
     }
     let view = build_view(state, card_id)

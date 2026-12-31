@@ -20,7 +20,7 @@ pub fn knowledge_dir(state_root: str, scope_id: str) -> str fails { cosmos.contr
     if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_segment(scope_id.clone())) {
+    if (!is_safe_segment(scope_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
     }
     let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
@@ -103,13 +103,13 @@ pub fn append_desk_item(
     if (item.scope_id != scope_id) {
         fail cosmos.contracts.AppError.new(.Forbidden, "knowledge_scope_forbidden", "switch_to_authorized_scope")
     }
-    if (!is_valid_person_id(item.person_id.clone())) {
+    if (!is_valid_person_id(item.person_id)) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "knowledge_person_invalid", "use_valid_person_id")
     }
-    let dir = knowledge_dir(state_root.clone(), scope_id.clone())?
+    let dir = knowledge_dir(state_root, scope_id)?
     ensure_dir(dir)?
     let path = knowledge_path(state_root, scope_id)?
-    let existing = trim_torn_tail(read_bounded(path.clone())?)
+    let existing = trim_torn_tail(read_bounded(path)?)
     let line = std.json.encode<DeskItem>(item)
     let next = "${existing}${line}\n"
     if (next.len() > MAX_KNOWLEDGE_BYTES) {
@@ -127,7 +127,7 @@ pub fn load_desk_items(
     if (requester_scope_id.trim() != scope_id.trim()) {
         fail cosmos.contracts.AppError.new(.Forbidden, "knowledge_scope_forbidden", "switch_to_authorized_scope")
     }
-    let path = knowledge_path(state_root, scope_id.clone())?
+    let path = knowledge_path(state_root, scope_id)?
     let raw = trim_torn_tail(read_bounded(path)?)
     let out: Vec<DeskItem> = []
     let start: u64 = 0u64
@@ -150,11 +150,11 @@ pub fn sweep_desk_retention(
     state_root: str,
     scope_id: str,
 ) -> (u64, u64) needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let items = load_desk_items(state_root.clone(), scope_id.clone(), scope_id.clone())?
+    let items = load_desk_items(state_root, scope_id, scope_id)?
     let kept: Vec<DeskItem> = []
     let removed: u64 = 0u64
     for item in items {
-        if (desk_item_within_retention(item.clone())) {
+        if (desk_item_within_retention(item)) {
             kept.push(item.clone())
         } else {
             removed = removed + 1u64
@@ -165,6 +165,6 @@ pub fn sweep_desk_retention(
         out = "${out}${std.json.encode<DeskItem>(item)}\n"
     }
     let path = knowledge_path(state_root, scope_id)?
-    write_atomic(path, out.clone())?
+    write_atomic(path, out)?
     (kept.len(), removed)
 }
