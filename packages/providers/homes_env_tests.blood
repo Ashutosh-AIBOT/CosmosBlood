@@ -1,0 +1,38 @@
+namespace cosmos.providers
+
+test "build_isolated_home_dir guards segments and returns scoped path" {
+    let p = build_isolated_home_dir("/var/lib/cosmos/state/", "kilo", "acct-01_a")?
+    assert p == "/var/lib/cosmos/state/provider-connections/kilo/acct-01_a"
+    assert ISOLATED_HOME_MODE == 448u16
+
+    let trav = match (try { build_isolated_home_dir("/var/lib/cosmos", "kilo", "../escape")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert trav
+
+    let bad_root = match (try { build_isolated_home_dir("../bad", "kilo", "a1")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad_root
+}
+
+test "filter_child_env strips secrets and parent markers while preserving safe vars" {
+    let raw: Vec<(str, str)> = [
+        ("PATH", "/usr/bin"),
+        ("CLAUDECODE", "1"),
+        ("GH_TOKEN", "redacted"),
+        ("LANG", "en_US.UTF-8"),
+        ("COSMOS_AUTH_SECRET", "redacted"),
+    ]
+    let clean = filter_child_env(raw)
+    assert clean.len() == 2
+    assert clean[0].0 == "PATH"
+    assert clean[1].0 == "LANG"
+}
+
+test "merge_login_path prepends unique dirs without trailing separator bugs" {
+    let merged = merge_login_path("/usr/bin:/bin", ["/opt/bin", "/usr/local/bin", "/opt/bin"])
+    assert merged == "/opt/bin:/usr/local/bin:/usr/bin:/bin"
+}

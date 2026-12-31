@@ -1,0 +1,36 @@
+namespace cosmos.providers
+
+pub const ISOLATED_HOME_MODE: u16 = 448u16 // 0700 octal
+
+/// Strict path segment check preventing symlink/traversal escapes in isolated account homes.
+pub fn is_safe_account_segment(segment: str) -> bool {
+    let s = segment.trim()
+    if (s.is_empty() || s.len() > 64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8)
+            || (b >= 65u8 && b <= 90u8)
+            || (b >= 97u8 && b <= 122u8)
+            || b == 45u8
+            || b == 95u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn build_isolated_home_dir(
+    state_root: str,
+    cli_slug: str,
+    account_id: str,
+) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_account_segment(cli_slug.clone()) || !is_safe_account_segment(account_id.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "account_segment_invalid", "use_safe_account_id")
+    }
+    let clean_root = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean_root}/provider-connections/${cli_slug.trim()}/${account_id.trim()}"
+}
