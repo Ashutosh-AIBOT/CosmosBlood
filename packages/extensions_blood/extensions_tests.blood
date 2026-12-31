@@ -1,0 +1,58 @@
+namespace cosmos.extensions_blood
+
+test "extension_manifest has correct defaults" {
+    let m = extension_manifest()
+    assert m.id == ""
+    assert m.name == ""
+    assert m.version == "0.1.0"
+    assert m.description == ""
+    assert m.permissions.len() == 0u64
+    assert m.entry_point == "index.blood"
+    assert extension_manifest_description() == "Extension manifest: Extension definition and metadata."
+}
+
+test "extension_sandbox has correct defaults" {
+    let s = extension_sandbox()
+    assert s.id == ""
+    assert s.manifest_id == ""
+    assert s.is_active == false
+    assert s.memory_limit_mb == 256u64
+    assert s.cpu_limit_percent == 50u64
+    assert s.allowed_syscalls.len() == 2u64
+    assert extension_sandbox_description() == "Extension sandbox: Isolated execution environment for extensions."
+}
+
+test "extension_loader has correct defaults" {
+    let l = extension_loader()
+    assert l.id == "default-loader"
+    assert l.load_timeout_ms == 10000u64
+    assert l.max_extensions == 100u64
+    assert l.auto_load == false
+    assert extension_loader_description() == "Extension loader: Loads and initializes extensions."
+}
+
+test "extensions_registry has correct defaults" {
+    let r = extensions_registry()
+    assert r.manifests.len() == 0u64
+    assert r.sandboxes.len() == 0u64
+    assert r.loaders.len() == 1u64
+    assert r.total_extensions == 0u64
+    assert extensions_registry_description() == "Extensions registry: Combined manifests, sandboxes, and loaders."
+}
+
+test "register_extension adds manifest and increments count" {
+    let reg = extensions_registry()
+    let manifest = ExtensionManifest {
+        id: "ext-1".clone(),
+        name: "Test Extension".clone(),
+        version: "1.0.0".clone(),
+        description: "A test extension".clone(),
+        permissions: ["read".clone(), "write".clone()],
+        entry_point: "main.blood".clone(),
+    }
+    let reg2 = register_extension(reg, manifest)
+    assert reg2.manifests.len() == 1u64
+    assert reg2.total_extensions == 1u64
+    assert reg2.manifests[0].name == "Test Extension"
+    assert reg2.manifests[0].permissions.len() == 2u64
+}
