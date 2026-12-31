@@ -17,7 +17,7 @@ test "step_turn enforces max_steps and budget limits and blocks terminal steppin
     assert t1.phase == .Executing
     assert t1.step_count == 1u32
 
-    let over_budget = step_turn(t1.clone(), limits, 70)?
+    let over_budget = step_turn(t1, limits, 70)?
     assert over_budget.phase == .Failed
     assert over_budget.last_error == .Some("budget_limit_exceeded")
 
@@ -54,7 +54,7 @@ test "interrupt_with_continuation spawns continuation only when unread steer exi
         phase: .Executing,
         has_unread_steer: true,
     }
-    let res = interrupt_with_continuation(t0.clone(), true, "t4-cont")
+    let res = interrupt_with_continuation(t0, true, "t4-cont")
     assert res.interrupted.phase == .Interrupted
     let .Some(cont) = res.continuation else { assert false }
     assert cont.turn_id == "t4-cont"
@@ -84,9 +84,9 @@ test "schedule due checks clamp interval floor and coalesce missed runs" {
     let s2 = ProjectSchedule { id: "s2", tenant_id: "t1", thread_id: "th2", enabled: false, last_run_ms: 0 }
     let s3 = ProjectSchedule { id: "s3", tenant_id: "t1", thread_id: "th3", interval_ms: 300_000, last_run_ms: 0 }
 
-    assert !is_schedule_due(s1.clone(), 120_000)
-    assert is_schedule_due(s1.clone(), 160_000)
-    assert !is_schedule_due(s2.clone(), 500_000)
+    assert !is_schedule_due(s1, 120_000)
+    assert is_schedule_due(s1, 160_000)
+    assert !is_schedule_due(s2, 500_000)
 
     let due = select_due_schedules([s1, s2, s3], 160_000, 1u32)
     assert due.len() == 1

@@ -27,7 +27,7 @@ test "live checkpoint saves and restores loop state cleanly" {
         let ledger = new_subagent_ledger()
         let _ = ledger.enqueue_task("sub-1", .Some("turn-1"), 1u64, "research")
         let _ = ledger.transition("sub-1", .Running, "started")
-        let ckpt = LoopCheckpoint { turn: turn.clone(), compaction: compaction.clone(), ledger: ledger.clone(), saved_at_ms: 999u64 }
+        let ckpt = LoopCheckpoint { turn: turn, compaction: compaction, ledger: ledger, saved_at_ms: 999u64 }
 
         let path = save_checkpoint(root, "scope-a", ckpt)?
         let loaded = load_checkpoint(root, "scope-a", "turn-1")?

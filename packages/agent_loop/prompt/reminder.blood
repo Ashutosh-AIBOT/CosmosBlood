@@ -8,7 +8,7 @@ pub struct SystemReminderBlock {
 
 /// Neutralizes case-insensitive `</system-reminder` sequences so injected text cannot close the envelope early.
 pub fn closing_tags_broken(raw: str) -> str {
-    let lower = std.text.ascii_lower_str(raw.clone())
+    let lower = std.text.ascii_lower_str(raw)
     let needle = "</system-reminder"
     if (!lower.contains(needle)) {
         return raw.clone()

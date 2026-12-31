@@ -38,7 +38,7 @@ pub fn select_due_schedules(
     let out: Vec<ProjectSchedule> = []
     let fired: u32 = 0u32
     for s in schedules {
-        if (!is_schedule_due(s.clone(), now_ms)) { continue }
+        if (!is_schedule_due(s, now_ms)) { continue }
         if (fired >= max_fires) { break }
         out.push(s.clone())
         fired = fired + 1u32

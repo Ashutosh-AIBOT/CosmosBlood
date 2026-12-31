@@ -28,7 +28,7 @@ pub fn checkpoint_dir(state_root: str, scope_id: str) -> str fails { cosmos.cont
     if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_segment(scope_id.clone())) {
+    if (!is_safe_segment(scope_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
     }
     let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
@@ -36,7 +36,7 @@ pub fn checkpoint_dir(state_root: str, scope_id: str) -> str fails { cosmos.cont
 }
 
 pub fn checkpoint_path(state_root: str, scope_id: str, turn_id: str) -> str fails { cosmos.contracts.AppError } {
-    if (!is_safe_segment(turn_id.clone())) {
+    if (!is_safe_segment(turn_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "turn_id_invalid", "use_safe_turn_id")
     }
     "${checkpoint_dir(state_root, scope_id)?}/${turn_id.trim()}.json"
@@ -75,14 +75,14 @@ pub fn save_checkpoint(
     scope_id: str,
     ckpt: LoopCheckpoint,
 ) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let dir = checkpoint_dir(state_root.clone(), scope_id.clone())?
+    let dir = checkpoint_dir(state_root, scope_id)?
     ensure_dir(dir)?
-    let path = checkpoint_path(state_root, scope_id, ckpt.turn.turn_id.clone())?
+    let path = checkpoint_path(state_root, scope_id, ckpt.turn.turn_id)?
     let encoded = std.json.encode<LoopCheckpoint>(ckpt)
     if (encoded.len() > MAX_CHECKPOINT_BYTES) {
         fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "checkpoint_too_large", "compact_before_checkpoint")
     }
-    write_atomic(path.clone(), encoded)?
+    write_atomic(path, encoded)?
     path
 }
 
