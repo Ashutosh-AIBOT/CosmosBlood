@@ -1,0 +1,7 @@
+[Unit]
+Description=CosmosBlood Full Stack
+Wants=cosmos-server.service cosmos-worker.service
+After=cosmos-server.service cosmos-worker.service
+
+[Install]
+WantedBy=multi-user.target

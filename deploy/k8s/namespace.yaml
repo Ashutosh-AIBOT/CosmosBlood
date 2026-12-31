@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: cosmos
+  labels:
+    app.kubernetes.io/name: cosmos
+    app.kubernetes.io/part-of: cosmosblood
