@@ -1,0 +1,232 @@
+namespace cosmos.mcp.catalog
+
+pub const PREVIEW_MAX_CHARS: u64 = 240u64
+pub const MAX_LOAD_BATCH: u64 = 20u64
+
+@derive(Eq, Show, std.Json)
+pub struct ToolSpec {
+    pub name: str
+    pub category: str
+    pub description: str
+    pub input_schema_json: str
+    pub hot: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ToolCatalogEntry {
+    pub name: str
+    pub category: str
+    pub hot: bool
+    pub loaded: bool
+    pub preview: str
+    pub input_schema_json: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DiscoverToolsInput {
+    pub query: Option<str> = .None
+    pub category: Option<str> = .None
+    pub offset: u64 = 0u64
+    pub limit: u64 = 20u64
+    pub load: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DiscoverToolsResult {
+    pub entries: Vec<ToolCatalogEntry>
+    pub total_matching: u64
+    pub hot_count: u64
+    pub cold_count: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SessionLoadedTools {
+    pub session_id: str
+    pub tool_names: Vec<str> = []
+}
+
+/// Reject root union keywords that compact model profiles strip or mangle.
+pub fn schema_is_flat(schema_json: str) -> bool {
+    let s = schema_json.lower()
+    if (s.contains("\"anyof\"") || s.contains("\"oneof\"") || s.contains("\"allof\"")) {
+        return false
+    }
+    true
+}
+
+/// Truncate descriptions to at most `max_bytes` chars with ellipsis.
+pub fn excerpt_preview(text: str, max_bytes: u64) -> str {
+    let t = text.trim()
+    if (t.len() <= max_bytes) {
+        return t.clone()
+    }
+    if (max_bytes <= 3u64) {
+        return t[0..max_bytes].clone()
+    }
+    let head = t[0..(max_bytes - 3u64)].clone()
+    "${head}..."
+}
+
+pub fn is_hot_tool_default(name: str) -> bool {
+    name == "discover_tools"
+        || name == "inspect_analysis_view"
+        || name == "card_status"
+        || name == "query_submit"
+        || name == "browser_navigate"
+        || name == "browser_snapshot"
+        || name == "knowledge_search"
+        || name == "toolbox_invoke"
+}
+
+pub struct ProgressiveCatalog {
+    pub tools: Vec<ToolSpec> = []
+    pub sessions: Vec<SessionLoadedTools> = []
+}
+
+pub fn new_progressive_catalog() -> ProgressiveCatalog {
+    ProgressiveCatalog { tools: [], sessions: [] }
+}
+
+/// Register a tool after checking flat-schema safety. Returns false if rejected.
+pub fn ProgressiveCatalog.register_tool(mut cat: ProgressiveCatalog, spec: ToolSpec) -> bool {
+    if (!schema_is_flat(spec.input_schema_json)) {
+        return false
+    }
+    for i in 0..cat.tools.len() {
+        if (cat.tools[i].name == spec.name) {
+            cat.tools[i] = spec.clone()
+            return true
+        }
+    }
+    cat.tools.push(spec.clone())
+    true
+}
+
+fn ProgressiveCatalog.is_loaded_for(cat: ProgressiveCatalog, session_id: str, tool_name: str) -> bool {
+    for i in 0..cat.sessions.len() {
+        if (cat.sessions[i].session_id == session_id) {
+            let names = cat.sessions[i].tool_names
+            for j in 0..names.len() {
+                if (names[j] == tool_name) {
+                    return true
+                }
+            }
+            return false
+        }
+    }
+    false
+}
+
+fn ProgressiveCatalog.mark_loaded(mut cat: ProgressiveCatalog, session_id: str, tool_name: str) {
+    for i in 0..cat.sessions.len() {
+        if (cat.sessions[i].session_id == session_id) {
+            for j in 0..cat.sessions[i].tool_names.len() {
+                if (cat.sessions[i].tool_names[j] == tool_name) {
+                    return
+                }
+            }
+            cat.sessions[i].tool_names.push(tool_name.clone())
+            return
+        }
+    }
+    cat.sessions.push(SessionLoadedTools {
+        session_id: session_id.clone(),
+        tool_names: [tool_name.clone()],
+    })
+}
+
+/// Return true if a tool can be executed by `session_id` (hot or loaded cold).
+pub fn ProgressiveCatalog.can_invoke(cat: ProgressiveCatalog, session_id: str, tool_name: str) -> bool {
+    for i in 0..cat.tools.len() {
+        if (cat.tools[i].name == tool_name) {
+            if (cat.tools[i].hot) {
+                return true
+            }
+            return cat.is_loaded_for(session_id, tool_name)
+        }
+    }
+    false
+}
+
+/// Clear all dynamically loaded cold tools for a session (used on scope switch/logout).
+pub fn ProgressiveCatalog.purge_session(mut cat: ProgressiveCatalog, session_id: str) {
+    let kept: Vec<SessionLoadedTools> = []
+    for i in 0..cat.sessions.len() {
+        if (cat.sessions[i].session_id != session_id) {
+            kept.push(cat.sessions[i].clone())
+        }
+    }
+    cat.sessions = kept
+}
+
+/// Progressive hot/cold discovery with keyword filter, paging, 240-char preview, and opt-in load.
+pub fn ProgressiveCatalog.discover_tools(
+    mut cat: ProgressiveCatalog,
+    session_id: str,
+    input: DiscoverToolsInput
+) -> DiscoverToolsResult {
+    let q_low = match input.query {
+        .Some(q) => q.trim().lower(),
+        .None => "".clone(),
+    }
+    let cat_low = match input.category {
+        .Some(c) => c.trim().lower(),
+        .None => "".clone(),
+    }
+    let cap = if (input.load && input.limit > MAX_LOAD_BATCH) {
+        MAX_LOAD_BATCH
+    } else if (input.limit > 50u64) {
+        50u64
+    } else {
+        input.limit
+    }
+
+    let hot_count: u64 = 0u64
+    let cold_count: u64 = 0u64
+    let matching: Vec<ToolSpec> = []
+    for i in 0..cat.tools.len() {
+        let t = cat.tools[i]
+        if (t.hot) { hot_count = hot_count + 1u64 } else { cold_count = cold_count + 1u64 }
+        if (cat_low.len() > 0u64 && t.category.lower() != cat_low) {
+            continue
+        }
+        if (q_low.len() > 0u64) {
+            let hit = t.name.lower().contains(q_low)
+                || t.category.lower().contains(q_low)
+                || t.description.lower().contains(q_low)
+            if (!hit) { continue }
+        }
+        matching.push(t.clone())
+    }
+
+    let total = matching.len()
+    let out: Vec<ToolCatalogEntry> = []
+    let idx: u64 = input.offset
+    while (idx < total && out.len() < cap) {
+        let spec = matching[idx]
+        if (input.load && !spec.hot) {
+            cat.mark_loaded(session_id, spec.name)
+        }
+        let is_loaded = spec.hot || cat.is_loaded_for(session_id, spec.name)
+        let schema_opt: Option<str> = if (is_loaded) {
+            .Some(spec.input_schema_json.clone())
+        } else {
+            .None
+        }
+        out.push(ToolCatalogEntry {
+            name: spec.name.clone(),
+            category: spec.category.clone(),
+            hot: spec.hot,
+            loaded: is_loaded,
+            preview: excerpt_preview(spec.description, PREVIEW_MAX_CHARS),
+            input_schema_json: schema_opt,
+        })
+        idx = idx + 1u64
+    }
+    DiscoverToolsResult {
+        entries: out,
+        total_matching: total,
+        hot_count: hot_count,
+        cold_count: cold_count,
+    }
+}
