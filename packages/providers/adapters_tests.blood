@@ -1,0 +1,56 @@
+namespace cosmos.providers
+
+test "all eight cli adapters build canonical safe launch plans" {
+    for cli in all_cli_kinds() {
+        let contract = contract_for_cli(cli)
+        let req = CliLaunchRequest {
+            cli: cli,
+            transport: contract.default_transport,
+            model_id: .Some("m1"),
+            resume_session_id: .Some("sess-9"),
+            acp_port: .Some(19001u16),
+            prompt: "hello",
+            mcp_config_path: .Some("/tmp/mcp.json"),
+            bridge_only_tools: true,
+        }
+        let plan = build_cli_launch_plan(req)
+        assert launch_plan_is_safe(plan.clone())
+        assert plan.binary == contract.binary_name
+    }
+}
+
+test "codex resume ordering agy telemetry disable and pi rpc mode" {
+    let codex = build_cli_launch_plan(CliLaunchRequest {
+        cli: .Codex, transport: .AppServer, model_id: .Some("o3"),
+        resume_session_id: .Some("s-42"), acp_port: .None,
+        prompt: "fix", mcp_config_path: .None, bridge_only_tools: false,
+    })
+    assert codex.args[0] == "exec"
+    assert codex.args[1] == "resume"
+    assert codex.args[2] == "s-42"
+
+    let agy = build_cli_launch_plan(CliLaunchRequest {
+        cli: .Agy, transport: .Acp, model_id: .None,
+        resume_session_id: .None, acp_port: .None,
+        prompt: "go", mcp_config_path: .None, bridge_only_tools: false,
+    })
+    assert agy.args[0] == "acp"
+    assert agy.args[1] == "--disable-telemetry"
+
+    let pi = build_cli_launch_plan(CliLaunchRequest {
+        cli: .Pi, transport: .Rpc, model_id: .None,
+        resume_session_id: .None, acp_port: .None,
+        prompt: "go", mcp_config_path: .None, bridge_only_tools: false,
+    })
+    assert pi.args[0] == "--mode"
+    assert pi.args[1] == "rpc"
+}
+
+test "adapter guards enforce todo limit narration spacing and port isolation" {
+    assert muse_todos_within_limit(50u64)
+    assert !muse_todos_within_limit(51u64)
+    assert pi_join_narration("first", "second") == "first\n\nsecond"
+    assert isolated_acp_port(0u16, 19000u16) == 19000u16
+    assert isolated_acp_port(3u16, 19000u16) == 19003u16
+    assert isolated_acp_port(99u16, 19000u16) == 19064u16
+}

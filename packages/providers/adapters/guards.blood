@@ -1,0 +1,26 @@
+namespace cosmos.providers
+
+/// Guard Muse `write_todos` payload against oversized runaway todo lists.
+pub fn muse_todos_within_limit(item_count: u64) -> bool {
+    item_count <= 50u64
+}
+
+/// Ensure Pi narration chunks include clean paragraph separation.
+pub fn pi_join_narration(prev: str, next: str) -> str {
+    let a = prev.trim()
+    let b = next.trim()
+    if (a.len() == 0u64) { return b.clone() }
+    if (b.len() == 0u64) { return a.clone() }
+    "${a}\n\n${b}"
+}
+
+/// Allocate deterministic isolated ACP ports for concurrent `opencode`/`kilo` workers.
+pub fn isolated_acp_port(worker_slot: u16, base_port: u16) -> u16 {
+    let slot = if (worker_slot > 64u16) { 64u16 } else { worker_slot }
+    base_port + slot
+}
+
+/// Validate that a `CliLaunchPlan` satisfies clean-room safety invariants.
+pub fn launch_plan_is_safe(plan: CliLaunchPlan) -> bool {
+    plan.uses_isolated_home && plan.strips_telemetry && plan.binary.len() > 0u64
+}
