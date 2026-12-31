@@ -1,0 +1,23 @@
+namespace cosmos.browser.skills
+
+/// Skills evolution — Track skill evolution across versions.
+@derive(Eq, Show, std.Json)
+pub struct SkillEvolution {
+    pub skill_id: str
+    pub version: u32
+    pub promoted: bool
+    pub child_cards: Vec<str>
+}
+
+pub fn skill_evolution() -> SkillEvolution {
+    SkillEvolution {
+        skill_id: "".clone(),
+        version: 1u32,
+        promoted: false,
+        child_cards: [],
+    }
+}
+
+pub fn skill_evolution_description() -> str {
+    "Skills evolution: Track skill evolution across versions and child cards."
+}
