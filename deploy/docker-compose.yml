@@ -11,9 +11,13 @@ services:
       COSMOS_PORT: "8080"
       COSMOS_DATA_DIR: "/var/lib/cosmos/data"
       COSMOS_STATE_ROOT: "/var/lib/cosmos/state"
+      COSMOS_DOCS_DIR: "/srv/cosmos/docs"
+      COSMOS_WEB_DIST: "/srv/cosmos/web"
+      COSMOS_DB_DRIVER: "${COSMOS_DB_DRIVER:-sqlite}"
     volumes:
-      - cosmos_data:/var/lib/cosmos/data
-      - cosmos_state:/var/lib/cosmos/state
+      - cosmos-data:/var/lib/cosmos/data
+      - cosmos-state:/var/lib/cosmos/state
+
 volumes:
-  cosmos_data:
-  cosmos_state:
+  cosmos-data:
+  cosmos-state:
