@@ -1,0 +1,44 @@
+namespace cosmos.browser.layers
+
+test "observer_controller_mcp has correct fields" {
+    let mcp = observer_controller_mcp()
+    assert mcp.controller_name == "cosmic-observer-controller"
+    assert mcp.hierarchy_level == 7u8
+    assert mcp.controlled_levels.len() == 6u64
+    assert mcp.controller_type == "observer"
+}
+
+test "identity_controller_mcp has correct fields" {
+    let mcp = identity_controller_mcp()
+    assert mcp.controller_name == "cosmic-identity-controller"
+    assert mcp.hierarchy_level == 8u8
+    assert mcp.controlled_levels.len() == 5u64
+    assert mcp.controller_type == "identity"
+}
+
+test "all_layers returns 12 layers in order" {
+    let layers = all_layers()
+    assert layers.len() == 12u64
+    assert layers[0] == "L1 — The Void"
+    assert layers[11] == "L12 — Project Card"
+}
+
+test "validate_level accepts L1-L12 and rejects others" {
+    assert validate_level(1u8) == true
+    assert validate_level(6u8) == true
+    assert validate_level(12u8) == true
+    assert validate_level(0u8) == false
+    assert validate_level(13u8) == false
+}
+
+test "blueprint_for_level returns correct names" {
+    assert blueprint_for_level(1u8) is .Some(_)
+    assert blueprint_for_level(12u8) is .Some(_)
+    assert blueprint_for_level(0u8) == .None
+    assert blueprint_for_level(13u8) == .None
+
+    match (blueprint_for_level(8u8)) {
+        .Some(name) => assert name == "Identity (Earthly Identity)"
+        .None => assert false,
+    }
+}

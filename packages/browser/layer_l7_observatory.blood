@@ -1,0 +1,26 @@
+namespace cosmos.browser.layers
+
+/// L7 — Observatory (WorldEScrapers): Distinct per-scraper schedules (world-jobs, world-news, 2h–2h30m jitter).
+/// MCP Scope: cardPack: true, OR Observer Whole-Hierarchy Controller MCP (--hierarchy observer)
+@derive(Eq, Show, std.Json)
+pub struct LayerL7Observatory {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+    pub controller_mcp: str
+}
+
+pub fn layer_l7_observatory() -> LayerL7Observatory {
+    LayerL7Observatory {
+        level: 7u8,
+        blueprint: "Observatory (WorldEScrapers)".clone(),
+        system_schedules: ["world_jobs_2h_2h30m_jitter", "world_news_2h_2h30m_jitter"],
+        mcp_scope: "cardPack".clone(),
+        controller_mcp: "cosmic-observer-controller".clone(),
+    }
+}
+
+pub fn layer_l7_description() -> str {
+    "L7 — Observatory (WorldEScrapers): Distinct per-scraper schedules. MCP Scope: cardPack: true or Observer Whole-Hierarchy Controller MCP."
+}

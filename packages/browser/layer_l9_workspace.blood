@@ -1,0 +1,24 @@
+namespace cosmos.browser.layers
+
+/// L9 — Workspace / Company: Relays Earthly Identity scan verdict to Profile Home (startup).
+/// MCP Scope: cardPack: true
+@derive(Eq, Show, std.Json)
+pub struct LayerL9Workspace {
+    pub level: u8
+    pub blueprint: str
+    pub system_schedules: Vec<str>
+    pub mcp_scope: str
+}
+
+pub fn layer_l9_workspace() -> LayerL9Workspace {
+    LayerL9Workspace {
+        level: 9u8,
+        blueprint: "Workspace / Company".clone(),
+        system_schedules: ["relay_earthly_identity_scan_verdict_to_profile_home_startup"],
+        mcp_scope: "cardPack".clone(),
+    }
+}
+
+pub fn layer_l9_description() -> str {
+    "L9 — Workspace / Company: Relays Earthly Identity scan verdict to Profile Home (startup). MCP Scope: cardPack: true."
+}
