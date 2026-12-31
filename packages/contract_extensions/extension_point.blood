@@ -1,0 +1,27 @@
+namespace cosmos.contract_extensions
+
+/// Extension point — Point in a contract where extensions can be applied.
+@derive(Eq, Show, std.Json)
+pub struct ExtensionPoint {
+    pub id: str
+    pub contract_name: str
+    pub point_name: str
+    pub description: str
+    pub allowed_extensions: Vec<ExtensionType>
+    pub is_required: bool
+}
+
+pub fn extension_point() -> ExtensionPoint {
+    ExtensionPoint {
+        id: "".clone(),
+        contract_name: "".clone(),
+        point_name: "".clone(),
+        description: "".clone(),
+        allowed_extensions: [],
+        is_required: false,
+    }
+}
+
+pub fn extension_point_description() -> str {
+    "Extension point: Point in a contract where extensions can be applied."
+}

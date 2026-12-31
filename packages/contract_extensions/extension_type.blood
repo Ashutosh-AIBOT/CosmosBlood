@@ -1,0 +1,16 @@
+namespace cosmos.contract_extensions
+
+/// Extension type — Type of contract extension.
+@derive(Eq, Show, std.Json)
+pub enum ExtensionType {
+    FieldAddition
+    FieldRemoval
+    FieldModification
+    MethodAddition
+    MethodRemoval
+    NewContract
+}
+
+pub fn extension_type_description() -> str {
+    "Extension type: Type of contract extension."
+}

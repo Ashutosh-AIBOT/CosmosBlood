@@ -1,0 +1,75 @@
+namespace cosmos.contract_extensions
+
+test "contract_extension has correct defaults" {
+    let e = contract_extension()
+    assert e.id == ""
+    assert e.base_contract == ""
+    assert e.extension_name == ""
+    assert e.source_repo == ""
+    assert e.extension_data == ""
+    assert e.is_active == true
+    assert contract_extension_description() == "Contract extension: Extension to a shared contract."
+}
+
+test "extension_type variants" {
+    assert ExtensionType.FieldAddition as str == "FieldAddition"
+    assert ExtensionType.FieldRemoval as str == "FieldRemoval"
+    assert ExtensionType.FieldModification as str == "FieldModification"
+    assert ExtensionType.MethodAddition as str == "MethodAddition"
+    assert ExtensionType.MethodRemoval as str == "MethodRemoval"
+    assert ExtensionType.NewContract as str == "NewContract"
+    assert extension_type_description() == "Extension type: Type of contract extension."
+}
+
+test "extension_point has correct defaults" {
+    let p = extension_point()
+    assert p.id == ""
+    assert p.contract_name == ""
+    assert p.point_name == ""
+    assert p.description == ""
+    assert p.allowed_extensions.len() == 0u64
+    assert p.is_required == false
+    assert extension_point_description() == "Extension point: Point in a contract where extensions can be applied."
+}
+
+test "contract_extensions_registry has correct defaults" {
+    let reg = contract_extensions_registry()
+    assert reg.extensions.len() == 0u64
+    assert reg.extension_points.len() == 0u64
+    assert reg.total_extensions == 0u64
+    assert contract_extensions_registry_description() == "Contract extensions registry: Combined extensions, types, and points."
+}
+
+test "register_extension adds extension and increments count" {
+    let reg = contract_extensions_registry()
+    let ext = ContractExtension {
+        id: "ext-1".clone(),
+        base_contract: "ServerRoute".clone(),
+        extension_name: "browser_route_extension".clone(),
+        source_repo: "cosmic-browser".clone(),
+        extension_data: "{\"extra_field\":\"value\"}".clone(),
+        is_active: true,
+    }
+    let reg2 = register_extension(reg, ext)
+    assert reg2.extensions.len() == 1u64
+    assert reg2.total_extensions == 1u64
+    assert reg2.extensions[0].extension_name == "browser_route_extension"
+    assert reg2.extensions[0].source_repo == "cosmic-browser"
+}
+
+test "register_extension_point adds point and increments count" {
+    let reg = contract_extensions_registry()
+    let point = ExtensionPoint {
+        id: "ep-1".clone(),
+        contract_name: "ServerRoute".clone(),
+        point_name: "route_handler".clone(),
+        description: "Extension point for route handlers".clone(),
+        allowed_extensions: [ExtensionType.MethodAddition, ExtensionType.FieldAddition],
+        is_required: false,
+    }
+    let reg2 = register_extension_point(reg, point)
+    assert reg2.extension_points.len() == 1u64
+    assert reg2.total_extensions == 1u64
+    assert reg2.extension_points[0].contract_name == "ServerRoute"
+    assert reg2.extension_points[0].allowed_extensions.len() == 2u64
+}
