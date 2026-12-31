@@ -1,0 +1,25 @@
+namespace cosmos.desktop_blood
+
+/// Desktop registry — All desktop components combined.
+@derive(Eq, Show, std.Json)
+pub struct DesktopRegistry {
+    pub main_window: MainWindow
+    pub ipc_channel: IpcChannel
+    pub tray_icon: TrayIcon
+    pub auto_launch: AutoLaunch
+    pub total_components: u64
+}
+
+pub fn desktop_registry() -> DesktopRegistry {
+    DesktopRegistry {
+        main_window: main_window(),
+        ipc_channel: ipc_channel(),
+        tray_icon: tray_icon(),
+        auto_launch: auto_launch(),
+        total_components: 4u64,
+    }
+}
+
+pub fn desktop_registry_description() -> str {
+    "Desktop registry: All desktop components combined."
+}

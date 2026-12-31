@@ -1,0 +1,46 @@
+namespace cosmos.desktop_blood
+
+test "main_window has correct defaults" {
+    let w = main_window()
+    assert w.id == "main-window"
+    assert w.title == "Cosmos Desktop"
+    assert w.width == 1200u32
+    assert w.height == 800u32
+    assert w.resizable == true
+    assert w.fullscreen == false
+    assert w.always_on_top == false
+    assert main_window_description() == "Main window: Electron main window configuration with size and display settings."
+}
+
+test "ipc_channel has correct defaults" {
+    let c = ipc_channel()
+    assert c.channel == "cosmos-ipc"
+    assert c.handler == "default-handler"
+    assert c.is_sync == false
+    assert c.timeout_ms == 5000u64
+    assert ipc_channel_description() == "IPC: Inter-process communication channel configuration."
+}
+
+test "tray_icon has correct defaults" {
+    let t = tray_icon()
+    assert t.id == "cosmos-tray"
+    assert t.tooltip == "Cosmos Desktop"
+    assert t.is_visible == true
+    assert t.menu_items.len() == 3u64
+    assert tray_icon_description() == "Tray: System tray icon configuration with tooltip and menu items."
+}
+
+test "auto_launch has correct defaults" {
+    let a = auto_launch()
+    assert a.enabled == false
+    assert a.launch_at_login == false
+    assert a.launch_path == ""
+    assert a.args.len() == 0u64
+    assert auto_launch_description() == "Auto launch: Auto-start configuration for desktop application."
+}
+
+test "desktop_registry has correct defaults" {
+    let r = desktop_registry()
+    assert r.total_components == 4u64
+    assert desktop_registry_description() == "Desktop registry: All desktop components combined."
+}
