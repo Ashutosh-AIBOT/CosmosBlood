@@ -1,0 +1,73 @@
+namespace cosmos.dual_score_audit
+
+/// Dual score audit registry — Combined contract scores, live scores, dual scores, and audit results.
+@derive(Eq, Show, std.Json)
+pub struct DualScoreAuditRegistry {
+    pub contract_scores: Vec<ContractScore>
+    pub live_scores: Vec<LiveScore>
+    pub dual_scores: Vec<DualScore>
+    pub audit_results: Vec<AuditResult>
+    pub total_modules_audited: u64
+}
+
+pub fn dual_score_audit_registry() -> DualScoreAuditRegistry {
+    DualScoreAuditRegistry {
+        contract_scores: [],
+        live_scores: [],
+        dual_scores: [],
+        audit_results: [],
+        total_modules_audited: 0u64,
+    }
+}
+
+pub fn dual_score_audit_registry_description() -> str {
+    "Dual score audit registry: Combined contract scores, live scores, dual scores, and audit results."
+}
+
+pub fn register_contract_score(reg: DualScoreAuditRegistry, score: ContractScore) -> DualScoreAuditRegistry {
+    let scores = reg.contract_scores
+    scores.push(score)
+    DualScoreAuditRegistry {
+        contract_scores: scores,
+        live_scores: reg.live_scores,
+        dual_scores: reg.dual_scores,
+        audit_results: reg.audit_results,
+        total_modules_audited: reg.total_modules_audited + 1u64,
+    }
+}
+
+pub fn register_live_score(reg: DualScoreAuditRegistry, score: LiveScore) -> DualScoreAuditRegistry {
+    let scores = reg.live_scores
+    scores.push(score)
+    DualScoreAuditRegistry {
+        contract_scores: reg.contract_scores,
+        live_scores: scores,
+        dual_scores: reg.dual_scores,
+        audit_results: reg.audit_results,
+        total_modules_audited: reg.total_modules_audited + 1u64,
+    }
+}
+
+pub fn register_dual_score(reg: DualScoreAuditRegistry, score: DualScore) -> DualScoreAuditRegistry {
+    let scores = reg.dual_scores
+    scores.push(score)
+    DualScoreAuditRegistry {
+        contract_scores: reg.contract_scores,
+        live_scores: reg.live_scores,
+        dual_scores: scores,
+        audit_results: reg.audit_results,
+        total_modules_audited: reg.total_modules_audited + 1u64,
+    }
+}
+
+pub fn register_audit_result(reg: DualScoreAuditRegistry, result: AuditResult) -> DualScoreAuditRegistry {
+    let results = reg.audit_results
+    results.push(result)
+    DualScoreAuditRegistry {
+        contract_scores: reg.contract_scores,
+        live_scores: reg.live_scores,
+        dual_scores: reg.dual_scores,
+        audit_results: results,
+        total_modules_audited: reg.total_modules_audited + 1u64,
+    }
+}

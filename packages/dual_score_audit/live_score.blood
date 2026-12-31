@@ -1,0 +1,23 @@
+namespace cosmos.dual_score_audit
+
+/// Live runtime score — Live runtime completeness score for a module.
+@derive(Eq, Show, std.Json)
+pub struct LiveScore {
+    pub module_id: str
+    pub total_io_ops: u64
+    pub implemented_io_ops: u64
+    pub score_percentage: u64
+}
+
+pub fn live_score() -> LiveScore {
+    LiveScore {
+        module_id: "".clone(),
+        total_io_ops: 0u64,
+        implemented_io_ops: 0u64,
+        score_percentage: 0u64,
+    }
+}
+
+pub fn live_score_description() -> str {
+    "Live score: Live runtime completeness score for a module."
+}
