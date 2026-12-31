@@ -1,0 +1,69 @@
+namespace cosmos.browser.skills
+
+test "promotion_gate has correct defaults" {
+    let g = promotion_gate()
+    assert g.trajectory_closed == false
+    assert g.fell_back == false
+    assert g.verified_runs == 0u32
+    assert can_promote(g) == false
+    assert promotion_gate_description() == "Skills promotion gate: 5-gate validation for skill promotion."
+}
+
+test "can_promote returns true when all gates pass" {
+    let g = PromotionGate {
+        cue: "test".clone(),
+        lesson: "test".clone(),
+        evidence: "test".clone(),
+        trajectory_closed: true,
+        fell_back: false,
+        verified_runs: 5u32,
+    }
+    assert can_promote(g) == true
+}
+
+test "can_promote returns false when trajectory not closed" {
+    let g = PromotionGate {
+        cue: "test".clone(),
+        lesson: "test".clone(),
+        evidence: "test".clone(),
+        trajectory_closed: false,
+        fell_back: false,
+        verified_runs: 5u32,
+    }
+    assert can_promote(g) == false
+}
+
+test "can_promote returns false when fell_back" {
+    let g = PromotionGate {
+        cue: "test".clone(),
+        lesson: "test".clone(),
+        evidence: "test".clone(),
+        trajectory_closed: true,
+        fell_back: true,
+        verified_runs: 5u32,
+    }
+    assert can_promote(g) == false
+}
+
+test "skill_candidate has correct defaults" {
+    let c = skill_candidate()
+    assert c.domain_general == false
+    assert c.contains_private_person_data == false
+    assert skill_candidate_description() == "Skill candidate: A skill waiting for promotion through the gate."
+}
+
+test "skill_evolution has correct defaults" {
+    let e = skill_evolution()
+    assert e.version == 1u32
+    assert e.promoted == false
+    assert e.child_cards.len() == 0u64
+    assert skill_evolution_description() == "Skills evolution: Track skill evolution across versions and child cards."
+}
+
+test "skills_registry has correct defaults" {
+    let r = skills_registry()
+    assert r.candidates.len() == 0u64
+    assert r.evolutions.len() == 0u64
+    assert r.total_candidates == 0u64
+    assert skills_registry_description() == "Skills registry: All skill candidates and evolution records."
+}
