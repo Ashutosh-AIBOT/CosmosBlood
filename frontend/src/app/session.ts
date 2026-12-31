@@ -4,9 +4,11 @@ import { createAuthController, type AuthController } from './auth/useAuthStore.t
 export interface SessionRuntime {
   client: CosmosClient;
   auth: AuthController;
+  getCsrfToken(): string | null;
 }
 
 export function createSessionRuntime(baseUrl = ''): SessionRuntime {
+  // Session CSRF is kept in memory only (never persisted to localStorage).
   let csrfToken: string | null = null;
   let scopeId = '/L8/default';
   let worldEpoch = 0;
@@ -20,7 +22,7 @@ export function createSessionRuntime(baseUrl = ''): SessionRuntime {
     },
   });
 
-  // Wrap auth controller to capture csrf token updates.
+  // Wrap auth controller to capture csrf token updates in memory.
   const inner = createAuthController(client);
   const auth: AuthController = {
     getState: inner.getState,
@@ -47,5 +49,18 @@ export function createSessionRuntime(baseUrl = ''): SessionRuntime {
     stepCountdown: inner.stepCountdown,
   };
 
-  return { client, auth };
+  const bootstrap = () => {
+    void auth.refreshStatus();
+  };
+
+  // Hydrate session from /api/v1/auth/status (and backend may expose /auth/me alias) on load.
+  if (typeof window !== 'undefined') {
+    bootstrap();
+  }
+
+  return {
+    client,
+    auth,
+    getCsrfToken: () => csrfToken,
+  };
 }
