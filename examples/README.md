@@ -1,5 +1,4 @@
-# CosmosBlood Examples
+# Cosmos Examples
 
-Minimal zero-secret configuration templates:
-- `single-node.env.example` — Desktop or single-user SQLite WAL mode.
-- `multi-user-pg.env.example` — Multi-user server Postgres mode.
+- `config.example.env`: Non-secret runtime configuration template matching `packages/config`.
+- Copy locally outside git tracking when testing server or desktop deployments.
