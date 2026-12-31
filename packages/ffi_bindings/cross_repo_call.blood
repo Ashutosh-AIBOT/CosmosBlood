@@ -1,0 +1,33 @@
+namespace cosmos.ffi_bindings
+
+/// Cross-repo call — Cross-repository function invocation with routing.
+@derive(Eq, Show, std.Json)
+pub struct CrossRepoCall {
+    pub id: str
+    pub source_repo: str
+    pub target_repo: str
+    pub target_symbol: str
+    pub args_json: str
+    pub result_json: Option<str>
+    pub status: str
+    pub created_at_ms: u64
+    pub completed_at_ms: u64
+}
+
+pub fn cross_repo_call() -> CrossRepoCall {
+    CrossRepoCall {
+        id: "".clone(),
+        source_repo: "".clone(),
+        target_repo: "".clone(),
+        target_symbol: "".clone(),
+        args_json: "".clone(),
+        result_json: .None,
+        status: "pending".clone(),
+        created_at_ms: 0u64,
+        completed_at_ms: 0u64,
+    }
+}
+
+pub fn cross_repo_call_description() -> str {
+    "Cross-repo call: Cross-repository function invocation with routing and result."
+}
