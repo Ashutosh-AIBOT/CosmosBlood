@@ -1,0 +1,84 @@
+namespace cosmos.agent_loop
+
+pub const MAX_SUBAGENT_DEPTH: u64 = 4u64
+pub const MAX_CONCURRENT_SUBAGENTS: u64 = 4u64
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AgentTaskStatus {
+    Queued,
+    Running,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AgentTaskRecord {
+    pub id: str
+    pub parent_id: Option<str> = .None
+    pub depth: u64 = 0u64
+    pub role: str
+    pub status: AgentTaskStatus = .Queued
+    pub summary: str = ""
+}
+
+pub struct SubagentLedger {
+    pub tasks: Vec<AgentTaskRecord> = []
+}
+
+pub fn new_subagent_ledger() -> SubagentLedger {
+    SubagentLedger { tasks: [] }
+}
+
+pub fn is_terminal_status(s: AgentTaskStatus) -> bool {
+    s == .Done || s == .Failed || s == .Cancelled
+}
+
+pub fn SubagentLedger.running_count(l: SubagentLedger) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..l.tasks.len() {
+        if (l.tasks[i].status == .Running) { n = n + 1u64 }
+    }
+    n
+}
+
+/// Spawn a tracked subagent enforcing max depth and host concurrency caps.
+pub fn SubagentLedger.enqueue_task(
+    mut l: SubagentLedger,
+    id: str,
+    parent_id: Option<str>,
+    depth: u64,
+    role: str
+) -> bool {
+    if (depth > MAX_SUBAGENT_DEPTH) { return false }
+    if (l.running_count() >= MAX_CONCURRENT_SUBAGENTS) { return false }
+    l.tasks.push(AgentTaskRecord {
+        id: id.clone(),
+        parent_id: parent_id.clone(),
+        depth: depth,
+        role: role.clone(),
+        status: .Queued,
+        summary: "",
+    })
+    true
+}
+
+/// Transition task status; terminal states are strictly immutable.
+pub fn SubagentLedger.transition(
+    mut l: SubagentLedger,
+    id: str,
+    next: AgentTaskStatus,
+    summary: str
+) -> bool {
+    for i in 0..l.tasks.len() {
+        if (l.tasks[i].id == id) {
+            if (is_terminal_status(l.tasks[i].status)) {
+                return false
+            }
+            l.tasks[i].status = next
+            l.tasks[i].summary = summary.clone()
+            return true
+        }
+    }
+    false
+}
