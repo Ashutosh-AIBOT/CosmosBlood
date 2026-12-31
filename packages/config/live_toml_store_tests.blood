@@ -1,0 +1,86 @@
+namespace cosmos.config
+
+/// Convert a literal (a `view str`) into an owned `str` so it can be moved into
+/// `Map.insert`, which takes both arguments by `move`.
+fn owned_str(s: str) -> str {
+    std.bytes.of_str(s).into_str_lossy()
+}
+
+test "round-trip: write non-secret keys to cosmos.toml and read back via load_config" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Random.Fixed } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-toml-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let data_dir = tmp.join("data")?
+        let state_dir = tmp.join("state")?
+        std.sys.Fs.make_dir_all(data_dir)?
+        std.sys.Fs.make_dir_all(state_dir)?
+        std.sys.Env.Test.set("COSMOS_DATA_DIR", data_dir)
+        std.sys.Env.Test.set("COSMOS_STATE_ROOT", state_dir)
+        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
+        let values = Map.new()
+        values.insert(owned_str("bind_host"), owned_str("127.0.0.1"))
+        values.insert(owned_str("port"), owned_str("9000"))
+        values.insert(owned_str("log_dir"), std.path.join(state_dir, "custom-logs"))
+        values.insert(owned_str("browser_disable_gpu"), owned_str("false"))
+        values.insert(owned_str("allow_open_registration"), owned_str("true"))
+        values.insert(owned_str("db_driver"), owned_str("sqlite"))
+        put_config_values(data_dir, values)?
+        let cfg = load_config(CliOverrides.empty())?
+        assert cfg.bind_host == "127.0.0.1"
+        assert cfg.port == 9000
+        assert cfg.log_dir == std.path.join(state_dir, "custom-logs")
+        assert cfg.browser_disable_gpu == false
+        assert cfg.allow_open_registration == true
+        assert cfg.db_driver == .Sqlite
+        assert std.sys.Fs.exists(std.path.join(data_dir, "cosmos.toml"))?
+    }
+}
+
+test "every boot secret key is rejected and never written to cosmos.toml" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-secret-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let data_dir = tmp.join("data")?
+        std.sys.Fs.make_dir_all(data_dir)?
+        for secret in boot_secret_keys() {
+            let key = secret.clone()
+            let values = Map.new()
+            values.insert(key.clone(), owned_str("must-never-be-persisted"))
+            put_config_values(data_dir, values) catch {
+                ConfigError.InvalidValue { key: ik, .. } => {
+                    assert ik == key
+                    return
+                }
+                ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => {
+                    fail ConfigError.Io { detail: "unexpected error for secret key" }
+                }
+            }
+            assert false
+        }
+        assert !std.sys.Fs.exists(std.path.join(data_dir, "cosmos.toml"))?
+    }
+}
+
+test "updating a key replaces its previous toml value" {
+    provide { std.sys.Env.Test, std.sys.SystemFs, std.sys.Random.Fixed } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-update-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let data_dir = tmp.join("data")?
+        let state_dir = tmp.join("state")?
+        std.sys.Fs.make_dir_all(data_dir)?
+        std.sys.Fs.make_dir_all(state_dir)?
+        std.sys.Env.Test.set("COSMOS_DATA_DIR", data_dir)
+        std.sys.Env.Test.set("COSMOS_STATE_ROOT", state_dir)
+        std.sys.Env.Test.set("COSMOS_AUTH_SECRET", "0123456789abcdef0123456789abcdef")
+        let first = Map.new()
+        first.insert(owned_str("port"), owned_str("9000"))
+        first.insert(owned_str("browser_disable_gpu"), owned_str("true"))
+        put_config_values(data_dir, first)?
+        let second = Map.new()
+        second.insert(owned_str("port"), owned_str("9001"))
+        put_config_values(data_dir, second)?
+        let cfg = load_config(CliOverrides.empty())?
+        assert cfg.port == 9001
+        assert cfg.browser_disable_gpu == true
+    }
+}
