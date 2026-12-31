@@ -1,0 +1,23 @@
+namespace cosmos.browser.mcp
+
+test "mcp_control has correct defaults" {
+    let c = mcp_control()
+    assert c.enabled == false
+    assert c.allowed_operations.len() == 2u64
+    assert c.max_concurrent_sessions == 1u64
+    assert mcp_control_description() == "MCP Control: External agent MCP control interface for browser operations."
+}
+
+test "mcp_servers has correct defaults" {
+    let s = mcp_servers()
+    assert s.servers.len() == 0u64
+    assert s.auto_connect == false
+    assert mcp_servers_description() == "MCP Servers: Configured MCP server connections for browser automation."
+}
+
+test "mcp_registry combines control and servers" {
+    let r = mcp_registry()
+    assert r.control.enabled == false
+    assert r.servers.servers.len() == 0u64
+    assert mcp_registry_description() == "MCP Registry: Combined MCP control and server configuration."
+}

@@ -1,0 +1,19 @@
+namespace cosmos.browser.mcp
+
+/// MCP Servers — Configured MCP server connections.
+@derive(Eq, Show, std.Json)
+pub struct McpServers {
+    pub servers: Vec<str>
+    pub auto_connect: bool
+}
+
+pub fn mcp_servers() -> McpServers {
+    McpServers {
+        servers: [],
+        auto_connect: false,
+    }
+}
+
+pub fn mcp_servers_description() -> str {
+    "MCP Servers: Configured MCP server connections for browser automation."
+}
