@@ -10,22 +10,20 @@ pub struct ServerRoute {
     pub origin_required: bool
 }
 
-impl ServerRoute {
-    pub fn new(method: str, path: str, handler: str, csrf_required: bool, origin_required: bool) -> ServerRoute {
-        ServerRoute { method, path, handler, csrf_required, origin_required }
-    }
+pub fn server_route_new(method: str, path: str, handler: str, csrf_required: bool, origin_required: bool) -> ServerRoute {
+    ServerRoute { method, path, handler, csrf_required, origin_required }
+}
 
-    pub fn matches(self, req_method: str, req_path: str) -> bool {
-        self.method == req_method.trim().upper() && self.path == req_path.trim()
-    }
+pub fn server_route_matches(r: ServerRoute, req_method: str, req_path: str) -> bool {
+    r.method == req_method.trim().upper() && r.path == req_path.trim()
+}
 
-    pub fn requires_csrf(self) -> bool {
-        self.csrf_required
-    }
+pub fn server_route_requires_csrf(r: ServerRoute) -> bool {
+    r.csrf_required
+}
 
-    pub fn requires_origin(self) -> bool {
-        self.origin_required
-    }
+pub fn server_route_requires_origin(r: ServerRoute) -> bool {
+    r.origin_required
 }
 
 /// Global route registry. Routes are registered at startup and mounted via `mount_all_routes`.
