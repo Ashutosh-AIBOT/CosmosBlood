@@ -1,0 +1,87 @@
+namespace cosmos.modules.knowledge
+
+pub const NEWS_RETENTION_DAYS: i64 = 14
+pub const CRITICAL_RETENTION_DAYS: i64 = 60
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum DeskKind {
+    News,
+    Important,
+    Critical,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct DeskItem {
+    pub id: str
+    pub scope_id: str
+    pub person_id: str
+    pub kind: DeskKind
+    pub age_days: i64
+    pub title: str
+    pub summary: str
+    pub score: i32
+    pub trust: str = "external-scraped"
+}
+
+/// Enforce `^[a-z0-9-]{1,80}$$` person identifier safety.
+pub fn is_valid_person_id(id: str) -> bool {
+    let n = id.len()
+    if (n == 0u64 || n > 80u64) { return false }
+    for i in 0..n {
+        let b = id.byte(i)
+        let ok = (b >= 97u8 && b <= 122u8) || (b >= 48u8 && b <= 57u8) || b == 45u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub struct DeskStore {
+    pub items: Vec<DeskItem> = []
+    pub duplicates_skipped: u32 = 0
+}
+
+pub fn new_desk_store() -> DeskStore {
+    DeskStore { items: [], duplicates_skipped: 0 }
+}
+
+/// Add a deduplicated desk item; returns false if invalid person_id or duplicate id.
+pub fn DeskStore.add_item(mut store: DeskStore, item: DeskItem) -> bool {
+    if (!is_valid_person_id(item.person_id)) { return false }
+    for i in 0..store.items.len() {
+        if (store.items[i].scope_id == item.scope_id
+            && store.items[i].person_id == item.person_id
+            && store.items[i].id == item.id) {
+            store.duplicates_skipped = store.duplicates_skipped + 1
+            return false
+        }
+    }
+    store.items.push(item.clone())
+    true
+}
+
+/// Return true if item is within retention window (14d for News, 60d for Important/Critical).
+pub fn desk_item_within_retention(item: DeskItem) -> bool {
+    if (item.age_days < 0) { return false }
+    match item.kind {
+        .News => item.age_days <= NEWS_RETENTION_DAYS,
+        .Important => item.age_days <= CRITICAL_RETENTION_DAYS,
+        .Critical => item.age_days <= CRITICAL_RETENTION_DAYS,
+    }
+}
+
+/// Filter relevant items matching a lowercase query token (> 3 chars) within retention window.
+pub fn DeskStore.relevant(store: DeskStore, query_token: str, max_items: u64) -> Vec<DeskItem> {
+    let q = query_token.trim().lower()
+    if (q.len() <= 3u64) { return [] }
+    let out: Vec<DeskItem> = []
+    for i in 0..store.items.len() {
+        if (out.len() >= max_items) { break }
+        let it = store.items[i]
+        if (!desk_item_within_retention(it)) { continue }
+        let hit = it.title.lower().contains(q) || it.summary.lower().contains(q)
+        if (hit) {
+            out.push(it.clone())
+        }
+    }
+    out
+}
