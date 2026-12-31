@@ -1,0 +1,23 @@
+namespace cosmos.frontend_blood
+
+/// App body — Main application body layout component.
+@derive(Eq, Show, std.Json)
+pub struct AppBody {
+    pub id: str
+    pub children: Vec<str>
+    pub class_name: str
+    pub is_mounted: bool
+}
+
+pub fn app_body() -> AppBody {
+    AppBody {
+        id: "app-body".clone(),
+        children: [],
+        class_name: "min-h-screen bg-background".clone(),
+        is_mounted: false,
+    }
+}
+
+pub fn app_body_description() -> str {
+    "App body: Main application body layout component."
+}

@@ -1,0 +1,23 @@
+namespace cosmos.frontend_blood
+
+/// Hub modals — Xomni workspace hub modal components.
+@derive(Eq, Show, std.Json)
+pub struct HubModals {
+    pub id: str
+    pub modal_type: str
+    pub is_open: bool
+    pub data: Option<str>
+}
+
+pub fn hub_modals() -> HubModals {
+    HubModals {
+        id: "hub-modals".clone(),
+        modal_type: "none".clone(),
+        is_open: false,
+        data: .None,
+    }
+}
+
+pub fn hub_modals_description() -> str {
+    "Hub modals: Xomni workspace hub modal components."
+}
