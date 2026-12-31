@@ -1,0 +1,95 @@
+namespace cosmos.browser
+
+fn valid_png(width: u32, height: u32) -> Vec<u8> {
+    [
+        0x89u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8,
+        0x49u8, 0x48u8, 0x44u8, 0x52u8,
+        ((width >> 24u32) & 0xffu32).to_u8(),
+        ((width >> 16u32) & 0xffu32).to_u8(),
+        ((width >> 8u32) & 0xffu32).to_u8(),
+        (width & 0xffu32).to_u8(),
+        ((height >> 24u32) & 0xffu32).to_u8(),
+        ((height >> 16u32) & 0xffu32).to_u8(),
+        ((height >> 8u32) & 0xffu32).to_u8(),
+        (height & 0xffu32).to_u8(),
+        8u8,
+        6u8,
+    ]
+}
+
+test "snapshot guard rejects spoofed loopback origin" {
+    let allowed: [str] = ["http://127.0.0.1:8420"]
+    let bad = match (try { let _o = guard_snapshot_origin("http://127.0.0.1.evil.com/", allowed)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert bad
+
+    let ok = guard_snapshot_origin("http://127.0.0.1:8420/page", ["http://127.0.0.1:8420"])?
+    assert ok == "http://127.0.0.1:8420"
+}
+
+test "snapshot guard rejects oversized frames and corrupt png headers" {
+    let too_big = match (try { let _n = guard_frame_size(16777217u64, MAX_GUARDED_FRAME_BYTES)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert too_big
+
+    let bad_sig: Vec<u8> = [0x00u8, 0x50u8, 0x4eu8, 0x47u8, 0x0du8, 0x0au8, 0x1au8, 0x0au8,
+        0x00u8, 0x00u8, 0x00u8, 0x0du8, 0x49u8, 0x48u8, 0x44u8, 0x52u8,
+        0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 1u8, 8u8, 6u8]
+    let corrupt = match (try { let _h = guard_png_header(bad_sig)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert corrupt
+
+    let good = guard_png_header(valid_png(64u32, 32u32))?
+    assert good.width == 64u32
+    assert good.height == 32u32
+}
+
+test "snapshot guard enforces origin policy cycle guard and png on payloads" {
+    let allowed: [str] = ["http://127.0.0.1:8420"]
+    let snap = guard_screenshot_payload(
+        "http://127.0.0.1:8420/",
+        allowed,
+        valid_png(10u32, 10u32),
+        MAX_GUARDED_FRAME_BYTES,
+    )?
+    assert snap.origin == "http://127.0.0.1:8420"
+    let .Some(ihdr) = snap.png else { assert false }
+    assert ihdr.width == 10u32
+
+    let raw = RawDomArrays {
+        node_types: [1, 1, 1],
+        node_names: ["A", "B", "C"],
+        node_value_lengths: [0u32, 0u32, 0u32],
+        parent_indices: [1, 2, 0],
+        attribute_names: [[], [], []],
+    }
+    let broken = guard_dom_snapshot_payload(
+        "http://127.0.0.1:8420/",
+        ["http://127.0.0.1:8420"],
+        raw,
+        128u64,
+        MAX_GUARDED_FRAME_BYTES,
+    )?
+    assert broken >= 1u32
+
+    let spoofed = match (try {
+        let _s = guard_screenshot_payload(
+            "http://127.0.0.1.evil.com/",
+            ["http://127.0.0.1:8420"],
+            valid_png(1u32, 1u32),
+            MAX_GUARDED_FRAME_BYTES,
+        )?
+        false
+    }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert spoofed
+}

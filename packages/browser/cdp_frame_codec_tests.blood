@@ -1,0 +1,74 @@
+namespace cosmos.browser
+
+test "ws header decodes masked client text frame" {
+    let frame: Vec<u8> = [0x81u8, 0x85u8, 0x37u8, 0xfau8, 0x21u8, 0x3du8, 0x7fu8, 0x9fu8, 0x4du8, 0x51u8, 0x58u8]
+    let hdr = decode_ws_header(frame)?
+    assert hdr.fin
+    assert hdr.opcode == WS_OPCODE_TEXT
+    assert hdr.masked
+    assert hdr.payload_len == 5u64
+    assert hdr.header_len == 6u64
+
+    let decoded = decode_ws_frame(frame)?
+    assert decoded.fin
+    assert decoded.opcode == WS_OPCODE_TEXT
+    assert decoded.masked
+    assert decoded.payload.len() == 5u64
+    assert decoded.payload[0] == 0x48u8
+    assert decoded.payload[1] == 0x65u8
+    assert decoded.payload[2] == 0x6cu8
+    assert decoded.payload[3] == 0x6cu8
+    assert decoded.payload[4] == 0x6fu8
+}
+
+test "ws codec roundtrips masked client frame and server unmasked frame" {
+    let payload: Vec<u8> = [0x7bu8, 0x22u8, 0x6fu8, 0x6bu8, 0x22u8, 0x7du8]
+    let mask: Vec<u8> = [0x01u8, 0x02u8, 0x03u8, 0x04u8]
+    let encoded = encode_ws_frame(true, WS_OPCODE_TEXT, payload, .Some(mask))?
+    let hdr = decode_ws_header(encoded)?
+    assert hdr.masked
+    assert hdr.payload_len == 6u64
+    let decoded = decode_ws_frame(encoded)?
+    assert decoded.payload.len() == 6u64
+    assert decoded.payload[0] == 0x7bu8
+    assert decoded.payload[5] == 0x7du8
+
+    let pong_payload: Vec<u8> = [0x70u8, 0x69u8]
+    let server = encode_server_pong(pong_payload)?
+    let server_decoded = decode_ws_frame(server)?
+    assert !server_decoded.masked
+    assert server_decoded.opcode == WS_OPCODE_PONG
+    assert server_decoded.payload.len() == 2u64
+    assert server_decoded.payload[0] == 0x70u8
+}
+
+test "ws codec enforces ping pong close bounds" {
+    let ping_payload: Vec<u8> = [0x01u8]
+    let ping = encode_ws_frame(true, WS_OPCODE_PING, ping_payload, .None)?
+    let ping_dec = decode_ws_frame(ping)?
+    assert ping_dec.opcode == WS_OPCODE_PING
+
+    let close = encode_client_close([0x10u8, 0x20u8, 0x30u8, 0x40u8])?
+    let close_dec = decode_ws_frame(close)?
+    assert close_dec.opcode == WS_OPCODE_CLOSE
+    assert close_dec.masked
+
+    let big: Vec<u8> = []
+    let i: u64 = 0u64
+    while (i < 126u64) {
+        big.push(0x61u8)
+        i = i + 1u64
+    }
+    let too_big = match (try { let _f = encode_ws_frame(true, WS_OPCODE_PING, big, .None)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert too_big
+
+    let bad_header: Vec<u8> = [0x81u8]
+    let truncated = match (try { let _h = decode_ws_header(bad_header)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert truncated
+}

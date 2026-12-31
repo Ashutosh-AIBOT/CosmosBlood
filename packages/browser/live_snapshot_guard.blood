@@ -1,0 +1,73 @@
+namespace cosmos.browser
+
+pub const MAX_GUARDED_FRAME_BYTES: u64 = 16777216u64 // 16 MiB
+
+@derive(Eq, Show)
+pub struct GuardedSnapshot {
+    pub origin: str
+    pub frame_bytes: u64
+    pub png: Option<PngHeaderInfo>
+}
+
+pub fn guard_frame_size(
+    byte_len: u64,
+    max_bytes: u64,
+) -> u64 fails { cosmos.contracts.BrowserError } {
+    let cap = if (max_bytes == 0u64) { MAX_GUARDED_FRAME_BYTES } else { max_bytes }
+    if (byte_len > cap) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "frame_bytes",
+            cap_bytes: cap,
+        }
+    }
+    byte_len
+}
+
+pub fn guard_snapshot_origin(
+    url: str,
+    allowed_origins: [str],
+) -> str fails { cosmos.contracts.BrowserError } {
+    check_origin_policy(url, allowed_origins)?
+}
+
+pub fn guard_png_header(bytes: [u8]) -> PngHeaderInfo fails { cosmos.contracts.BrowserError } {
+    parse_png_ihdr(bytes)?
+}
+
+/// Guard a synthetic screenshot payload: origin policy + frame cap + PNG header.
+pub fn guard_screenshot_payload(
+    url: str,
+    allowed_origins: [str],
+    png_bytes: Vec<u8>,
+    max_frame_bytes: u64,
+) -> GuardedSnapshot fails { cosmos.contracts.BrowserError } {
+    let origin = guard_snapshot_origin(url, allowed_origins)?
+    let _ = guard_frame_size(png_bytes.len(), max_frame_bytes)?
+    let ihdr = guard_png_header(png_bytes)?
+    GuardedSnapshot {
+        origin: origin,
+        frame_bytes: png_bytes.len(),
+        png: .Some(ihdr),
+    }
+}
+
+/// Guard a synthetic DOM snapshot payload: origin policy + frame cap + cycle repair.
+pub fn guard_dom_snapshot_payload(
+    url: str,
+    allowed_origins: [str],
+    raw: RawDomArrays,
+    encoded_len: u64,
+    max_frame_bytes: u64,
+) -> u32 fails { cosmos.contracts.BrowserError } {
+    let _origin = guard_snapshot_origin(url, allowed_origins)?
+    let _ = guard_frame_size(encoded_len, max_frame_bytes)?
+    validate_parallel_array_lengths(
+        raw.node_types.len(),
+        raw.node_names.len(),
+        raw.parent_indices.len(),
+        raw.attribute_names.len(),
+    )?
+    let parents = raw.parent_indices.clone()
+    let broken = invalidate_parent_cycles(mut parents)
+    broken
+}
