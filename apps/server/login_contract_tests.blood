@@ -1,0 +1,175 @@
+namespace cosmos.server
+
+fn seed_user(db: cosmos.repo.sqlite.LiveSqliteDb, email: str, password: str) -> ()
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let reg = handle_register(db, "{\"email\":\"${json_escape(email)}\",\"password\":\"${json_escape(password)}\",\"display_name\":\"Owner\"}", false)
+    assert reg.status == 201u16
+}
+
+test "login resolves email field" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-email-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        seed_user(db, "a@example.com", "secretpassword")
+                        let res = handle_login(db, "{\"email\":\"a@example.com\",\"password\":\"secretpassword\"}", false)
+                        assert res.status == 200u16
+                        assert res.body.contains("\"email\":\"a@example.com\"")
+                        assert res.body.contains("\"authenticated\":true")
+                        assert res.cookie is .Some(_)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "login resolves identifier fallback" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-ident-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        seed_user(db, "b@example.com", "secretpassword")
+                        let res = handle_login(db, "{\"identifier\":\"b@example.com\",\"password\":\"secretpassword\"}", false)
+                        assert res.status == 200u16
+                        assert res.body.contains("\"email\":\"b@example.com\"")
+                        assert res.body.contains("\"authenticated\":true")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "login email wins when both present" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-both-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        seed_user(db, "winner@example.com", "secretpassword")
+                        let res = handle_login(db, "{\"email\":\"winner@example.com\",\"identifier\":\"loser@example.com\",\"password\":\"secretpassword\"}", false)
+                        assert res.status == 200u16
+                        assert res.body.contains("\"email\":\"winner@example.com\"")
+                        assert !res.body.contains("\"email\":\"loser@example.com\"")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "login whitespace email falls back to identifier" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-ws-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        seed_user(db, "fallback@example.com", "secretpassword")
+                        let res = handle_login(db, "{\"email\":\"   \",\"identifier\":\"fallback@example.com\",\"password\":\"secretpassword\"}", false)
+                        assert res.status == 200u16
+                        assert res.body.contains("\"email\":\"fallback@example.com\"")
+                        assert res.body.contains("\"authenticated\":true")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "login missing both returns 400" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-none-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let res = handle_login(db, "{\"password\":\"secretpassword\"}", false)
+                        assert res.status == 400u16
+                        assert res.body.contains("\"error\":\"email_or_identifier_required\"")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "register resolves identifier fallback" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-reg-ident-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let reg = handle_register(db, "{\"identifier\":\"reg@example.com\",\"password\":\"secretpassword123456789\",\"display_name\":\"Reg\"}", false)
+                        assert reg.status == 201u16
+                        assert reg.body.contains("\"email\":\"reg@example.com\"")
+                        let res = handle_login(db, "{\"email\":\"reg@example.com\",\"password\":\"secretpassword123456789\"}", false)
+                        assert res.status == 200u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "dispatch malformed login json returns 400 not 500" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-login-malformed-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let req = HttpRequest {
+                            method: "POST",
+                            raw_target: "/api/v1/auth/login",
+                            path: "/api/v1/auth/login",
+                            query: "",
+                            headers: [],
+                            body: "{broken",
+                        }
+                        let reply = dispatch_live(req, db, false, false)
+                        assert reply.status == 400u16
+                        assert reply.content_type == "application/json"
+                        assert reply.body.contains("\"error\":\"email_or_identifier_required\"")
+                    }
+                }
+            }
+        }
+    }
+}
