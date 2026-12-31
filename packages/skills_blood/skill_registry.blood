@@ -20,7 +20,7 @@ pub fn skills_registry_description() -> str {
     "Skills registry: Combined skill definitions and executions."
 }
 
-pub fn register_skill(reg: SkillsRegistry, definition: SkillDefinition) -> SkillsRegistry {
+pub fn register_skill(move reg: SkillsRegistry, move definition: SkillDefinition) -> SkillsRegistry {
     let definitions = reg.definitions
     definitions.push(definition)
     SkillsRegistry {

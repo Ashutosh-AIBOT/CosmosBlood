@@ -1,7 +1,6 @@
 namespace cosmos.agent_frontend_blood
 
 /// Component — Reusable UI component definition.
-@derive(Eq, Show, std.Json)
 pub struct Component {
     pub id: str
     pub name: str

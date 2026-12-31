@@ -22,7 +22,7 @@ pub fn ffi_bindings_deep_registry_description() -> str {
     "FFI bindings deep registry: Combined functions, call sites, and type mappings."
 }
 
-pub fn register_function(reg: FfiBindingsDeepRegistry, func: FfiFunction) -> FfiBindingsDeepRegistry {
+pub fn register_function(move reg: FfiBindingsDeepRegistry, move func: FfiFunction) -> FfiBindingsDeepRegistry {
     let functions = reg.functions
     functions.push(func)
     FfiBindingsDeepRegistry {
@@ -33,7 +33,7 @@ pub fn register_function(reg: FfiBindingsDeepRegistry, func: FfiFunction) -> Ffi
     }
 }
 
-pub fn register_call_site(reg: FfiBindingsDeepRegistry, site: FfiCallSite) -> FfiBindingsDeepRegistry {
+pub fn register_call_site(move reg: FfiBindingsDeepRegistry, move site: FfiCallSite) -> FfiBindingsDeepRegistry {
     let sites = reg.call_sites
     sites.push(site)
     FfiBindingsDeepRegistry {
@@ -44,7 +44,7 @@ pub fn register_call_site(reg: FfiBindingsDeepRegistry, site: FfiCallSite) -> Ff
     }
 }
 
-pub fn register_type_mapping(reg: FfiBindingsDeepRegistry, mapping: FfiTypeMapping) -> FfiBindingsDeepRegistry {
+pub fn register_type_mapping(move reg: FfiBindingsDeepRegistry, move mapping: FfiTypeMapping) -> FfiBindingsDeepRegistry {
     let mappings = reg.type_mappings
     mappings.push(mapping)
     FfiBindingsDeepRegistry {

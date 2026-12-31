@@ -1,7 +1,6 @@
 namespace cosmos.agent_frontend_blood
 
 /// Agent frontend registry — All frontend components combined.
-@derive(Eq, Show, std.Json)
 pub struct AgentFrontendRegistry {
     pub app_component: AppComponent
     pub api_client: ApiClient

@@ -20,7 +20,7 @@ pub fn plugins_registry_description() -> str {
     "Plugins registry: Combined plugin definitions and hosts."
 }
 
-pub fn register_plugin(reg: PluginsRegistry, definition: PluginDefinition) -> PluginsRegistry {
+pub fn register_plugin(move reg: PluginsRegistry, move definition: PluginDefinition) -> PluginsRegistry {
     let definitions = reg.definitions
     definitions.push(definition)
     PluginsRegistry {

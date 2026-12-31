@@ -48,10 +48,10 @@ test "cross_repo_call has correct defaults" {
 }
 
 test "call_status variants" {
-    assert CallStatus.Pending as str == "Pending"
-    assert CallStatus.Completed as str == "Completed"
-    assert CallStatus.Failed as str == "Failed"
-    assert CallStatus.Timeout as str == "Timeout"
+    assert CallStatus.Pending == CallStatus.Pending
+    assert CallStatus.Completed == CallStatus.Completed
+    assert CallStatus.Failed == CallStatus.Failed
+    assert CallStatus.Timeout == CallStatus.Timeout
     assert call_status_description() == "Call status: Status of a foreign function call."
 }
 

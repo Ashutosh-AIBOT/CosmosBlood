@@ -24,7 +24,7 @@ pub fn dual_score_audit_registry_description() -> str {
     "Dual score audit registry: Combined contract scores, live scores, dual scores, and audit results."
 }
 
-pub fn register_contract_score(reg: DualScoreAuditRegistry, score: ContractScore) -> DualScoreAuditRegistry {
+pub fn register_contract_score(move reg: DualScoreAuditRegistry, move score: ContractScore) -> DualScoreAuditRegistry {
     let scores = reg.contract_scores
     scores.push(score)
     DualScoreAuditRegistry {
@@ -36,7 +36,7 @@ pub fn register_contract_score(reg: DualScoreAuditRegistry, score: ContractScore
     }
 }
 
-pub fn register_live_score(reg: DualScoreAuditRegistry, score: LiveScore) -> DualScoreAuditRegistry {
+pub fn register_live_score(move reg: DualScoreAuditRegistry, move score: LiveScore) -> DualScoreAuditRegistry {
     let scores = reg.live_scores
     scores.push(score)
     DualScoreAuditRegistry {
@@ -48,7 +48,7 @@ pub fn register_live_score(reg: DualScoreAuditRegistry, score: LiveScore) -> Dua
     }
 }
 
-pub fn register_dual_score(reg: DualScoreAuditRegistry, score: DualScore) -> DualScoreAuditRegistry {
+pub fn register_dual_score(move reg: DualScoreAuditRegistry, move score: DualScore) -> DualScoreAuditRegistry {
     let scores = reg.dual_scores
     scores.push(score)
     DualScoreAuditRegistry {
@@ -60,7 +60,7 @@ pub fn register_dual_score(reg: DualScoreAuditRegistry, score: DualScore) -> Dua
     }
 }
 
-pub fn register_audit_result(reg: DualScoreAuditRegistry, result: AuditResult) -> DualScoreAuditRegistry {
+pub fn register_audit_result(move reg: DualScoreAuditRegistry, move result: AuditResult) -> DualScoreAuditRegistry {
     let results = reg.audit_results
     results.push(result)
     DualScoreAuditRegistry {

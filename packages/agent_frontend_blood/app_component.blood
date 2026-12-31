@@ -1,7 +1,6 @@
 namespace cosmos.agent_frontend_blood
 
 /// App component — Root React application component.
-@derive(Eq, Show, std.Json)
 pub struct AppComponent {
     pub id: str
     pub component_name: str

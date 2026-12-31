@@ -1,7 +1,6 @@
 namespace cosmos.agent_frontend_blood
 
 /// Store — Frontend state store.
-@derive(Eq, Show, std.Json)
 pub struct Store {
     pub name: str
     pub state: Vec<(str, str)>

@@ -18,7 +18,7 @@ pub fn deep_module_registry_description() -> str {
     "Deep module registry: All deep modules in the system with total count."
 }
 
-pub fn register_module(reg: DeepModuleRegistry, module: DeepModule) -> DeepModuleRegistry {
+pub fn register_module(move reg: DeepModuleRegistry, move module: DeepModule) -> DeepModuleRegistry {
     let modules = reg.modules
     modules.push(module)
     DeepModuleRegistry {

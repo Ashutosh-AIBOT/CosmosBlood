@@ -22,7 +22,7 @@ pub fn cross_repo_tests_registry_description() -> str {
     "Cross-repo tests registry: Combined test cases, scenarios, and runners."
 }
 
-pub fn register_test_case(reg: CrossRepoTestsRegistry, test_case: CrossRepoTestCase) -> CrossRepoTestsRegistry {
+pub fn register_test_case(move reg: CrossRepoTestsRegistry, move test_case: CrossRepoTestCase) -> CrossRepoTestsRegistry {
     let cases = reg.test_cases
     cases.push(test_case)
     CrossRepoTestsRegistry {
@@ -33,7 +33,7 @@ pub fn register_test_case(reg: CrossRepoTestsRegistry, test_case: CrossRepoTestC
     }
 }
 
-pub fn register_scenario(reg: CrossRepoTestsRegistry, scenario: TestScenario) -> CrossRepoTestsRegistry {
+pub fn register_scenario(move reg: CrossRepoTestsRegistry, move scenario: TestScenario) -> CrossRepoTestsRegistry {
     let scenarios = reg.scenarios
     scenarios.push(scenario)
     CrossRepoTestsRegistry {
@@ -44,7 +44,7 @@ pub fn register_scenario(reg: CrossRepoTestsRegistry, scenario: TestScenario) ->
     }
 }
 
-pub fn register_runner(reg: CrossRepoTestsRegistry, runner: TestRunner) -> CrossRepoTestsRegistry {
+pub fn register_runner(move reg: CrossRepoTestsRegistry, move runner: TestRunner) -> CrossRepoTestsRegistry {
     let runners = reg.runners
     runners.push(runner)
     CrossRepoTestsRegistry {

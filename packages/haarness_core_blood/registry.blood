@@ -22,7 +22,7 @@ pub fn core_registry_description() -> str {
     "Core registry: Combined modules, configs, and events."
 }
 
-pub fn register_module(reg: CoreRegistry, module: CoreModule) -> CoreRegistry {
+pub fn register_module(move reg: CoreRegistry, move module: CoreModule) -> CoreRegistry {
     let modules = reg.modules
     modules.push(module)
     CoreRegistry {

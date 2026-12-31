@@ -1,7 +1,6 @@
 namespace cosmos.mcp_gateway_blood
 
 /// MCP Gateway registry — Combined gateways, servers, and OAuth configurations.
-@derive(Eq, Show, std.Json)
 pub struct McpGatewayRegistry {
     pub gateways: Vec<Gateway>
     pub servers: Vec<McpServer>

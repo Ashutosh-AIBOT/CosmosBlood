@@ -22,7 +22,7 @@ pub fn shared_contracts_registry_description() -> str {
     "Shared contracts registry: Combined envelopes, errors, and sessions."
 }
 
-pub fn register_envelope(reg: SharedContractsRegistry, envelope: Envelope) -> SharedContractsRegistry {
+pub fn register_envelope(move reg: SharedContractsRegistry, move envelope: Envelope) -> SharedContractsRegistry {
     let envelopes = reg.envelopes
     envelopes.push(envelope)
     SharedContractsRegistry {
@@ -33,7 +33,7 @@ pub fn register_envelope(reg: SharedContractsRegistry, envelope: Envelope) -> Sh
     }
 }
 
-pub fn register_error(reg: SharedContractsRegistry, error: ErrorTaxonomy) -> SharedContractsRegistry {
+pub fn register_error(move reg: SharedContractsRegistry, move error: ErrorTaxonomy) -> SharedContractsRegistry {
     let errors = reg.errors
     errors.push(error)
     SharedContractsRegistry {
@@ -44,7 +44,7 @@ pub fn register_error(reg: SharedContractsRegistry, error: ErrorTaxonomy) -> Sha
     }
 }
 
-pub fn register_session(reg: SharedContractsRegistry, session: Session) -> SharedContractsRegistry {
+pub fn register_session(move reg: SharedContractsRegistry, move session: Session) -> SharedContractsRegistry {
     let sessions = reg.sessions
     sessions.push(session)
     SharedContractsRegistry {

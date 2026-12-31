@@ -22,7 +22,7 @@ pub fn test_suite_registry_description() -> str {
     "Test suite registry: Combined test cases, results, and cross-repo tests."
 }
 
-pub fn register_test_case(reg: TestSuiteRegistry, test_case: TestCase) -> TestSuiteRegistry {
+pub fn register_test_case(move reg: TestSuiteRegistry, move test_case: TestCase) -> TestSuiteRegistry {
     let cases = reg.test_cases
     cases.push(test_case)
     TestSuiteRegistry {
@@ -33,7 +33,7 @@ pub fn register_test_case(reg: TestSuiteRegistry, test_case: TestCase) -> TestSu
     }
 }
 
-pub fn register_test_result(reg: TestSuiteRegistry, result: TestResult) -> TestSuiteRegistry {
+pub fn register_test_result(move reg: TestSuiteRegistry, move result: TestResult) -> TestSuiteRegistry {
     let results = reg.test_results
     results.push(result)
     TestSuiteRegistry {
@@ -44,9 +44,9 @@ pub fn register_test_result(reg: TestSuiteRegistry, result: TestResult) -> TestS
     }
 }
 
-pub fn register_cross_repo_test(reg: TestSuiteRegistry, test: CrossRepoTest) -> TestSuiteRegistry {
+pub fn register_cross_repo_test(move reg: TestSuiteRegistry, move r#test: CrossRepoTest) -> TestSuiteRegistry {
     let tests = reg.cross_repo_tests
-    tests.push(test)
+    tests.push(r#test)
     TestSuiteRegistry {
         test_cases: reg.test_cases,
         test_results: reg.test_results,

@@ -24,7 +24,7 @@ pub fn type_mappings_registry_description() -> str {
     "Type mappings registry: Combined type mappings from all repos."
 }
 
-pub fn register_mapping(reg: TypeMappingsRegistry, mapping: TypeMapping) -> TypeMappingsRegistry {
+pub fn register_mapping(move reg: TypeMappingsRegistry, move mapping: TypeMapping) -> TypeMappingsRegistry {
     let mappings = reg.mappings
     mappings.push(mapping)
     TypeMappingsRegistry {
@@ -36,7 +36,7 @@ pub fn register_mapping(reg: TypeMappingsRegistry, mapping: TypeMapping) -> Type
     }
 }
 
-pub fn register_browser_mapping(reg: TypeMappingsRegistry, mapping: BrowserTypeMapping) -> TypeMappingsRegistry {
+pub fn register_browser_mapping(move reg: TypeMappingsRegistry, move mapping: BrowserTypeMapping) -> TypeMappingsRegistry {
     let mappings = reg.browser_mappings
     mappings.push(mapping)
     TypeMappingsRegistry {
@@ -48,7 +48,7 @@ pub fn register_browser_mapping(reg: TypeMappingsRegistry, mapping: BrowserTypeM
     }
 }
 
-pub fn register_agentworks_mapping(reg: TypeMappingsRegistry, mapping: AgentworksTypeMapping) -> TypeMappingsRegistry {
+pub fn register_agentworks_mapping(move reg: TypeMappingsRegistry, move mapping: AgentworksTypeMapping) -> TypeMappingsRegistry {
     let mappings = reg.agentworks_mappings
     mappings.push(mapping)
     TypeMappingsRegistry {
@@ -60,7 +60,7 @@ pub fn register_agentworks_mapping(reg: TypeMappingsRegistry, mapping: Agentwork
     }
 }
 
-pub fn register_haarness_mapping(reg: TypeMappingsRegistry, mapping: HaarnessTypeMapping) -> TypeMappingsRegistry {
+pub fn register_haarness_mapping(move reg: TypeMappingsRegistry, move mapping: HaarnessTypeMapping) -> TypeMappingsRegistry {
     let mappings = reg.haarness_mappings
     mappings.push(mapping)
     TypeMappingsRegistry {

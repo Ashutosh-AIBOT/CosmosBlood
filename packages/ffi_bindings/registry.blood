@@ -24,7 +24,7 @@ pub fn ffi_registry_description() -> str {
     "FFI registry: Combined shared libs, symbols, foreign calls, and cross-repo calls."
 }
 
-pub fn register_lib(reg: FfiRegistry, lib: SharedLibBinding) -> FfiRegistry {
+pub fn register_lib(move reg: FfiRegistry, move lib: SharedLibBinding) -> FfiRegistry {
     let libs = reg.libs
     libs.push(lib)
     FfiRegistry {
@@ -36,7 +36,7 @@ pub fn register_lib(reg: FfiRegistry, lib: SharedLibBinding) -> FfiRegistry {
     }
 }
 
-pub fn register_symbol(reg: FfiRegistry, symbol: FfiSymbol) -> FfiRegistry {
+pub fn register_symbol(move reg: FfiRegistry, move symbol: FfiSymbol) -> FfiRegistry {
     let symbols = reg.symbols
     symbols.push(symbol)
     FfiRegistry {
@@ -48,7 +48,7 @@ pub fn register_symbol(reg: FfiRegistry, symbol: FfiSymbol) -> FfiRegistry {
     }
 }
 
-pub fn register_foreign_call(reg: FfiRegistry, call: ForeignCall) -> FfiRegistry {
+pub fn register_foreign_call(move reg: FfiRegistry, move call: ForeignCall) -> FfiRegistry {
     let calls = reg.foreign_calls
     calls.push(call)
     FfiRegistry {
@@ -60,7 +60,7 @@ pub fn register_foreign_call(reg: FfiRegistry, call: ForeignCall) -> FfiRegistry
     }
 }
 
-pub fn register_cross_repo_call(reg: FfiRegistry, call: CrossRepoCall) -> FfiRegistry {
+pub fn register_cross_repo_call(move reg: FfiRegistry, move call: CrossRepoCall) -> FfiRegistry {
     let calls = reg.cross_repo_calls
     calls.push(call)
     FfiRegistry {

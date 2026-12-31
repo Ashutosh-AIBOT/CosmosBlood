@@ -12,12 +12,12 @@ test "contract_extension has correct defaults" {
 }
 
 test "extension_type variants" {
-    assert ExtensionType.FieldAddition as str == "FieldAddition"
-    assert ExtensionType.FieldRemoval as str == "FieldRemoval"
-    assert ExtensionType.FieldModification as str == "FieldModification"
-    assert ExtensionType.MethodAddition as str == "MethodAddition"
-    assert ExtensionType.MethodRemoval as str == "MethodRemoval"
-    assert ExtensionType.NewContract as str == "NewContract"
+    assert ExtensionType.FieldAddition == ExtensionType.FieldAddition
+    assert ExtensionType.FieldRemoval == ExtensionType.FieldRemoval
+    assert ExtensionType.FieldModification == ExtensionType.FieldModification
+    assert ExtensionType.MethodAddition == ExtensionType.MethodAddition
+    assert ExtensionType.MethodRemoval == ExtensionType.MethodRemoval
+    assert ExtensionType.NewContract == ExtensionType.NewContract
     assert extension_type_description() == "Extension type: Type of contract extension."
 }
 

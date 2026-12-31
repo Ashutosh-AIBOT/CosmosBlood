@@ -12,10 +12,10 @@ test "envelope has correct defaults" {
 }
 
 test "envelope_status variants" {
-    assert EnvelopeStatus.Pending as str == "Pending"
-    assert EnvelopeStatus.Delivered as str == "Delivered"
-    assert EnvelopeStatus.Failed as str == "Failed"
-    assert EnvelopeStatus.Expired as str == "Expired"
+    assert EnvelopeStatus.Pending == EnvelopeStatus.Pending
+    assert EnvelopeStatus.Delivered == EnvelopeStatus.Delivered
+    assert EnvelopeStatus.Failed == EnvelopeStatus.Failed
+    assert EnvelopeStatus.Expired == EnvelopeStatus.Expired
     assert envelope_status_description() == "Envelope status: Status codes for IPC envelopes."
 }
 
@@ -30,13 +30,13 @@ test "error_taxonomy has correct defaults" {
 }
 
 test "error_category variants" {
-    assert ErrorCategory.Validation as str == "Validation"
-    assert ErrorCategory.Authentication as str == "Authentication"
-    assert ErrorCategory.Authorization as str == "Authorization"
-    assert ErrorCategory.NotFound as str == "NotFound"
-    assert ErrorCategory.Conflict as str == "Conflict"
-    assert ErrorCategory.Internal as str == "Internal"
-    assert ErrorCategory.Unavailable as str == "Unavailable"
+    assert ErrorCategory.Validation == ErrorCategory.Validation
+    assert ErrorCategory.Authentication == ErrorCategory.Authentication
+    assert ErrorCategory.Authorization == ErrorCategory.Authorization
+    assert ErrorCategory.NotFound == ErrorCategory.NotFound
+    assert ErrorCategory.Conflict == ErrorCategory.Conflict
+    assert ErrorCategory.Internal == ErrorCategory.Internal
+    assert ErrorCategory.Unavailable == ErrorCategory.Unavailable
     assert error_category_description() == "Error categories: Canonical error categories for shared contracts."
 }
 

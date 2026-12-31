@@ -20,7 +20,7 @@ pub fn apps_registry_description() -> str {
     "Apps registry: Combined app definitions and instances."
 }
 
-pub fn register_app(reg: AppsRegistry, definition: AppDefinition) -> AppsRegistry {
+pub fn register_app(move reg: AppsRegistry, move definition: AppDefinition) -> AppsRegistry {
     let definitions = reg.definitions
     definitions.push(definition)
     AppsRegistry {

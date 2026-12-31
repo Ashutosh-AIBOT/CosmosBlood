@@ -22,7 +22,7 @@ pub fn final_audit_registry_description() -> str {
     "Final audit registry: Combined audit summaries, repo results, and cross-repo results."
 }
 
-pub fn register_summary(reg: FinalAuditRegistry, summary: AuditSummary) -> FinalAuditRegistry {
+pub fn register_summary(move reg: FinalAuditRegistry, move summary: AuditSummary) -> FinalAuditRegistry {
     let summaries = reg.summaries
     summaries.push(summary)
     FinalAuditRegistry {
@@ -33,7 +33,7 @@ pub fn register_summary(reg: FinalAuditRegistry, summary: AuditSummary) -> Final
     }
 }
 
-pub fn register_repo_result(reg: FinalAuditRegistry, result: RepoAuditResult) -> FinalAuditRegistry {
+pub fn register_repo_result(move reg: FinalAuditRegistry, move result: RepoAuditResult) -> FinalAuditRegistry {
     let results = reg.repo_results
     results.push(result)
     FinalAuditRegistry {
@@ -44,7 +44,7 @@ pub fn register_repo_result(reg: FinalAuditRegistry, result: RepoAuditResult) ->
     }
 }
 
-pub fn register_cross_repo_result(reg: FinalAuditRegistry, result: CrossRepoAuditResult) -> FinalAuditRegistry {
+pub fn register_cross_repo_result(move reg: FinalAuditRegistry, move result: CrossRepoAuditResult) -> FinalAuditRegistry {
     let results = reg.cross_repo_results
     results.push(result)
     FinalAuditRegistry {

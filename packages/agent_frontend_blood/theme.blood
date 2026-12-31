@@ -1,7 +1,6 @@
 namespace cosmos.agent_frontend_blood
 
 /// Theme — Frontend theme configuration.
-@derive(Eq, Show, std.Json)
 pub struct Theme {
     pub id: str
     pub name: str
