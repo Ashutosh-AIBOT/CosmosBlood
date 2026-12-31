@@ -1,0 +1,23 @@
+namespace cosmos.agent_blood
+
+/// Agent crew — A team of agents collaborating on a task.
+@derive(Eq, Show, std.Json)
+pub struct AgentCrew {
+    pub id: str
+    pub name: str
+    pub agent_ids: Vec<str>
+    pub is_active: bool
+}
+
+pub fn agent_crew() -> AgentCrew {
+    AgentCrew {
+        id: "".clone(),
+        name: "default".clone(),
+        agent_ids: [],
+        is_active: true,
+    }
+}
+
+pub fn agent_crew_description() -> str {
+    "Agent crew: A team of agents collaborating on a task."
+}

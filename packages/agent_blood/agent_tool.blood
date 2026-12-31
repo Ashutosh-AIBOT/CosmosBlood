@@ -1,0 +1,25 @@
+namespace cosmos.agent_blood
+
+/// Agent tool — A tool available to an agent.
+@derive(Eq, Show, std.Json)
+pub struct AgentTool {
+    pub id: str
+    pub name: str
+    pub tool_type: str
+    pub is_enabled: bool
+    pub requires_approval: bool
+}
+
+pub fn agent_tool() -> AgentTool {
+    AgentTool {
+        id: "".clone(),
+        name: "".clone(),
+        tool_type: "read".clone(),
+        is_enabled: true,
+        requires_approval: false,
+    }
+}
+
+pub fn agent_tool_description() -> str {
+    "Agent tool: A tool available to an agent with type, enablement, and approval requirements."
+}
