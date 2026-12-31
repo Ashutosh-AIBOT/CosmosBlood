@@ -1,0 +1,67 @@
+namespace cosmos.modules.toolbox
+
+fn allow_state() -> ToolboxScopeState {
+    ToolboxScopeState {
+        tenant_id: "t1",
+        scope_id: "s1",
+        enabled: true,
+        default_tools: [
+            ToolboxToolState { key: "browser", on: true, inherited: true },
+            ToolboxToolState { key: "host_shell", on: false, inherited: true },
+        ],
+        card_overrides: [],
+        indexed_at_ms: 1u64,
+        catalog: [
+            CatalogEntry { kind: .Api, name: "Weather API", category: "Weather", description: "Forecast data", auth: .Some("none"), https: true, official: false, runs: .None, language: .None },
+        ],
+    }
+}
+
+fn auth(scope_id: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Member, active_scope_id: scope_id.clone(), active_level: "L8", session_id: "sess1" }
+}
+
+test "allowlist accepts known enabled tool in scope" {
+    let state = allow_state()
+    let req = ToolExecRequest { tool_key: "browser", args_text: "open https://example.com", requested_output_bytes: 128u64 }
+    authorize_tool_exec(auth("s1"), state, .None, req, [])?
+}
+
+test "allowlist rejects unknown tool and path traversal args" {
+    let state = allow_state()
+    let unknown = ToolExecRequest { tool_key: "unknown_tool", args_text: "x", requested_output_bytes: 0u64 }
+    let denied_unknown = match (try { authorize_tool_exec(auth("s1"), state.clone(), .None, unknown, [])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden && e.message == "tool_not_allowlisted"
+    }
+    assert denied_unknown
+
+    let traversal = ToolExecRequest { tool_key: "browser", args_text: "../../etc/passwd", requested_output_bytes: 0u64 }
+    let denied_traversal = match (try { authorize_tool_exec(auth("s1"), state.clone(), .None, traversal, [])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden && e.message == "tool_arg_path_traversal"
+    }
+    assert denied_traversal
+
+    let encoded = ToolExecRequest { tool_key: "browser", args_text: "%2e%2e/secret", requested_output_bytes: 0u64 }
+    let denied_encoded = match (try { authorize_tool_exec(auth("s1"), state, .None, encoded, [])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert denied_encoded
+}
+
+test "allowlist enforces scope binding and output cap" {
+    let state = allow_state()
+    let req = ToolExecRequest { tool_key: "browser", args_text: "ok", requested_output_bytes: 0u64 }
+    let wrong_scope = match (try { authorize_tool_exec(auth("s-other"), state, .None, req, [])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .Forbidden
+    }
+    assert wrong_scope
+
+    let capped = cap_tool_output("0123456789", 4u64)
+    assert capped == "0123"
+    let capped_default = cap_tool_output("abc", 999999u64)
+    assert capped_default == "abc"
+}

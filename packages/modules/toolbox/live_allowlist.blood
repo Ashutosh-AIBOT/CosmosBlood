@@ -1,0 +1,97 @@
+namespace cosmos.modules.toolbox
+
+pub const MAX_TOOL_ARG_BYTES: u64 = 4096u64
+pub const MAX_TOOL_OUTPUT_BYTES: u64 = 65536u64
+
+@derive(Eq, Show)
+pub struct ToolExecRequest {
+    pub tool_key: str
+    pub args_text: str
+    pub requested_output_bytes: u64 = 0u64
+}
+
+fn has_dotdot_segment(text: str) -> bool {
+    let n = text.len()
+    if (n < 2u64) { return false }
+    let i: u64 = 0u64
+    while (i + 1u64 < n) {
+        if (text.byte(i) == 46u8 && text.byte(i + 1u64) == 46u8) {
+            let before_ok = i == 0u64 || text.byte(i - 1u64) == 47u8 || text.byte(i - 1u64) == 92u8
+            let after = i + 2u64
+            let after_ok = after >= n || text.byte(after) == 47u8 || text.byte(after) == 92u8
+            if (before_ok && after_ok) { return true }
+        }
+        i = i + 1u64
+    }
+    false
+}
+
+pub fn validate_tool_arg_text(arg: str) -> () fails { cosmos.contracts.AppError } {
+    if (arg.len() > MAX_TOOL_ARG_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "tool_arg_too_large", "reduce_arg_size")
+    }
+    if (arg.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "tool_arg_invalid", "remove_nul_byte")
+    }
+    if (has_dotdot_segment(arg) || arg.contains("%2e%2e") || arg.contains("%2E%2E")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tool_arg_path_traversal", "use_safe_path")
+    }
+}
+
+pub fn cap_tool_output(text: str, requested_max: u64) -> str {
+    let cap = if (requested_max == 0u64 || requested_max > MAX_TOOL_OUTPUT_BYTES) {
+        MAX_TOOL_OUTPUT_BYTES
+    } else {
+        requested_max
+    }
+    if (text.len() <= cap) { return text.clone() }
+    text[0..cap].clone()
+}
+
+fn state_has_tool(state: ToolboxScopeState, tool_key: str) -> bool {
+    let needle = normalize_key(tool_key)
+    if (needle.is_empty()) { return false }
+    for t in state.default_tools {
+        if (normalize_key(t.key) == needle) { return true }
+    }
+    for e in state.catalog {
+        let k = "${kind_key(e.kind)}:${normalize_key(e.name)}"
+        if (k == needle || normalize_key(e.name) == needle) { return true }
+    }
+    false
+}
+
+fn tool_enabled_in_view(view: ToolboxView, tool_key: str) -> bool {
+    let needle = normalize_key(tool_key)
+    for t in view.tools {
+        if (normalize_key(t.key) == needle) { return t.on }
+    }
+    false
+}
+
+/// Enforce scope-bound allowlist policy before executing a toolbox tool.
+pub fn authorize_tool_exec(
+    auth: cosmos.repo.AuthContext,
+    state: ToolboxScopeState,
+    card_id: Option<str>,
+    req: ToolExecRequest,
+    denied_tools: [str],
+) -> () fails { cosmos.contracts.AppError } {
+    assert_scope_state_access(auth, state.clone())?
+    let key = normalize_key(req.tool_key)
+    if (key.is_empty()) {
+        fail cosmos.contracts.AppError.validation("tool_key must not be empty", "provide_tool_key")
+    }
+    if (!state_has_tool(state.clone(), key.clone())) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tool_not_allowlisted", "select_known_tool")
+    }
+    if (is_denied_tool(key.clone(), denied_tools)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tool_denied_by_role_policy", "request_allowed_tool")
+    }
+    let view = build_view(state, card_id)
+    if (!view.enabled || !tool_enabled_in_view(view, key)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tool_not_enabled", "enable_tool_first")
+    }
+    validate_tool_arg_text(req.args_text)?
+    let _ = cap_tool_output("", req.requested_output_bytes)
+}
