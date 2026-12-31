@@ -1,29 +1,26 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AuthGate } from './app/auth/AuthGate.tsx';
+import { createSessionRuntime } from './app/session.ts';
+import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
+import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
+import {
+  activeCard,
+  createInitialWorkspaceState,
+  setActiveCard,
+  setCardMode,
+  togglePalette,
+  toggleSplit,
+  type WorkspaceMode,
+} from './app/workspace/workspaceStore.ts';
+import { McpApprovalPanel, type McpApprovalItem } from './app/mcp/McpApprovalPanel.tsx';
 import { SETTINGS_CATALOG, type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
+import './app/ui-panels.css';
 
 type TopMode = 'workspace' | 'profile' | 'ai' | 'settings';
 
-interface HealthPayload {
-  status?: string;
-  engine?: string;
-  state?: string;
-  db_ok?: boolean;
-}
-
-interface CliEntry {
-  id: string;
-  binary: string;
-  min_version: string;
-  installed?: boolean;
-  resolved_path?: string | null;
-}
-
-interface McpStatus {
-  visible?: boolean;
-  connected_clients?: number;
-  pending_approvals?: number;
-  mode?: string;
-}
+interface HealthPayload { status?: string; engine?: string; db_ok?: boolean; }
+interface CliEntry { id: string; binary: string; min_version: string; installed?: boolean; }
+interface McpStatus { mode?: string; pending_approvals?: number; connected_clients?: number; }
 
 const MODES: readonly { id: TopMode; label: string }[] = [
   { id: 'workspace', label: 'Workspace' },
@@ -32,15 +29,19 @@ const MODES: readonly { id: TopMode; label: string }[] = [
   { id: 'settings', label: 'Settings' },
 ];
 
-export function App() {
-  const [mode, setMode] = useState<TopMode>('ai');
+export function App(): React.JSX.Element {
+  const runtime = useMemo(() => createSessionRuntime(''), []);
+  const [mode, setMode] = useState<TopMode>('workspace');
   const [section, setSection] = useState<SettingsSectionKey>('profile');
-  const [draft, setDraft] = useState('');
   const [dark, setDark] = useState(true);
   const [health, setHealth] = useState<HealthPayload | null>(null);
   const [clis, setClis] = useState<CliEntry[]>([]);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
-  const [sseStatus, setSseStatus] = useState<'connecting' | 'connected' | 'offline'>('connecting');
+  const [workspace, setWorkspace] = useState(createInitialWorkspaceState());
+  const [approvals, setApprovals] = useState<McpApprovalItem[]>([
+    { id: 'apr-1', toolName: 'dangerous_write', target: '/tmp/demo.txt', status: 'pending' },
+  ]);
+  const [draft, setDraft] = useState('');
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -50,113 +51,138 @@ export function App() {
     let active = true;
     const load = async () => {
       try {
-        const [hRes, cRes, mRes] = await Promise.all([
+        const [h, c, m] = await Promise.all([
           fetch('/api/v1/health'),
           fetch('/api/v1/cli-registry/detect'),
           fetch('/api/v1/mcp/status'),
         ]);
         if (!active) return;
-        if (hRes.ok) setHealth(await hRes.json());
-        if (cRes.ok) {
-          const data = await cRes.json();
+        if (h.ok) setHealth((await h.json()) as HealthPayload);
+        if (c.ok) {
+          const data = (await c.json()) as { clis?: CliEntry[] };
           if (Array.isArray(data.clis)) setClis(data.clis);
         }
-        if (mRes.ok) setMcp(await mRes.json());
-        setSseStatus('connected');
+        if (m.ok) setMcp((await m.json()) as McpStatus);
       } catch {
-        if (active) setSseStatus('offline');
+        if (!active) return;
       }
     };
     void load();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, []);
 
-  const activeMeta = SETTINGS_CATALOG.find((s) => s.id === section) ?? SETTINGS_CATALOG[0];
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setWorkspace((s) => togglePalette(s));
+      }
+      if (e.key === 'Escape') setWorkspace((s) => togglePalette(s, false));
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  const active = activeCard(workspace);
+  const pending = approvals.filter((a) => a.status === 'pending').length;
+
+  const decide = (id: string, action: 'approve' | 'deny') => {
+    setApprovals((prev) => prev.map((a) => (a.id === id ? { ...a, status: action === 'approve' ? 'approved' : 'denied' } : a)));
+  };
 
   return (
-    <div className="cosmos-shell">
-      <header className="cosmos-topbar">
-        <nav className="cosmos-nav" aria-label="Cosmos modes">
-          {MODES.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="cosmos-nav-btn"
-              aria-current={mode === item.id ? 'page' : undefined}
-              onClick={() => setMode(item.id)}
-            >
-              {item.label}
-            </button>
-          ))}
-        </nav>
-        <div className="cosmos-nav">
-          <span className="cosmos-badge">
-            MCP: {mcp?.mode ?? 'view'} ({mcp?.pending_approvals ?? 0} pending)
-          </span>
-          <span className="cosmos-badge">
-            API: {health?.status ?? sseStatus}
-          </span>
-          <button type="button" className="cosmos-nav-btn" onClick={() => setDark((d) => !d)}>
-            {dark ? 'Light' : 'Dark'}
-          </button>
-        </div>
-      </header>
-
-      <main className="cosmos-main">
-        {mode === 'settings' ? (
-          <section className="cosmos-settings-grid" aria-label="Global Settings Hub">
-            <aside className="cosmos-card cosmos-settings-nav">
-              {SETTINGS_CATALOG.map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className="cosmos-nav-btn"
-                  aria-current={section === item.id ? 'page' : undefined}
-                  onClick={() => setSection(item.id)}
-                >
-                  {item.label}
-                </button>
-              ))}
-            </aside>
-            <div className="cosmos-card">
-              <h1>{activeMeta.label}</h1>
-              <p>Group: {activeMeta.group}</p>
-              <p>Engine: {health?.engine ?? 'blood'} · DB connected: {String(health?.db_ok ?? false)}</p>
-            </div>
-          </section>
-        ) : (
-          <>
-            <section className="cosmos-card cosmos-composer" aria-label="Launch composer">
-              <h1>{mode === 'ai' ? 'AI Workspace' : mode === 'profile' ? 'Profile' : 'Workspace'}</h1>
-              <label htmlFor="composer">What should we work on?</label>
-              <textarea
-                id="composer"
-                className="cosmos-textarea"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                placeholder="Describe a task or ask a question..."
-              />
-              <button type="button" className="cosmos-btn-primary" disabled={!draft.trim()}>
-                Send
+    <AuthGate controller={runtime.auth}>
+      <div className="cosmos-shell">
+        <header className="cosmos-topbar">
+          <nav className="cosmos-nav" aria-label="Cosmos modes">
+            {MODES.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                className="cosmos-nav-btn"
+                aria-current={mode === item.id ? 'page' : undefined}
+                onClick={() => setMode(item.id)}
+              >
+                {item.label}
               </button>
-            </section>
-            <section className="cosmos-card" aria-label="Registered CLIs">
-              <h2>AI CLI Registry ({clis.length})</h2>
-              <div className="cosmos-cli-list">
-                {clis.map((cli) => (
-                  <div key={cli.id} className="cosmos-card">
-                    <strong>{cli.id}</strong>
-                    <div>{cli.binary} &gt;= {cli.min_version}</div>
-                    <div>{cli.installed ? 'Installed' : 'Not found in PATH'}</div>
-                  </div>
-                ))}
+            ))}
+          </nav>
+          <div className="cosmos-nav">
+            <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
+            <span className="cosmos-badge">MCP: {mcp?.mode ?? 'review'} ({pending} pending)</span>
+            <span className="cosmos-badge">API: {health?.status ?? 'offline'}</span>
+            <button type="button" className="cosmos-nav-btn" onClick={() => setDark((d) => !d)}>
+              {dark ? 'Light' : 'Dark'}
+            </button>
+          </div>
+        </header>
+
+        <main className="cosmos-main">
+          {mode === 'settings' ? (
+            <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" />
+          ) : (
+            <>
+              <WorkspacePanel
+                state={workspace}
+                onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
+                onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
+                onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
+                onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
+              />
+
+              <section className="cosmos-card cosmos-stack" aria-label="Mode content">
+                <h1>{mode === 'ai' ? 'AI Workspace' : mode === 'profile' ? 'Profile' : 'Workspace Control'}</h1>
+                <p className="cosmos-muted">
+                  {mode === 'ai' && 'Compose and route tasks to the active card. Mode is controlled per card.'}
+                  {mode === 'profile' && 'Profile identity and defaults (wired through Settings > Profile).'}
+                  {mode === 'workspace' && 'Manage cards, split layout, and runtime visibility.'}
+                </p>
+                <label className="cosmos-muted" htmlFor="composer">Prompt</label>
+                <textarea id="composer" className="cosmos-textarea" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Describe a task..." />
+                <div className="cosmos-row">
+                  <span className="cosmos-muted">Engine: {health?.engine ?? 'blood'} · DB: {String(health?.db_ok ?? false)}</span>
+                  <button type="button" className="cosmos-btn-primary" disabled={!draft.trim()} onClick={() => setDraft('')}>Send</button>
+                </div>
+              </section>
+
+              <McpApprovalPanel items={approvals} onDecide={decide} />
+
+              <section className="cosmos-card cosmos-stack" aria-label="Registered CLIs">
+                <div className="cosmos-row">
+                  <h2>AI CLI Registry</h2>
+                  <span className="cosmos-badge">{clis.length} detected entries</span>
+                </div>
+                <div className="cosmos-list">
+                  {clis.length === 0 ? <p className="cosmos-muted">No CLI detection data (backend offline).</p> : clis.map((cli) => (
+                    <div key={cli.id} className="cosmos-row cosmos-card">
+                      <div>
+                        <strong>{cli.id}</strong>
+                        <div className="cosmos-muted">{cli.binary} &gt;= {cli.min_version}</div>
+                      </div>
+                      <span className="cosmos-badge">{cli.installed ? 'Installed' : 'Missing'}</span>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </>
+          )}
+        </main>
+
+        {workspace.paletteOpen && (
+          <div className="cosmos-modal-backdrop" role="dialog" aria-modal="true" aria-label="Command palette">
+            <div className="cosmos-modal cosmos-stack">
+              <div className="cosmos-row">
+                <h2>Command palette</h2>
+                <button type="button" className="cosmos-btn-secondary" onClick={() => setWorkspace((s) => togglePalette(s, false))}>Close</button>
               </div>
-            </section>
-          </>
+              <button type="button" className="cosmos-nav-btn" onClick={() => { setMode('workspace'); setWorkspace((s) => togglePalette(s, false)); }}>Go to Workspace</button>
+              <button type="button" className="cosmos-nav-btn" onClick={() => { setMode('settings'); setSection('appearance'); setWorkspace((s) => togglePalette(s, false)); }}>Open Appearance Settings</button>
+              <button type="button" className="cosmos-nav-btn" onClick={() => { setWorkspace((s) => toggleSplit(s)); }}>Toggle split pane</button>
+              <p className="cosmos-muted">Shortcut: Ctrl/Cmd+K. Esc closes.</p>
+            </div>
+          </div>
         )}
-      </main>
-    </div>
+      </div>
+    </AuthGate>
   );
 }

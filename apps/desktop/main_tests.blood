@@ -1,0 +1,30 @@
+namespace cosmos.desktop
+
+test "desktop sidecar config and path merge are deterministic" {
+    let cfg = default_sidecar_config("/tmp/cosmos-state")
+    assert cfg.server_bin == "/usr/bin/cosmos-server"
+    assert cfg.state_root == "/tmp/cosmos-state"
+    assert cfg.host == "127.0.0.1"
+    assert cfg.port == 8420u16
+
+    let merged = merged_login_path(.Some("/opt/homebrew/bin:/usr/local/bin"), "/usr/bin:/bin")
+    assert merged == "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
+    let no_dup = merged_login_path(.Some("/usr/bin"), "/usr/bin:/bin")
+    assert no_dup == "/usr/bin:/bin"
+    let none = merged_login_path(.None, "/usr/bin:/bin")
+    assert none == "/usr/bin:/bin"
+
+    let cmd = build_sidecar_command(cfg, merged)
+    assert cmd.program == "/usr/bin/cosmos-server"
+    assert cmd.env.is_some()
+}
+
+test "desktop restart backoff is exponential and capped" {
+    assert sidecar_restart_backoff_ms(0u32) == .Some(500u64)
+    assert sidecar_restart_backoff_ms(1u32) == .Some(1000u64)
+    assert sidecar_restart_backoff_ms(2u32) == .Some(2000u64)
+    assert sidecar_restart_backoff_ms(4u32) == .Some(8000u64)
+    assert sidecar_restart_backoff_ms(5u32) is .None
+    assert sidecar_exit_is_clean(0)
+    assert !sidecar_exit_is_clean(1)
+}

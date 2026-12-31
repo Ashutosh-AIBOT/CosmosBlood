@@ -1,0 +1,46 @@
+namespace cosmos.browser
+
+test "live probe validates binary path and parses devtools active port file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-browser-probe-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let fake = std.path.join(root, "chromium")
+        std.sys.write_text(fake, "#!/bin/sh\nexit 0\n")?
+
+        let from_env = discover_browser_binary_from_env(.Some(fake.clone()), "/usr/bin:/bin")
+        assert from_env == .Some(fake.clone())
+
+        let bad = discover_browser_binary_from_env(.Some("chromium"), "/usr/bin:/bin")
+        // relative env value is rejected; falls back to PATH lookup (may be .None in test env)
+        let _ = bad
+
+        let port_file = std.path.join(root, "DevToolsActivePort")
+        std.sys.write_text(port_file, "9333\n/devtools/browser/abc-123\n")?
+        let ep = read_devtools_active_port(root)?
+        assert ep.port == 9333u16
+        assert ep.ws_path == "/devtools/browser/abc-123"
+
+        let report = run_live_browser_probe(.Some(root))
+        assert report.devtools_port == .Some(9333u16)
+        assert report.origin_ok
+        assert report.loopback_ok
+    }
+}
+
+test "live probe rejects bad devtools file and disallowed origins" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-browser-probe-bad-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        std.sys.write_text(std.path.join(root, "DevToolsActivePort"), "not-a-port\n/nope\n")?
+        let bad = match (try { read_devtools_active_port(root)? }) {
+            .Ok(_) => false
+            .Err(_) => true
+        }
+        assert bad
+
+        assert !validate_local_browser_origin("https://evil.example/")
+        assert !validate_local_browser_origin("http://169.254.169.254/")
+    }
+}

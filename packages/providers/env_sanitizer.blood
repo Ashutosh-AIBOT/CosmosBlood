@@ -2,15 +2,21 @@ namespace cosmos.providers
 
 /// Env vars stripped before spawning any child CLI or PTY so parent agent state never leaks.
 pub fn is_stripped_parent_env(key: str) -> bool {
-    match key.trim() {
+    let k = key.trim()
+    match k {
         "CLAUDECODE"
         | "CLAUDE_CODE_ENTRYPOINT"
         | "ANTHROPIC_API_KEY"
         | "OPENAI_API_KEY"
         | "GH_TOKEN"
         | "GITHUB_TOKEN"
-        | "COSMOS_AUTH_SECRET" => true
-        _ => false
+        | "COSMOS_AUTH_SECRET"
+        | "COSMOS_DB_URL"
+        | "COSMOS_DB_PASSWORD" => true,
+        _ => {
+            let up = std.text.ascii_upper_str(k)
+            up.contains("SECRET") || up.contains("TOKEN") || up.contains("PASSWORD") || up.ends_with("_KEY")
+        }
     }
 }
 
