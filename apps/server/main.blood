@@ -60,6 +60,8 @@ fn http_response(reply: HttpReply) -> str {
     let reason = if (reply.status == 200u16) { "OK" }
         else if (reply.status == 204u16) { "No Content" }
         else if (reply.status == 400u16) { "Bad Request" }
+        else if (reply.status == 401u16) { "Unauthorized" }
+        else if (reply.status == 403u16) { "Forbidden" }
         else if (reply.status == 404u16) { "Not Found" }
         else if (reply.status == 405u16) { "Method Not Allowed" }
         else { "OK" }
@@ -97,7 +99,7 @@ fn try_serve_static(web_dist: Option<str>, raw_path: str) -> Option<HttpReply> n
     })
 }
 
-fn serve_once(listener: std.os.Fd, web_dist: Option<str>) -> bool needs { std.os.Libc, std.sys.Fs } {
+fn serve_once(listener: std.os.Fd, web_dist: Option<str>, trusted_origins: [str], require_auth: bool) -> bool needs { std.os.Libc, std.sys.Fs } {
     let accepted: Option<std.os.Fd> = try {
         .Some(std.os.accept(listener)?)
     } catch {
@@ -109,13 +111,16 @@ fn serve_once(listener: std.os.Fd, web_dist: Option<str>) -> bool needs { std.os
             let raw = read_stream(client)
             let _handled = match (parse_http_request(raw)) {
                 .Some(req) => {
-                    let reply = if (req.method == "GET") {
-                        match try_serve_static(web_dist, req.path) {
-                            .Some(static_reply) => static_reply,
-                            .None => dispatch_http_request_full(req),
-                        }
-                    } else {
-                        dispatch_http_request_full(req)
+                    let reply = match evaluate_request_guard(req, trusted_origins, require_auth) {
+                        .Some(denied) => denied,
+                        .None => if (req.method == "GET") {
+                            match try_serve_static(web_dist, req.path) {
+                                .Some(static_reply) => static_reply,
+                                .None => dispatch_http_request_full(req),
+                            }
+                        } else {
+                            dispatch_http_request_full(req)
+                        },
                     }
                     let resp = http_response(reply)
                     send_all(client, resp)
@@ -145,6 +150,8 @@ pub fn main() -> u8
     }
     let public_origin = env_or("COSMOS_PUBLIC_ORIGIN", "http://${cfg.host}:${cfg.port}")
     let tls_enabled = public_origin.trim().lower().starts_with("https://")
+    let trusted_origins: Vec<str> = [public_origin.clone()]
+    let require_auth = env_or("COSMOS_REQUIRE_AUTH", "false").trim().lower() == "true"
     if (!is_valid_deploy_config(DeployConfig { public_origin, tls_enabled })) {
         std.sys.Stdio.eprintln("cosmos-server: invalid deploy configuration")
         return 1u8
@@ -225,7 +232,7 @@ pub fn main() -> u8
             } else if (ev.token.raw == LISTENER_TOKEN) {
                 let keep_accepting = !draining && accepts_new_requests(state)
                 while (keep_accepting) {
-                    let did = serve_once(listener, cfg.web_dist_dir)
+                    let did = serve_once(listener, cfg.web_dist_dir, trusted_origins, require_auth)
                     if (!did) { keep_accepting = false }
                 }
             }

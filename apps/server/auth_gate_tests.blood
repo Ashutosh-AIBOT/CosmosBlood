@@ -1,0 +1,78 @@
+namespace cosmos.server
+
+test "phase 2 auth gate enforces cookie, csrf, origin, and honest auth status" {
+    assert extract_cookie_value("theme=dark; cosmos_session=abc123; foo=bar", "cosmos_session") == .Some("abc123")
+    assert extract_cookie_value("theme=dark", "cosmos_session") is .None
+    assert extract_cookie_value("cosmos_session=", "cosmos_session") is .None
+
+    assert is_public_route("GET", "/health")
+    assert is_public_route("GET", "/api/v1/auth/status")
+    assert is_public_route("OPTIONS", "/api/v1/mcp/status")
+    assert !is_public_route("GET", "/api/v1/mcp/status")
+    assert !is_public_route("POST", "/api/v1/settings/sections")
+
+    let trusted = ["https://cosmos.example.com"]
+    let missing_cookie = HttpRequest {
+        method: "GET",
+        raw_target: "/api/v1/mcp/status",
+        path: "/api/v1/mcp/status",
+        query: "",
+        headers: [],
+        body: "",
+    }
+    let denied_401 = evaluate_request_guard(missing_cookie, trusted, true)
+    assert denied_401 is .Some(_)
+    let r401 = denied_401 ?? HttpReply { status: 0u16, content_type: "", body: "" }
+    assert r401.status == 401u16
+
+    let bad_origin = HttpRequest {
+        method: "POST",
+        raw_target: "/api/v1/settings/sections",
+        path: "/api/v1/settings/sections",
+        query: "",
+        headers: [
+            HttpHeader { name: "origin", value: "https://evil.example" },
+            HttpHeader { name: "cookie", value: "cosmos_session=tok1" },
+        ],
+        body: "{}",
+    }
+    let denied_orig = evaluate_request_guard(bad_origin, trusted, true)
+    assert denied_orig is .Some(_)
+    let r403o = denied_orig ?? HttpReply { status: 0u16, content_type: "", body: "" }
+    assert r403o.status == 403u16
+
+    let missing_csrf = HttpRequest {
+        method: "POST",
+        raw_target: "/api/v1/settings/sections",
+        path: "/api/v1/settings/sections",
+        query: "",
+        headers: [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=tok1" },
+        ],
+        body: "{}",
+    }
+    let denied_csrf = evaluate_request_guard(missing_csrf, trusted, true)
+    assert denied_csrf is .Some(_)
+    let r403c = denied_csrf ?? HttpReply { status: 0u16, content_type: "", body: "" }
+    assert r403c.status == 403u16
+
+    let allowed = HttpRequest {
+        method: "POST",
+        raw_target: "/api/v1/settings/sections",
+        path: "/api/v1/settings/sections",
+        query: "",
+        headers: [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=tok1" },
+            HttpHeader { name: "x-cosmos-csrf", value: "csrf1" },
+        ],
+        body: "{}",
+    }
+    assert evaluate_request_guard(allowed, trusted, true) is .None
+
+    let st = auth_status_json(0u64, false)
+    assert st.contains("\"initialized\":false")
+    assert st.contains("\"registration_open\":true")
+    assert st.contains("\"authenticated\":false")
+}

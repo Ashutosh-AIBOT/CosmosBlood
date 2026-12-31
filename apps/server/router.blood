@@ -103,6 +103,13 @@ pub fn dispatch_http_request_full(req: HttpRequest) -> HttpReply {
             body: "{\"status\":\"ok\",\"engine\":\"blood\",\"state\":\"${snap.state}\",\"db_ok\":${snap.db_ok}}",
         }
     }
+    if (p == "/api/v1/auth/status") {
+        return HttpReply {
+            status: 200u16,
+            content_type: "application/json",
+            body: auth_status_json(0u64, false),
+        }
+    }
     if (p == "/api/v1/events") {
         if (!validate_sse_cursor(req)) {
             return HttpReply {

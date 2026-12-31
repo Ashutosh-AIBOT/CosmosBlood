@@ -9,6 +9,7 @@ Package {
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.providers" }
+        Dep { name: "cosmos.security", caps: [.Clock, .Random] }
         Dep { name: "cosmos.ui_core" }
         Dep { name: "cosmos.web" }
     ]
