@@ -2,7 +2,14 @@ Package {
     name: "cosmos.extensions"
     version: "0.1.0"
     src: "."
-    caps: []
+    caps: [.Fs, .Process]
+    test_caps: [.Fs, .Env, .Process]
+    ffi: Ffi {
+        symbols: ["cosmos_extension_host_*"]
+        common: Link {
+            c_sources: ["cosmos_extension_host_shim.c"]
+        }
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
     ]
