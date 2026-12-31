@@ -1,0 +1,78 @@
+namespace cosmos.identity
+
+fn scope_store_node() -> ScopeEntity {
+    ScopeEntity {
+        id: "scope-1",
+        tenant_id: "ten-a",
+        owner_user_id: "u-a",
+        level: .L9,
+        parent_id: .None,
+        path_prefix: "/L1/v1/L8/u-a/L9/p1",
+        kind: .None,
+        title: "Profile P1",
+        card_type: .None,
+        work_domain: .None,
+        created_at_ms: 1000,
+    }
+}
+
+test "scope store create reload persists node across sessions" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-scope-store-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let node = scope_store_node()
+        save_scope_node(root, "scope-1", node)?
+        let loaded = load_scope_node(root, "ten-a", "scope-1")?
+        assert loaded.id == "scope-1"
+        assert loaded.tenant_id == "ten-a"
+        assert loaded.owner_user_id == "u-a"
+        assert loaded.level == .L9
+        assert loaded.title == "Profile P1"
+        assert loaded.created_at_ms == 1000u64
+    }
+}
+
+test "scope store refuses cross-tenant read" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-scope-x-tenant-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let node = scope_store_node()
+        save_scope_node(root, "scope-x", node)?
+        let refused = false
+        let _loaded = load_scope_node(root, "ten-b", "scope-x") catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Forbidden
+                refused = true
+                ScopeEntity { id: "scope-x", tenant_id: "ten-b", owner_user_id: "u-b", level: .L8, parent_id: .None, path_prefix: "/L1/v1/L8/u-b", kind: .None, title: "P1", card_type: .None, work_domain: .None, created_at_ms: 0u64 }
+            }
+        }
+        assert refused
+    }
+}
+
+test "scope store rejects unsafe state_root and scope_id segments" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-scope-bad-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let node = scope_store_node()
+        let bad_root = false
+        let _ = save_scope_node("${root}/../evil", "scope-1", node) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .ValidationFailed
+                bad_root = true
+            }
+        }
+        assert bad_root
+        let bad_scope = false
+        let _ = save_scope_node(root, "../evil", node) catch {
+            cosmos.contracts.AppError { code, .. } => {
+                assert code == .Forbidden
+                bad_scope = true
+            }
+        }
+        assert bad_scope
+    }
+}

@@ -1,0 +1,39 @@
+namespace cosmos.identity
+
+fn purge_entry(from: str, to: str, caches: u64, ts: u64) -> PurgeAuditEntry {
+    PurgeAuditEntry { from_scope_id: from.clone(), to_scope_id: to.clone(), purged_caches: caches, timestamp_ms: ts }
+}
+
+test "purge audit appends reloads and recovers torn tail" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-purge-audit-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let e1 = purge_entry("/L8/u-a", "/L9/u-a/p1", 3, 1000)
+        let e2 = purge_entry("/L9/u-a/p1", "/L10/u-a/acct", 2, 2000)
+        let n1 = append_purge_audit(root, "scope-a", e1)?
+        assert n1 == 1u64
+        let n2 = append_purge_audit(root, "scope-a", e2)?
+        assert n2 == 2u64
+
+        let path = purge_audit_path(root, "scope-a")?
+        let raw = std.sys.Fs.read_text(path)?
+        std.sys.Fs.write(path, std.bytes.of_str("${raw}{\"from_scope_id\":\"/torn\""))?
+
+        let entries = read_purge_audit(root, "scope-a")?
+        assert entries.len() == 2
+        assert entries[0].to_scope_id == "/L9/u-a/p1"
+        assert entries[1].purged_caches == 2u64
+
+        let e3 = purge_entry("/L10/u-a/acct", "/L12/u-a/card", 1, 3000)
+        let n3 = append_purge_audit(root, "scope-a", e3)?
+        assert n3 == 3u64
+    }
+}
+
+test "purge audit entry excludes sensitive tokens and secrets" {
+    let safe = purge_entry("/L8/u-a", "/L9/u-a/p1", 3, 1000)
+    assert purge_audit_entry_safe(safe)
+    let leaky = purge_entry("sk-live-secret-key", "/L9/u-a/p1", 3, 1000)
+    assert !purge_audit_entry_safe(leaky)
+}
