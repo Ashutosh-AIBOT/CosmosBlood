@@ -3,6 +3,13 @@ Package {
     src: "."
     caps: [.Clock, .Fs, .Net, .Random]
     test_caps: [.Env, .Scheduler]
+    ffi: Ffi {
+        symbols: ["cosmos_pg_*"]
+        common: Link {
+            c_sources: ["cosmos_pg_shim.c"]
+            libs: ["pq"]
+        }
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock] }

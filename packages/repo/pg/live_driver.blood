@@ -1,7 +1,26 @@
 namespace cosmos.repo.pg
 
+extern service PgNative {
+    fn connect(dsn: [u8]) -> u64 = "cosmos_pg_connect"
+    fn finish(handle: u64) -> i32 = "cosmos_pg_finish"
+    fn status(handle: u64) -> i32 = "cosmos_pg_status"
+    fn exec(handle: u64, sql: [u8]) -> i32 = "cosmos_pg_exec"
+    fn ping_i64(handle: u64) -> i64 = "cosmos_pg_ping_i64"
+    fn kv_upsert(handle: u64, tenant: [u8], key: [u8], val: [u8], updated_at_ms: i64) -> i32 = "cosmos_pg_kv_upsert"
+    fn kv_get(handle: u64, tenant: [u8], key: [u8], mut out: [u8]) -> i64 = "cosmos_pg_kv_get"
+}
+
+@derive(Copy)
+pub struct LivePgDb {
+    pub handle: u64
+}
+
+fn pg_driver_err(ctx: str) -> cosmos.repo.RepoError {
+    cosmos.repo.RepoError.Driver { detail: ctx.clone() }
+}
+
 pub fn live_driver_status() -> str {
-    "planned: libpq FFI shim required (cosmos_pg_*), parameterized exec only"
+    "live: libpq FFI shim (cosmos_pg_*) with parameterized exec only"
 }
 
 pub fn libpq_candidate_paths() -> Vec<str> {
@@ -9,5 +28,96 @@ pub fn libpq_candidate_paths() -> Vec<str> {
 }
 
 pub fn supports_live_driver_binding() -> bool {
-    false
+    true
+}
+
+fn safe_pg_target(cfg: PgConfig) -> str {
+    let raw = cfg.url.expose().to_owned()
+    let dsn = parse_and_validate_dsn(raw) catch { _ => {
+        return "invalid-dsn"
+    } }
+    "${dsn.host}:${dsn.port}/${dsn.database}"
+}
+
+pub fn open_live_pg(cfg: PgConfig) -> LivePgDb
+    needs { PgNative } fails { cosmos.repo.RepoError }
+{
+    // Validates DSN, enforces TLS on non-loopback for SslMode.Disable, rejects IPv6.
+    let _parsed = validate_pg_config(cfg)?
+    let raw = cfg.url.expose().to_owned()
+    let bytes = std.bytes.of_str(raw)
+    let handle = PgNative.connect(bytes.view_of())
+    if (handle == 0u64) {
+        // Never leak DSN/password in errors.
+        let target = safe_pg_target(cfg)
+        fail cosmos.repo.RepoError.Driver { detail: "PQconnectdb failed (${target})" }
+    }
+    let db = LivePgDb { handle }
+    let q = std.bytes.of_str("SELECT 1;")
+    let rc = PgNative.exec(handle, q.view_of())
+    if (rc != 0i32) {
+        let _ = PgNative.finish(handle)
+        fail pg_driver_err("postgres initial probe failed")
+    }
+    // Ensure KV table exists for scoped KV ops (parameterized upsert/get target).
+    let init = "CREATE TABLE IF NOT EXISTS cosmos_kv (tenant_id TEXT NOT NULL, k TEXT NOT NULL, v TEXT NOT NULL, updated_at_ms BIGINT NOT NULL, PRIMARY KEY (tenant_id, k));"
+    let init_b = std.bytes.of_str(init)
+    let rc2 = PgNative.exec(handle, init_b.view_of())
+    if (rc2 != 0i32) {
+        let _ = PgNative.finish(handle)
+        fail pg_driver_err("postgres schema bootstrap failed")
+    }
+    db
+}
+
+pub fn ping_live_pg(db: LivePgDb) -> bool needs { PgNative } {
+    if (db.handle == 0u64) { return false }
+    PgNative.ping_i64(db.handle) == 1i64
+}
+
+pub fn close_live_pg(db: LivePgDb) -> bool needs { PgNative } {
+    if (db.handle == 0u64) { return true }
+    PgNative.finish(db.handle) == 0i32
+}
+
+fn scoped_tenant_pg(auth: cosmos.repo.AuthContext, target_tenant_id: str) -> str
+    fails { cosmos.repo.RepoError }
+{
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    auth.tenant_id.clone()
+}
+
+pub fn kv_put_scoped_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    key: str,
+    value: str,
+    updated_at_ms: i64,
+) -> () needs { PgNative } fails { cosmos.repo.RepoError } {
+    let tenant = scoped_tenant_pg(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(key)
+    let v_b = std.bytes.of_str(value)
+    let rc = PgNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), v_b.view_of(), updated_at_ms)
+    if (rc != 0i32) { fail pg_driver_err("postgres kv_upsert failed (rc=${rc})") }
+}
+
+pub fn kv_get_scoped_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    key: str,
+) -> Option<str> needs { PgNative } fails { cosmos.repo.RepoError } {
+    let tenant = scoped_tenant_pg(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(key)
+    let buf = [0u8; 65536]
+    let got = PgNative.kv_get(db.handle, t_b.view_of(), k_b.view_of(), mut buf)
+    if (got == -4i64) { return .None }
+    if (got < 0i64) { fail pg_driver_err("postgres kv_get failed (code=${got})") }
+    let n = got.to_u64()
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(buf[i]) }
+    .Some(std.text.from_utf8_lossy(out.view_of()))
 }
