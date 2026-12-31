@@ -1,0 +1,149 @@
+namespace cosmos.providers
+
+pub const TRANSIENT_RETRIES: u32 = 4
+pub const RECOVERIES: u32 = 3
+pub const TURN_RETRY_ROUNDS: u32 = 4
+pub const RESPONSES_PER_REFUND: u32 = 8
+pub const LONGEST_ADVISED_WAIT_MS: u64 = 90000u64
+
+/// Deterministic action emitted by `decide_failover`.
+@derive(Eq, Show, std.Json)
+pub enum FailoverAction {
+    RetrySame { wait_ms: u64 },
+    RecoverStream { wait_ms: u64, scale_output_factor: u32 },
+    CompactThenRetry,
+    FailoverAccountOrModel { reason: FailureKind, min_context_tokens: Option<u64> },
+    Abort { reason: FailureKind },
+}
+
+/// Bounded retry state for a single turn.
+@derive(Eq, Show, std.Json)
+pub struct RetryBudget {
+    pub transient_used: u32 = 0
+    pub recoveries_used: u32 = 0
+    pub turn_rounds_left: u32 = TURN_RETRY_ROUNDS
+    pub healthy_responses: u32 = 0
+    pub current_context_tokens: u64 = 0u64
+    pub rng_state: u64 = 88172645463325252u64
+}
+
+pub fn new_retry_budget(current_context_tokens: u64) -> RetryBudget {
+    RetryBudget {
+        transient_used: 0,
+        recoveries_used: 0,
+        turn_rounds_left: TURN_RETRY_ROUNDS,
+        healthy_responses: 0,
+        current_context_tokens: current_context_tokens,
+        rng_state: 88172645463325252u64,
+    }
+}
+
+/// Compute bounded deterministic jitter in `[0, max_jitter_ms]` without overflowing.
+fn jitter_offset(mut budget: RetryBudget, max_jitter_ms: u64) -> u64 {
+    if (max_jitter_ms == 0u64) {
+        return 0u64
+    }
+    let next = (budget.rng_state ^ (budget.rng_state >> 12)) % 4294967291u64
+    let mixed = (next * 48271u64) % 4294967291u64
+    budget.rng_state = if (mixed == 0u64) { 1u64 } else { mixed }
+    budget.rng_state % (max_jitter_ms + 1u64)
+}
+
+/// Record a healthy model response, refunding +1 turn round every 8 successes (clamped).
+pub fn record_response_success(mut budget: RetryBudget) {
+    budget.transient_used = 0
+    budget.healthy_responses = budget.healthy_responses + 1
+    if (budget.healthy_responses >= RESPONSES_PER_REFUND) {
+        budget.healthy_responses = 0
+        if (budget.turn_rounds_left < TURN_RETRY_ROUNDS) {
+            budget.turn_rounds_left = budget.turn_rounds_left + 1
+        }
+    }
+}
+
+/// Exponential backoff wait: 2s, 4s, 8s, 16s plus deterministic jitter up to 20%.
+fn transient_wait_ms(mut budget: RetryBudget, attempt: u32) -> u64 {
+    let base: u64 = if (attempt == 0) {
+        2000u64
+    } else if (attempt == 1) {
+        4000u64
+    } else if (attempt == 2) {
+        8000u64
+    } else {
+        16000u64
+    }
+    let max_j = base / 5u64
+    base + jitter_offset(mut budget, max_j)
+}
+
+/// Decide the next action for a classified failure against `budget`.
+pub fn decide_failover(
+    mut budget: RetryBudget,
+    failure: ClassifiedFailure,
+    is_loopback: bool
+) -> FailoverAction {
+    match failure.kind {
+        .Auth => return .FailoverAccountOrModel { reason: .Auth, min_context_tokens: .None },
+        .Quota => return .FailoverAccountOrModel { reason: .Quota, min_context_tokens: .None },
+        .ModelUnavailable => return .FailoverAccountOrModel { reason: .ModelUnavailable, min_context_tokens: .None },
+        .UnsupportedInput => return .FailoverAccountOrModel { reason: .UnsupportedInput, min_context_tokens: .None },
+        .Blocked => return .Abort { reason: .Blocked },
+        .InvalidRequest => return .Abort { reason: .InvalidRequest },
+        .ContextOverflow => {
+            if (budget.turn_rounds_left > 0) {
+                budget.turn_rounds_left = budget.turn_rounds_left - 1
+                return .CompactThenRetry
+            }
+            return .FailoverAccountOrModel {
+                reason: .ContextOverflow,
+                min_context_tokens: .Some(budget.current_context_tokens + 1u64),
+            }
+        },
+        .RateLimited => {
+            match failure.retry_after_ms {
+                .Some(ra) => {
+                    if (ra > LONGEST_ADVISED_WAIT_MS) {
+                        return .FailoverAccountOrModel { reason: .RateLimited, min_context_tokens: .None }
+                    }
+                    // Obey Retry-After (+1s buffer) without burning turn_rounds_left.
+                    return .RetrySame { wait_ms: ra + 1000u64 }
+                },
+                .None => {},
+            }
+            if (budget.transient_used < TRANSIENT_RETRIES) {
+                let w = transient_wait_ms(mut budget, budget.transient_used)
+                budget.transient_used = budget.transient_used + 1
+                return .RetrySame { wait_ms: w }
+            }
+            return .FailoverAccountOrModel { reason: .RateLimited, min_context_tokens: .None }
+        },
+        .Incomplete => {
+            if (budget.recoveries_used < RECOVERIES) {
+                let step = budget.recoveries_used
+                budget.recoveries_used = budget.recoveries_used + 1
+                let wait = if (step == 0) { 250u64 } else if (step == 1) { 500u64 } else { 1000u64 }
+                let scale = if (step == 0) { 2u32 } else { 4u32 }
+                return .RecoverStream { wait_ms: wait, scale_output_factor: scale }
+            }
+            return .FailoverAccountOrModel { reason: .Incomplete, min_context_tokens: .None }
+        },
+        .EmptyReply => {
+            if (budget.recoveries_used < RECOVERIES) {
+                let step = budget.recoveries_used
+                budget.recoveries_used = budget.recoveries_used + 1
+                let wait = if (step == 0) { 250u64 } else if (step == 1) { 500u64 } else { 1000u64 }
+                return .RecoverStream { wait_ms: wait, scale_output_factor: 2u32 }
+            }
+            return .FailoverAccountOrModel { reason: .EmptyReply, min_context_tokens: .None }
+        },
+        _ => {
+            let max_tries = if (is_loopback) { 1u32 } else { TRANSIENT_RETRIES }
+            if (budget.transient_used < max_tries && budget.turn_rounds_left > 0) {
+                let w = transient_wait_ms(mut budget, budget.transient_used)
+                budget.transient_used = budget.transient_used + 1
+                return .RetrySame { wait_ms: w }
+            }
+            return .FailoverAccountOrModel { reason: failure.kind, min_context_tokens: .None }
+        },
+    }
+}

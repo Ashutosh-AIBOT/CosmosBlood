@@ -1,0 +1,104 @@
+namespace cosmos.providers
+
+/// Cooldown record for one tripped `(provider, account_id)` breaker key.
+@derive(Eq, Show, std.Json)
+pub struct BreakerEntry {
+    pub key: str
+    pub tripped_until_ms: u64
+    pub reason: FailureKind
+}
+
+/// Shared failover cooldown breaker keyed by `<cli>|<account_id>`.
+/// Uses explicit `now_ms` parameters for deterministic zero-sleep testing.
+pub struct FailoverBreaker {
+    pub entries: Vec<BreakerEntry> = []
+}
+
+pub fn new_failover_breaker() -> FailoverBreaker {
+    FailoverBreaker { entries: [] }
+}
+
+pub fn FailoverBreaker.allow(b: FailoverBreaker, key: str, now_ms: u64) -> bool {
+    for i in 0..b.entries.len() {
+        if (b.entries[i].key == key) {
+            return now_ms >= b.entries[i].tripped_until_ms
+        }
+    }
+    true
+}
+
+pub fn FailoverBreaker.trip(mut b: FailoverBreaker, key: str, now_ms: u64, cooldown_ms: u64, reason: FailureKind) {
+    let until = now_ms + cooldown_ms
+    for i in 0..b.entries.len() {
+        if (b.entries[i].key == key) {
+            b.entries[i] = BreakerEntry { key: key.clone(), tripped_until_ms: until, reason: reason }
+            return
+        }
+    }
+    b.entries.push(BreakerEntry { key: key.clone(), tripped_until_ms: until, reason: reason })
+}
+
+pub fn FailoverBreaker.reset(mut b: FailoverBreaker, key: str) {
+    let kept: Vec<BreakerEntry> = []
+    for i in 0..b.entries.len() {
+        if (b.entries[i].key != key) {
+            kept.push(b.entries[i].clone())
+        }
+    }
+    b.entries = kept
+}
+
+/// Decision returned by `TokenRateLimiter.take`.
+@derive(Copy, Eq, Show, std.Json)
+pub struct RateDecision {
+    pub allowed: bool
+    pub wait_ms: u64
+}
+
+/// Token-bucket rate limiter driven by explicit `now_ms` (zero sleep).
+@derive(Eq, Show, std.Json)
+pub struct TokenRateLimiter {
+    pub capacity: u64
+    pub tokens: u64
+    pub refill_per_sec: u64
+    pub last_refill_ms: u64
+}
+
+pub fn new_token_rate_limiter(capacity: u64, refill_per_sec: u64, now_ms: u64) -> TokenRateLimiter {
+    TokenRateLimiter {
+        capacity: capacity,
+        tokens: capacity,
+        refill_per_sec: refill_per_sec,
+        last_refill_ms: now_ms,
+    }
+}
+
+pub fn TokenRateLimiter.refill(mut l: TokenRateLimiter, now_ms: u64) {
+    if (now_ms <= l.last_refill_ms) {
+        return
+    }
+    let elapsed_ms = now_ms - l.last_refill_ms
+    let whole_sec = elapsed_ms / 1000u64
+    if (whole_sec == 0u64) {
+        return
+    }
+    let added = whole_sec * l.refill_per_sec
+    let next = l.tokens + added
+    l.tokens = if (next > l.capacity) { l.capacity } else { next }
+    l.last_refill_ms = l.last_refill_ms + whole_sec * 1000u64
+}
+
+pub fn TokenRateLimiter.take(mut l: TokenRateLimiter, cost: u64, now_ms: u64) -> RateDecision {
+    l.refill(now_ms)
+    if (l.tokens >= cost) {
+        l.tokens = l.tokens - cost
+        return RateDecision { allowed: true, wait_ms: 0u64 }
+    }
+    let deficit = cost - l.tokens
+    let secs = if (l.refill_per_sec == 0u64) {
+        60u64
+    } else {
+        (deficit + l.refill_per_sec - 1u64) / l.refill_per_sec
+    }
+    RateDecision { allowed: false, wait_ms: secs * 1000u64 }
+}
