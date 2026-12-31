@@ -1,0 +1,99 @@
+namespace cosmos.mcp
+
+test "progressive catalog gates cold tools rejects unions and truncates previews" {
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+
+    let bad = cosmos.mcp.catalog.ToolSpec {
+        name: "bad_tool",
+        category: "test",
+        description: "has union",
+        input_schema_json: "{\"anyOf\":[{\"type\":\"string\"}]}",
+        hot: false,
+    }
+    assert !cat.register_tool(bad)
+
+    let hot = cosmos.mcp.catalog.ToolSpec {
+        name: "discover_tools",
+        category: "core",
+        description: "Discover MCP tools progressively",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    }
+    assert cat.register_tool(hot)
+
+    let long_desc = "Scraper controller runs scheduled portal jobs with strict SSRF protection, 10-minute rollout windows, dual-axis timelines, evidence caching, and isolated credentials across every tenant scope so large workflows remain predictable and auditable forever."
+    let cold = cosmos.mcp.catalog.ToolSpec {
+        name: "scraper_rollout",
+        category: "scraper",
+        description: long_desc,
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    }
+    assert cat.register_tool(cold)
+
+    assert cat.can_invoke("s1", "discover_tools")
+    assert !cat.can_invoke("s1", "scraper_rollout")
+
+    let res_peek = cat.discover_tools("s1", cosmos.mcp.catalog.DiscoverToolsInput {
+        query: .Some("scraper"),
+        category: .None,
+        offset: 0u64,
+        limit: 20u64,
+        load: false,
+    })
+    assert res_peek.total_matching == 1u64
+    assert res_peek.entries[0].preview.len() <= 240u64
+    assert res_peek.entries[0].input_schema_json is .None
+    assert !cat.can_invoke("s1", "scraper_rollout")
+
+    let res_load = cat.discover_tools("s1", cosmos.mcp.catalog.DiscoverToolsInput {
+        query: .Some("scraper"),
+        category: .None,
+        offset: 0u64,
+        limit: 50u64,
+        load: true,
+    })
+    assert res_load.entries[0].input_schema_json.is_some()
+    assert cat.can_invoke("s1", "scraper_rollout")
+
+    cat.purge_session("s1")
+    assert !cat.can_invoke("s1", "scraper_rollout")
+}
+
+test "approval queue blocks agent sender protected always and stale revision" {
+    let q = cosmos.mcp.approval.new_approval_queue()
+    let item = q.enqueue("a1", "t1", "s1", "th1", "write_file", "/home/u/.config/auth.json", 100u64)
+    assert item.protected
+    assert q.pending_count("s1") == 1u64
+
+    assert q.decide(.AgentSubprocess, "a1", .AllowOnce, 1u64) == .AgentSenderBlocked
+    assert q.decide(.HumanUi, "a1", .AllowAlways, 1u64) == .ProtectedAlwaysForbidden
+    assert q.decide(.HumanUi, "a1", .AllowOnce, 9u64) == .StaleRevision
+    assert q.decide(.HumanUi, "a1", .AllowOnce, 1u64) == .Applied
+    assert q.decide(.HumanUi, "a1", .Deny, 2u64) == .AlreadyResolved
+    assert q.pending_count("s1") == 0u64
+
+    assert !cosmos.mcp.approval.token_allows_tool(true, true)
+    assert cosmos.mcp.approval.token_allows_tool(true, false)
+    assert cosmos.mcp.approval.token_allows_tool(false, true)
+}
+
+test "approval modes inherit parent review lock and guard protected targets" {
+    let store = new_approval_mode_store()
+    store.upsert("parent", .None, .Review)
+    store.upsert("child", .Some("parent"), .Auto)
+
+    let eff = store.effective("child")
+    assert eff.mode == .Review
+    assert eff.inherited
+    assert eff.source_thread_id == "parent"
+
+    assert store.set_mode(false, "child", .Yolo, 1u64) == .AgentSenderBlocked
+    assert store.set_mode(true, "child", .Yolo, 1u64) == .ParentReviewLocked
+    assert store.set_mode(true, "parent", .Yolo, 99u64) == .StaleRevision
+    assert store.set_mode(true, "parent", .Yolo, 1u64) == .Updated
+    assert store.set_mode(true, "child", .Yolo, 1u64) == .Updated
+
+    assert !requires_human_prompt(.Yolo, "/tmp/safe-output.txt")
+    assert requires_human_prompt(.Yolo, "/etc/cosmos/master.key")
+}

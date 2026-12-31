@@ -1,0 +1,148 @@
+namespace cosmos.mcp.approval
+
+/// Decision actions submitted by a human UI operator for a queued MCP approval.
+@derive(Copy, Eq, Show, std.Json)
+pub enum ApprovalAction {
+    AllowOnce,
+    AllowAlways,
+    Deny,
+}
+
+/// Resolution status returned by `ApprovalQueue.decide`.
+@derive(Copy, Eq, Show, std.Json)
+pub enum DecideStatus {
+    Applied,
+    NotFound,
+    StaleRevision,
+    AlreadyResolved,
+    AgentSenderBlocked,
+    ProtectedAlwaysForbidden,
+}
+
+/// Request origin classification used by sender provenance checks.
+@derive(Copy, Eq, Show, std.Json)
+pub enum RequestOrigin {
+    HumanUi,
+    VerifiedGateway,
+    AgentSubprocess,
+    UnknownSender,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ApprovalRequestItem {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub thread_id: str
+    pub tool_name: str
+    pub target_summary: str
+    pub protected: bool
+    pub revision: u64 = 1u64
+    pub status: str = "pending"
+    pub created_at_ms: u64 = 0u64
+}
+
+/// Immutable protected-target floor: credential/config targets always require human prompt.
+pub fn is_protected_target(target_path: str) -> bool {
+    let p = target_path.trim().lower()
+    if (p.len() == 0u64) { return false }
+    p.contains("auth.json")
+        || p.contains("master.key")
+        || p.contains("mcp-tokens")
+        || p.contains("provider-connections")
+        || p.contains("cosmos.toml")
+        || p.contains(".credentials.json")
+        || p.contains("cosmos_mcp_token")
+        || p.contains("vault")
+}
+
+/// Return true if origin is authorized to decide approvals or change approval modes.
+pub fn origin_is_human_verified(origin: RequestOrigin) -> bool {
+    origin == .HumanUi || origin == .VerifiedGateway
+}
+
+/// Check whether a scoped MCP token (`use` vs `view`) may execute a tool.
+pub fn token_allows_tool(read_only_view: bool, tool_is_mutating: bool) -> bool {
+    if (read_only_view && tool_is_mutating) {
+        return false
+    }
+    true
+}
+
+pub struct ApprovalQueue {
+    pub items: Vec<ApprovalRequestItem> = []
+}
+
+pub fn new_approval_queue() -> ApprovalQueue {
+    ApprovalQueue { items: [] }
+}
+
+pub fn ApprovalQueue.enqueue(
+    mut q: ApprovalQueue,
+    id: str,
+    tenant_id: str,
+    scope_id: str,
+    thread_id: str,
+    tool_name: str,
+    target_summary: str,
+    created_at_ms: u64
+) -> ApprovalRequestItem {
+    let item = ApprovalRequestItem {
+        id: id.clone(),
+        tenant_id: tenant_id.clone(),
+        scope_id: scope_id.clone(),
+        thread_id: thread_id.clone(),
+        tool_name: tool_name.clone(),
+        target_summary: target_summary.clone(),
+        protected: is_protected_target(target_summary),
+        revision: 1u64,
+        status: "pending",
+        created_at_ms: created_at_ms,
+    }
+    q.items.push(item.clone())
+    item
+}
+
+pub fn ApprovalQueue.pending_count(q: ApprovalQueue, scope_id: str) -> u64 {
+    let n: u64 = 0u64
+    for i in 0..q.items.len() {
+        if (q.items[i].scope_id == scope_id && q.items[i].status == "pending") {
+            n = n + 1u64
+        }
+    }
+    n
+}
+
+pub fn ApprovalQueue.decide(
+    mut q: ApprovalQueue,
+    origin: RequestOrigin,
+    id: str,
+    action: ApprovalAction,
+    expected_revision: u64
+) -> DecideStatus {
+    if (!origin_is_human_verified(origin)) {
+        return .AgentSenderBlocked
+    }
+    for i in 0..q.items.len() {
+        if (q.items[i].id == id) {
+            if (q.items[i].status != "pending") {
+                return .AlreadyResolved
+            }
+            if (q.items[i].revision != expected_revision) {
+                return .StaleRevision
+            }
+            if (q.items[i].protected && action == .AllowAlways) {
+                return .ProtectedAlwaysForbidden
+            }
+            let next_status = match action {
+                .AllowOnce => "approved",
+                .AllowAlways => "approved",
+                .Deny => "denied",
+            }
+            q.items[i].status = next_status
+            q.items[i].revision = q.items[i].revision + 1u64
+            return .Applied
+        }
+    }
+    .NotFound
+}
