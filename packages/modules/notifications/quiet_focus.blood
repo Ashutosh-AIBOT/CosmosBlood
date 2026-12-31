@@ -1,0 +1,37 @@
+namespace cosmos.modules.notifications
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum AlertUrgency {
+    Low,
+    Normal,
+    Critical,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct QuietWindow {
+    pub enabled: bool = false
+    pub start_hour: u8 = 22u8
+    pub end_hour: u8 = 7u8
+}
+
+/// Return true if `hour` (0..23) falls inside a quiet window (handles overnight wrap).
+pub fn is_quiet_hour(win: QuietWindow, hour: u8) -> bool {
+    if (!win.enabled) { return false }
+    if (win.start_hour == win.end_hour) { return true }
+    if (win.start_hour < win.end_hour) {
+        return hour >= win.start_hour && hour < win.end_hour
+    }
+    hour >= win.start_hour || hour < win.end_hour
+}
+
+/// Decide whether to emit an OS/push notification given quiet hours and active focus.
+pub fn should_deliver_alert(
+    win: QuietWindow,
+    hour: u8,
+    device_focused: bool,
+    urgency: AlertUrgency
+) -> bool {
+    if (urgency == .Critical) { return true }
+    if (device_focused && urgency == .Normal) { return false }
+    !is_quiet_hour(win, hour)
+}

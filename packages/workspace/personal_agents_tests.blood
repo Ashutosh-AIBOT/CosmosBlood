@@ -1,0 +1,10 @@
+namespace cosmos.workspace
+
+test "git panel validates safe branch names and init preflight" {
+    assert is_safe_branch_name("feat/001-core")
+    assert !is_safe_branch_name("-bad")
+    assert !is_safe_branch_name("main;rm -rf /")
+    assert !is_safe_branch_name("a..b")
+    let c = PersonalAgentCard { id: "a1", name: "Helper", default_branch: "main", git_initialized: false }
+    assert can_initialize_git(c)
+}

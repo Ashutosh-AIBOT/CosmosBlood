@@ -1,0 +1,27 @@
+namespace cosmos.voice
+
+pub const MAX_RELAY_CHUNK_BYTES: u64 = 65536u64
+pub const RELAY_PAIRING_TTL_MS: u64 = 600000u64
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceRelaySession {
+    pub session_id: str
+    pub paired_at_ms: u64
+    pub expires_at_ms: u64
+    pub muted: bool = false
+    pub active: bool = true
+}
+
+pub fn new_voice_relay_session(session_id: str, now_ms: u64) -> VoiceRelaySession {
+    VoiceRelaySession {
+        session_id: session_id.clone(),
+        paired_at_ms: now_ms,
+        expires_at_ms: now_ms + RELAY_PAIRING_TTL_MS,
+        muted: false,
+        active: true,
+    }
+}
+
+pub fn relay_can_accept_chunk(s: VoiceRelaySession, now_ms: u64, chunk_bytes: u64) -> bool {
+    s.active && !s.muted && now_ms < s.expires_at_ms && chunk_bytes > 0u64 && chunk_bytes <= MAX_RELAY_CHUNK_BYTES
+}

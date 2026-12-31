@@ -1,0 +1,41 @@
+namespace cosmos.modules.connectors
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum ConnectorKind {
+    Slack,
+    GoogleGmail,
+    GoogleCalendar,
+    GoogleDrive,
+    GoogleDocs,
+    GoogleSheets,
+    GoogleContacts,
+    WhatsApp,
+    GitHub,
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ConnectorPermission {
+    pub kind: ConnectorKind
+    pub connected: bool = false
+    pub read_enabled: bool = false
+    pub write_enabled: bool = false
+}
+
+pub fn all_connector_kinds() -> Vec<ConnectorKind> {
+    [
+        .Slack,
+        .GoogleGmail,
+        .GoogleCalendar,
+        .GoogleDrive,
+        .GoogleDocs,
+        .GoogleSheets,
+        .GoogleContacts,
+        .WhatsApp,
+        .GitHub,
+    ]
+}
+
+/// Enforce write permission only when connector is connected and read is enabled.
+pub fn connector_can_write(p: ConnectorPermission) -> bool {
+    p.connected && p.read_enabled && p.write_enabled
+}

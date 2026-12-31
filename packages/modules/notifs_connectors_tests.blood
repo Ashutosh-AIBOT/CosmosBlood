@@ -1,0 +1,23 @@
+namespace cosmos.modules
+
+test "quiet hours handle overnight wraparound and critical bypass" {
+    let win = cosmos.modules.notifications.QuietWindow { enabled: true, start_hour: 22u8, end_hour: 7u8 }
+    assert cosmos.modules.notifications.is_quiet_hour(win.clone(), 23u8)
+    assert cosmos.modules.notifications.is_quiet_hour(win.clone(), 3u8)
+    assert !cosmos.modules.notifications.is_quiet_hour(win.clone(), 12u8)
+    assert !cosmos.modules.notifications.should_deliver_alert(win.clone(), 23u8, false, .Normal)
+    assert cosmos.modules.notifications.should_deliver_alert(win.clone(), 23u8, true, .Critical)
+    assert !cosmos.modules.notifications.should_deliver_alert(win, 12u8, true, .Normal)
+}
+
+test "connector matrix covers all 9 services including google 6-service matrix" {
+    assert cosmos.modules.connectors.all_connector_kinds().len() == 9u64
+    let ok = cosmos.modules.connectors.ConnectorPermission {
+        kind: .GitHub, connected: true, read_enabled: true, write_enabled: true,
+    }
+    assert cosmos.modules.connectors.connector_can_write(ok)
+    let bad = cosmos.modules.connectors.ConnectorPermission {
+        kind: .GoogleGmail, connected: true, read_enabled: false, write_enabled: true,
+    }
+    assert !cosmos.modules.connectors.connector_can_write(bad)
+}
