@@ -1,0 +1,23 @@
+namespace cosmos.agent_frontend_blood
+
+/// Page — Frontend page route definition.
+@derive(Eq, Show, std.Json)
+pub struct Page {
+    pub path: str
+    pub component: str
+    pub title: str
+    pub is_auth_required: bool
+}
+
+pub fn page() -> Page {
+    Page {
+        path: "/".clone(),
+        component: "HomePage".clone(),
+        title: "Home".clone(),
+        is_auth_required: false,
+    }
+}
+
+pub fn page_description() -> str {
+    "Page: Frontend page route definition."
+}

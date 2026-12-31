@@ -1,0 +1,70 @@
+namespace cosmos.agent_frontend_blood
+
+test "app_component has correct defaults" {
+    let a = app_component()
+    assert a.id == "root-app"
+    assert a.component_name == "App"
+    assert a.children.len() == 0u64
+    assert a.is_mounted == false
+    assert a.props.len() == 0u64
+    assert app_component_description() == "App component: Root React application component."
+}
+
+test "api_client has correct defaults" {
+    let c = api_client()
+    assert c.base_url == "http://localhost:8080/api"
+    assert c.timeout_ms == 30000u64
+    assert c.headers.len() == 0u64
+    assert c.retries == 3u64
+    assert api_client_description() == "API client: HTTP API client configuration with base URL and timeout."
+}
+
+test "theme has correct defaults" {
+    let t = theme()
+    assert t.id == "agent-default"
+    assert t.name == "Agent Default"
+    assert t.colors.len() == 1u64
+    assert t.fonts.len() == 1u64
+    assert t.is_dark == false
+    assert theme_description() == "Theme: Frontend theme configuration with colors and fonts."
+}
+
+test "store has correct defaults" {
+    let s = store()
+    assert s.name == "app-store"
+    assert s.state.len() == 0u64
+    assert s.persisted == false
+    assert store_description() == "Store: Frontend state store with persistence option."
+}
+
+test "hook has correct defaults" {
+    let h = hook()
+    assert h.name == "useState"
+    assert h.dependencies.len() == 0u64
+    assert h.is_effect == false
+    assert hook_description() == "Hooks: React hooks configuration with dependencies and effect flag."
+}
+
+test "page has correct defaults" {
+    let p = page()
+    assert p.path == "/"
+    assert p.component == "HomePage"
+    assert p.title == "Home"
+    assert p.is_auth_required == false
+    assert page_description() == "Page: Frontend page route definition."
+}
+
+test "component has correct defaults" {
+    let c = component()
+    assert c.id == "btn-primary"
+    assert c.name == "PrimaryButton"
+    assert c.props.len() == 1u64
+    assert c.is_exported == true
+    assert component_description() == "Component: Reusable UI component definition."
+}
+
+test "agent_frontend_registry has correct defaults" {
+    let r = agent_frontend_registry()
+    assert r.total_components == 7u64
+    assert agent_frontend_registry_description() == "Agent frontend registry: All frontend components combined."
+}

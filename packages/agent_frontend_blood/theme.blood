@@ -1,0 +1,25 @@
+namespace cosmos.agent_frontend_blood
+
+/// Theme — Frontend theme configuration.
+@derive(Eq, Show, std.Json)
+pub struct Theme {
+    pub id: str
+    pub name: str
+    pub colors: Vec<(str, str)>
+    pub fonts: Vec<(str, str)>
+    pub is_dark: bool
+}
+
+pub fn theme() -> Theme {
+    Theme {
+        id: "agent-default".clone(),
+        name: "Agent Default".clone(),
+        colors: [("primary".clone(), "#3b82f6".clone())],
+        fonts: [("body".clone(), "Inter".clone())],
+        is_dark: false,
+    }
+}
+
+pub fn theme_description() -> str {
+    "Theme: Frontend theme configuration with colors and fonts."
+}
