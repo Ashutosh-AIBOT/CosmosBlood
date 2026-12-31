@@ -3,12 +3,30 @@ namespace cosmos.server
 fn open_boot_db(cfg: ServerBindConfig) -> Option<cosmos.repo.sqlite.LiveSqliteDb>
     needs { std.sys.Fs, cosmos.repo.sqlite.SqliteNative, ServerNative }
 {
-    let _ = try { ensure_server_dirs(cfg.clone())?; true } catch { _ => false }
+    let _ = try { ensure_server_dirs(cfg.clone())?; true } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => false
+    }
     let db_path = db_path_for(cfg)
-    let opened: Option<cosmos.repo.sqlite.LiveSqliteDb> = try { .Some(cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path: db_path.clone() })?) } catch { _ => .None }
+    let opened: Option<cosmos.repo.sqlite.LiveSqliteDb> = try { .Some(cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path: db_path.clone() })?) } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => .None
+    }
     match (opened) {
         .Some(db) => {
-            let _m = try { cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?; true } catch { _ => false }
+            let _m = try { cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?; true } catch {
+                cosmos.repo.RepoError.NotFound { .. }
+                | cosmos.repo.RepoError.Forbidden { .. }
+                | cosmos.repo.RepoError.Conflict { .. }
+                | cosmos.repo.RepoError.ConstraintViolation { .. }
+                | cosmos.repo.RepoError.Driver { .. } => false
+            }
             .Some(db)
         },
         .None => .None,
@@ -49,7 +67,10 @@ pub fn run_server() -> u8
     let db = open_boot_db(cfg.clone())
     let bound = bound_port_of(listener)
     let state = transition_server_state(.Booting, .Ready) ?? .Booting
+    let db_ok = db_ping_ok(db)
+    let health = health_snapshot(cfg.clone(), state, 0u32, db_ok)
     std.sys.Stdio.eprintln("COSMOS_SERVER_URL=http://${cfg.host}:${bound}")
+    std.sys.Stdio.eprintln("cosmos-server health state=${health.state} bind=${health.bind_addr} db_ok=${health.db_ok} healthy=${health.healthy}")
     let ready = Vec.with_capacity(std.sys.POLL_BATCH)
     let draining = false
     loop {
