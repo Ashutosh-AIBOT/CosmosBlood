@@ -2,6 +2,9 @@ Package {
     name: "cosmos.contracts"
     src: "."
     caps: []
-    test_caps: [.Clock]
+    test_caps: [.Clock, .Fs, .Env, .Process]
+    ffi: Ffi {
+        symbols: ["cosmos_contracts_validate", "cosmos_contracts_load_schema"]
+    }
     deps: []
 }

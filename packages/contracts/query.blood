@@ -15,7 +15,7 @@ pub enum AdmissionOutcome {
     Deduplicated,
 }
 
-@derive(Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json)
 pub struct QueryLimits {
     pub max_steps: Option<u32>
     pub max_spend_usd: Option<f64>

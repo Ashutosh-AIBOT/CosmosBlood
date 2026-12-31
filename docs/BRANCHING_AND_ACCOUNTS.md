@@ -74,3 +74,31 @@ git -c user.name="yamiclaws" -c user.email="yamiclaws@users.noreply.github.com" 
 gh auth switch --user Ashutosh-AIBOT
 ```
 Never store raw tokens in `.git/config`, scripts, PR bodies, or commits.
+
+## 5. Scalable 500+ Micro-Branch Matrix & Blood Toolchain Upgrades
+All micro-branches cut from **`day/YYYY-MM-DD`** (currently `day/2026-12-31`) and merge back via PR to `day/YYYY-MM-DD` — never directly to `main`. Keeping each branch scoped to a single CLI, component, setting, or toolchain bump lets parallel agents work with zero conflicts and lets CosmosBlood upgrade cleanly whenever a newer stable Blood compiler releases.
+
+### Branch Namespace Formula (500+ Deterministic Slots)
+| Namespace Pattern | Est. Slots | Purpose | Example |
+| :--- | ---: | :--- | :--- |
+| `cli/<cli>/<aspect>` | 64 | 8 CLIs (`claude`, `codex`, `cursor-agent`, `pi`, `muse`, `agy`, `opencode`, `kilo`) × 8 aspects (`detect`, `home`, `env`, `spawn`, `stream`, `resume`, `usage`, `tests`) | `cli/kilo/resume` |
+| `mod/<pkg>/<submod>` | 160 | Fine-grained component branches under all 16 `packages/*` (~10 sub-lanes each: types, live-io, guards, errors, migrations, routes, cache, perf, docs, tests) | `mod/repo/pg-libpq` |
+| `app/<app>/<feature>` | 50 | Fine-grained branches under `apps/{server,cli,desktop,web,android}` | `app/server/csrf-live` |
+| `settings/<slug>/<layer>` | 51 | 17 Global Settings Hub sections × 3 layers (`api`, `db`, `ui`) | `settings/ai-accounts/ui` |
+| `blood-up/<ver>/<pkg>` | 100+ | Isolated compiler upgrade branches per Blood release (`0.0.28`, `0.1.0`, …) across every package & app | `blood-up/0.0.28/repo` |
+| `conn/<provider>/<aspect>` | 40 | Connectors (`slack`, `google-gmail`, `google-drive`, `google-docs`, `google-sheets`, `google-calendar`, `google-slides`, `whatsapp`, `github`) × (`oauth`, `sync`, `webhook`, `tests`) | `conn/github/webhook` |
+| `sec/<domain>/<guard>` | 30 | Auth, CSRF, Origin, SSRF, Vault AEAD, RBAC, token rotation, secret/brand scanners | `sec/vault/aead` |
+| `perf/<target>/<metric>` | 25 | Lint burn-down, `needless_clone` removal, RAM ceiling, startup latency, bundle size | `perf/api/needless-clone` |
+| `e2e/<flow>/<profile>` | 30 | Playwright & integration smoke suites across `sqlite`, `postgres`, `desktop`, `android` | `e2e/auth/sqlite` |
+
+**Total deterministic capacity: `550+` conflict-free branch slots.**
+
+### Blood Compiler Upgrade Rule (`blood-up/<ver>/*`)
+When a newer stable Blood toolchain is released:
+1. Cut `blood-up/<ver>/toolchain` off `day/YYYY-MM-DD` and bump `toolchain` in `workspace.blood` only inside that branch.
+2. Run `flock /tmp/cosmos-blood-build.lock bash -c 'BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check <pkg> --offline'` sequentially per package.
+3. For any breaking change in a single package, fix it on `blood-up/<ver>/<pkg>` with full native tests passing before merging into `blood-up/<ver>/toolchain`.
+4. Only merge `blood-up/<ver>/toolchain` into `day/YYYY-MM-DD` when **all 28 folders pass** `blood check`, `blood lint` (0 errors, 0 `unwired_export`), all 5 static guards, and live smoke E2E.
+
+### Practical Rule
+Create branches **on demand** as agents pick up tickets (rather than pre-creating hundreds of empty refs on GitHub). Every branch follows the exact namespace table above so two parallel worktrees never touch the same path.

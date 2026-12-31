@@ -2,7 +2,7 @@
 
 ## 1. Hard Security Invariants
 1. **Zero secrets in git/logs:** never read, echo, commit, or hardcode `.env`, API keys, PATs, cookies, or `auth.json`. Use `std.Redacted<str>` and `mask_secret_hint` (`••••last4`).
-2. **Zero legacy brand leaks:** forbidden identifiers (`agentworks`, `agentwork`, `cosmic-browser`, `xomni`) must remain at `0` hits across all tracked code and docs.
+2. **Zero legacy brand leaks:** forbidden legacy product identifiers (prior workspace/browser/automation names) must remain at `0` hits across all tracked code and docs.
 3. **Strict file-size caps:** source files `<= 300` lines; test files `<= 400` lines.
 4. **Tenant & `L1`–`L12` scope isolation:** every query, token, vault entry, SSE stream, browser session, and approval item is bound to `(tenant_id, scope_id)`. Scope switch / logout purges all active streams and cached cold tools.
 5. **Sender provenance & human-only decisions:** agent subprocesses (`AgentSubprocess`) are blocked from deciding approvals, escalating `Review` -> `Auto`/`Yolo`, or creating unapproved schedules.

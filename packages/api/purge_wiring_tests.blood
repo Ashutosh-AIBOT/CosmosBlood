@@ -20,7 +20,7 @@ test "scope switch purge bumps epoch before teardown and is idempotent" {
     let (r2, sw, report) = switch_scope_with_purge(
         auth(),
         runtime,
-        req.clone(),
+        req,
         cosmos.identity.PurgeReaperResult.ok(2),
         cosmos.identity.PurgeReaperResult.ok(1),
         cosmos.identity.PurgeReaperResult.ok(3),
@@ -154,9 +154,9 @@ test "real sse teardown closes only target session scope" {
             user_id: "u2", tenant_id: "t1", role: .Owner,
             active_scope_id: "/L8/u2", active_level: "L8", session_id: "s2",
         }
-        let sub1 = hub.subscribe("s1", a1.clone(), .None, .None)?
-        let sub2 = hub.subscribe("s2", a2.clone(), .None, .None)?
-        let sub3 = hub.subscribe("s3", other.clone(), .None, .None)?
+        let sub1 = hub.subscribe("s1", a1, .None, .None)?
+        let sub2 = hub.subscribe("s2", a2, .None, .None)?
+        let sub3 = hub.subscribe("s3", other, .None, .None)?
         let _ = sub1
         let id2 = sub2.id.clone()
         let id3 = sub3.id.clone()
@@ -186,9 +186,9 @@ test "logout_with_sse_purge closes all session streams and bumps epoch" {
             user_id: "u2", tenant_id: "t1", role: .Owner,
             active_scope_id: "/L8/u2", active_level: "L8", session_id: "s2",
         }
-        let _s1 = hub.subscribe("s1", a1.clone(), .None, .None)?
-        let _s2 = hub.subscribe("s2", a2.clone(), .None, .None)?
-        let s3 = hub.subscribe("s3", other.clone(), .None, .None)?
+        let _s1 = hub.subscribe("s1", a1, .None, .None)?
+        let _s2 = hub.subscribe("s2", a2, .None, .None)?
+        let s3 = hub.subscribe("s3", other, .None, .None)?
         let runtime = ScopeRuntimeState.new()
         let (r2, report, closed) = logout_with_sse_purge(
             a1,
@@ -219,8 +219,8 @@ test "purging session a leaves session b streams and ledger isolated" {
             user_id: "u1", tenant_id: "t1", role: .Owner,
             active_scope_id: "/L8/u1", active_level: "L8", session_id: "s2",
         }
-        let _sa = hub.subscribe("sa", a.clone(), .None, .None)?
-        let sb = hub.subscribe("sb", b.clone(), .None, .None)?
+        let _sa = hub.subscribe("sa", a, .None, .None)?
+        let sb = hub.subscribe("sb", b, .None, .None)?
         let runtime = ScopeRuntimeState.new()
         let (r2, report_a, closed) = logout_with_sse_purge(
             a,

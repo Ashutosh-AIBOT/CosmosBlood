@@ -11,7 +11,8 @@ pub struct LogRotationState {
 
 /// Return true if appending `incoming_bytes` requires rotating the active log file.
 pub fn should_rotate_log(state: LogRotationState, incoming_bytes: u64) -> bool {
-    state.current_bytes + incoming_bytes > MAX_LOG_FILE_BYTES
+    if (incoming_bytes > MAX_LOG_FILE_BYTES) { return true }
+    state.current_bytes > (MAX_LOG_FILE_BYTES - incoming_bytes)
 }
 
 /// Record a log write, rotating when exceeding 2 MiB (`MAX_LOG_FILE_BYTES`).

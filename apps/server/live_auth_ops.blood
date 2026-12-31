@@ -1,0 +1,69 @@
+namespace cosmos.server
+
+pub fn handle_register(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    body: str,
+    secure_cookie: bool,
+) -> AuthResult
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let email = parse_json_string_field(body, "email") ?? ""
+    let identifier = parse_json_string_field(body, "identifier") ?? ""
+    let reg_email = if (!email.trim().is_empty()) { email.trim() } else { identifier.trim() }
+    let password = parse_json_string_field(body, "password") ?? ""
+    let name = parse_json_string_field(body, "display_name") ?? "Owner"
+    if (reg_email.is_empty() || password.len() < 10u64) {
+        return AuthResult { status: 400u16, body: json_error("validation_failed", "email_and_password_required"), cookie: .None }
+    }
+    let count = try { cosmos.repo.sqlite.user_count(db)? } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => -1i64
+    }
+    if (count < 0i64) { return AuthResult { status: 500u16, body: json_error("db_error", "user_count_failed"), cookie: .None } }
+    let existing = try { cosmos.repo.sqlite.user_get_by_email(db, reg_email.lower())? } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => .None
+    }
+    if (existing is .Some(_)) {
+        return AuthResult { status: 409u16, body: json_error("conflict", "email_already_registered"), cookie: .None }
+    }
+    let role = try {
+        cosmos.security.authorize_registration(cosmos.security.RegistrationContext { existing_user_count: if (count < 0i64) { 0u64 } else { count.to_u64() }, open_registration: false, valid_invite: false })?
+    } catch {
+        cosmos.contracts.AppError { .. } => { return AuthResult { status: 403u16, body: json_error("invite_required", "registration_closed"), cookie: .None } }
+    }
+    let hash = try { cosmos.security.hash_password_live(std.Redacted.new(password))? } catch {
+        cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 400u16, body: json_error("validation_failed", message), cookie: .None } }
+    }
+    let uid = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
+    let tenant_id = "tenant-${uid}"
+    let user = cosmos.repo.sqlite.LiveUserRow { id: uid.clone(), tenant_id: tenant_id.clone(), email: reg_email.lower(), display_name: name.trim().clone(), role: role_str(role), password_hash: hash, created_at_ms: now_ms() }
+    let inserted = try { cosmos.repo.sqlite.user_insert(db, user.clone())?; true } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => false
+    }
+    if (!inserted) { return AuthResult { status: 500u16, body: json_error("db_error", "user_insert_failed"), cookie: .None } }
+    let raw_token = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
+    let token_hash = try { cosmos.security.sha256_hex_live(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
+    let csrf = try { csrf_token_for_raw(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
+    let sess = make_session_row(uid.clone(), tenant_id.clone(), token_hash, now_ms() + 604800000i64)
+    let sess_ok = try { cosmos.repo.sqlite.session_insert(db, sess)?; true } catch {
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Forbidden { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => false
+    }
+    if (!sess_ok) { return AuthResult { status: 500u16, body: json_error("db_error", "session_insert_failed"), cookie: .None } }
+    let cookie = set_cookie_header("cosmos_session", raw_token, 604800u64, secure_cookie)
+    AuthResult { status: 201u16, body: "{\"user\":${public_user_json(user)},\"authenticated\":true,\"csrf_token\":\"${json_escape(csrf)}\"}", cookie: .Some(cookie) }
+}

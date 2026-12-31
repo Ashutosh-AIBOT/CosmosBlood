@@ -1,0 +1,184 @@
+namespace cosmos.contracts
+
+/// Result of running an external contract validator subprocess.
+@derive(Eq, Show, std.Json)
+pub struct ValidatorSpawnResult {
+    pub exit_code: i32
+    pub timed_out: bool
+    pub stdout_text: str
+    pub stderr_text: str
+}
+
+/// Parsed outcome of validating one contract payload with an external validator.
+@derive(Eq, Show, std.Json)
+pub struct ContractValidationOutcome {
+    pub valid: bool
+    pub errors: Vec<str>
+    pub exit_code: i32
+    pub timed_out: bool
+}
+
+/// JSON shape an external contract validator is expected to print on stdout.
+@derive(Eq, Show, std.Json)
+pub struct ContractValidatorOutput {
+    pub valid: bool
+    pub errors: Vec<str>
+}
+
+/// Configuration for an external contract validator binary.
+@derive(Eq, Show)
+pub struct ExternalContractValidator {
+    pub program: str
+    pub args: Vec<str>
+    pub cwd: str
+    pub env: Vec<(str, str)>
+    pub timeout_ns: u64
+    pub max_output_bytes: u64
+}
+
+pub const DEFAULT_VALIDATOR_TIMEOUT_NS: u64 = 10000000000
+pub const DEFAULT_VALIDATOR_MAX_OUTPUT_BYTES: u64 = 1048576
+
+/// Convert an `std.sys.Exit` into a portable exit code.
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32()
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32()
+        std.sys.Exit.Unknown => -1i32
+    }
+}
+
+/// Capture bounded output text from raw bytes.
+fn capture_output(bytes: [u8], max_bytes: u64) -> str {
+    let limit = if (bytes.len() < max_bytes) { bytes.len() } else { max_bytes }
+    let view = bytes[0..limit]
+    std.text.from_utf8_lossy(view)
+}
+
+/// Validate and build a sandboxed command for an external contract validator.
+pub fn build_validator_command(validator: ExternalContractValidator) -> std.sys.Command fails { AppError } {
+    let prog = validator.program.trim()
+    if (prog.is_empty() || !prog.starts_with("/") || prog.contains("\0")) {
+        fail AppError.new(
+            .ValidationFailed,
+            "validator_program_invalid",
+            "pass_absolute_binary_path",
+        )
+    }
+    for a in validator.args.clone() {
+        if (a.contains("\0")) {
+            fail AppError.new(
+                .ValidationFailed,
+                "validator_arg_invalid",
+                "remove_nul_from_arg",
+            )
+        }
+    }
+    let cwd = if (validator.cwd.trim().is_empty()) { "/" } else { validator.cwd.trim() }
+    if (cwd.contains("\0")) {
+        fail AppError.new(.ValidationFailed, "validator_cwd_invalid", "fix_cwd")
+    }
+    let env_vars: Vec<str> = [];
+    for (k, v) in validator.env.clone() {
+        env_vars.push("${k}=${v}");
+    }
+    let base = std.sys.command(prog)
+    std.sys.Command {
+        program: prog,
+        args: validator.args.clone(),
+        cwd,
+        env: .Some(env_vars),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: validator.timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+/// Spawn an external contract validator subprocess and capture bounded output.
+pub fn spawn_contract_validator(
+    validator: ExternalContractValidator,
+) -> ValidatorSpawnResult needs { std.sys.Process } fails { AppError } {
+    let cmd = build_validator_command(validator)?
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return ValidatorSpawnResult {
+                    exit_code: -1,
+                    timed_out: true,
+                    stdout_text: "",
+                    stderr_text: "timed_out",
+                }
+            }
+            fail AppError.new(
+                .InternalError,
+                "validator_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_binary_and_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return ValidatorSpawnResult {
+                exit_code: exit_code_of(output.status),
+                timed_out: false,
+                stdout_text: capture_output(output.stdout, validator.max_output_bytes),
+                stderr_text: capture_output(output.stderr, validator.max_output_bytes),
+            }
+        },
+    }
+    ValidatorSpawnResult {
+        exit_code: exit_code_of(out.status),
+        timed_out: false,
+        stdout_text: capture_output(out.stdout, validator.max_output_bytes),
+        stderr_text: capture_output(out.stderr, validator.max_output_bytes),
+    }
+}
+
+/// Run a validator subprocess on a payload and parse its stdout as JSON.
+pub fn run_contract_validator(
+    validator: ExternalContractValidator,
+    payload: str,
+) -> ContractValidationOutcome needs { std.sys.Process } fails { AppError } {
+    let args = validator.args.clone()
+    args.push(payload.clone())
+    let v = ExternalContractValidator {
+        program: validator.program.clone(),
+        args,
+        cwd: validator.cwd.clone(),
+        env: validator.env.clone(),
+        timeout_ns: validator.timeout_ns,
+        max_output_bytes: validator.max_output_bytes,
+    }
+    let spawn = spawn_contract_validator(v)?
+    let parsed = try {
+        let parsed: ContractValidatorOutput = decode_bounded_json<ContractValidatorOutput>(
+            std.bytes.of_str(spawn.stdout_text),
+            MAX_CONTRACT_SCHEMA_BYTES,
+        )?
+        ContractValidationOutcome {
+            valid: parsed.valid,
+            errors: parsed.errors.clone(),
+            exit_code: spawn.exit_code,
+            timed_out: spawn.timed_out,
+        }
+    } catch {
+        _ => {
+            let errors: Vec<str> = []
+            if (!spawn.stdout_text.is_empty()) {
+                errors.push("validator_stdout_not_json")
+            } else if (!spawn.stderr_text.is_empty()) {
+                errors.push(spawn.stderr_text.clone())
+            } else {
+                errors.push("validator_produced_no_output")
+            }
+            ContractValidationOutcome {
+                valid: false,
+                errors,
+                exit_code: spawn.exit_code,
+                timed_out: spawn.timed_out,
+            }
+        }
+    }
+    parsed
+}

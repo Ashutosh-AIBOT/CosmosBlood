@@ -1,0 +1,138 @@
+name: Deploy
+
+on:
+  push:
+    branches: ["main"]
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: ${{ github.repository }}
+  BLOOD_VERSION: "0.0.27"
+  BLOOD_SHA256: "cf8ed8424b7a6bf28425c3464ba9f4d4c005bd0a3c424a14df612ece0e28878a"
+  BLOOD_JOBS: "2"
+  BLOOD_JOBSERVER_SLOTS: "2"
+
+jobs:
+  static-guards:
+    name: Static Guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Run static guard scripts
+        run: |
+          node scripts/check-lines.mjs deploy
+          node scripts/check-secrets.mjs deploy
+          node scripts/check-brand-leaks.mjs deploy
+
+      - name: Run static guard unit tests
+        run: node --test scripts/tests/*.mjs
+
+  blood-check-lint:
+    name: Blood Check & Lint
+    needs: static-guards
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install blood v0.0.27 (SHA-256 verified)
+        run: |
+          set -euo pipefail
+          archive="/tmp/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          dest="${HOME}/.blood/toolchains/v${BLOOD_VERSION}"
+          mkdir -p "${dest}"
+          curl -fsSL -o "${archive}" \
+            "https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}/blood-${BLOOD_VERSION}-linux-x86_64.tar.gz"
+          echo "${BLOOD_SHA256}  ${archive}" | sha256sum -c -
+          tar -xzf "${archive}" -C "${dest}"
+          rm -f "${archive}"
+          blood_bin="$(find "${dest}" -maxdepth 2 -type f -name blood -executable | head -n 1)"
+          test -n "${blood_bin}"
+          echo "$(dirname "${blood_bin}")" >> "${GITHUB_PATH}"
+
+      - name: Run blood check and lint
+        run: |
+          blood --version
+          BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood check deploy && BLOOD_JOBS=2 BLOOD_JOBSERVER_SLOTS=2 blood lint deploy
+
+  build-and-push:
+    name: Build & Push Container Image
+    needs: blood-check-lint
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=sha,prefix=sha-
+            type=raw,value=latest,enable={{is_default_branch}}
+
+      - name: Build and push
+        uses: docker/build-push-action@v5
+        with:
+          context: .
+          file: deploy/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy-docs:
+    name: Publish Deploy Artifacts
+    needs: build-and-push
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify manifest integrity
+        run: |
+          node --test deploy/tests/manifest-validation.test.mjs
+
+      - name: Upload deploy manifests
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmos-deploy-manifests
+          path: |
+            deploy/Dockerfile
+            deploy/docker-compose.yml
+            deploy/k8s/
+            deploy/systemd/
+          retention-days: 30

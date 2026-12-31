@@ -1,0 +1,54 @@
+namespace cosmos.example.file_watcher
+
+test "returns None when file is unchanged within poll budget" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-watch-static-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let path = std.path.join(tmp.path(), "static.txt")
+        std.sys.Fs.write(path, std.bytes.of_str("stable\n"))?
+        let st = std.sys.Fs.lstat(path)?
+        let ev = watch_file(path, st.len, st.modified.ns, 0u64, 10u64)?
+        assert ev is .None
+    }
+}
+
+test "detects file growth as Modified event" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-watch-grow-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let path = std.path.join(tmp.path(), "grow.txt")
+        std.sys.Fs.write(path, std.bytes.of_str("v1\n"))?
+        let st = std.sys.Fs.lstat(path)?
+        std.sys.Fs.write(path, std.bytes.of_str("v1\nv2\n"))?
+        let ev = watch_file(path, st.len, st.modified.ns, 0u64, 10u64)?
+        let .Some(e) = ev else { assert false }
+        assert e.kind == .Modified
+        assert e.len > st.len
+        assert e.path == path
+    }
+}
+
+test "detects a new file as Created event from an empty baseline" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-watch-new-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let path = std.path.join(tmp.path(), "new.txt")
+        std.sys.Fs.write(path, std.bytes.of_str("hi\n"))?
+        let ev = watch_file(path, 0u64, 0i64, 0u64, 5u64)?
+        let .Some(e) = ev else { assert false }
+        assert e.kind == .Created
+        assert e.len > 0u64
+    }
+}
+
+test "fails with IoError when watching a missing path" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-watch-missing-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let path = std.path.join(tmp.path(), "does-not-exist.txt")
+        watch_file(path, 0u64, 0i64, 0u64, 3u64) catch {
+            std.sys.IoError { .. } => { return }
+        }
+        assert false
+    }
+}

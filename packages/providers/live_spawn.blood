@@ -1,0 +1,139 @@
+namespace cosmos.providers
+
+/// Explicit result from a real local CLI subprocess.
+@derive(Eq, Show, std.Json)
+pub struct SpawnResult {
+    pub exit_code: i32
+    pub timed_out: bool
+    pub stdout_text: str
+    pub stderr_text: str
+}
+
+/// Scrubbed env for child CLIs. Never forwards secrets or parent agent markers.
+pub fn scrubbed_env_for_child(entries: Vec<(str, str)>) -> std.Vec<str> {
+    let out: std.Vec<str> = []
+    let has_path = false
+    for (k, v) in entries {
+        let key = k.trim()
+        if (key.is_empty() || key.contains("=") || key.contains("\0")) { continue }
+        if (is_stripped_parent_env(key.clone())) { continue }
+        if (v.contains("\0")) { continue }
+        if (key == "PATH") { has_path = true }
+        out.push("${key}=${v}")
+    }
+    if (!has_path) {
+        out.push("PATH=/usr/bin:/bin")
+    }
+    out
+}
+
+/// Build a safe command for a resolved binary with explicit args and scrubbed env.
+pub fn build_child_command(
+    program: str,
+    args: Vec<str>,
+    cwd: str,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let prog = program.trim()
+    if (prog.is_empty() || !prog.starts_with("/") || prog.contains("\0")) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "provider_program_invalid",
+            "pass_absolute_binary_path",
+        )
+    }
+    let base = std.sys.command(prog)
+    let out_args: std.Vec<str> = []
+    for a in args {
+        if (a.contains("\0")) {
+            fail cosmos.contracts.AppError.new(
+                .ValidationFailed,
+                "provider_arg_invalid",
+                "remove_nul_from_arg",
+            )
+        }
+        out_args.push(a.clone())
+    }
+    let safe_cwd = if (cwd.trim().is_empty()) { base.cwd.clone() } else { cwd.trim() }
+    if (safe_cwd.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "provider_cwd_invalid", "fix_cwd")
+    }
+    std.sys.Command {
+        program: prog,
+        args: out_args,
+        cwd: safe_cwd,
+        env: .Some(scrubbed_env_for_child(env_entries)),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
+
+fn capture_text(bytes: [u8], max_bytes: u64) -> str {
+    let limit = if (bytes.len() < max_bytes) { bytes.len() } else { max_bytes }
+    let view = bytes[0..limit]
+    std.text.from_utf8_lossy(view)
+}
+
+/// Run a local CLI subprocess with scrubbed env and bounded output capture.
+pub fn run_child_capture(
+    cmd: std.sys.Command,
+    max_output_bytes: u64,
+) -> SpawnResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return SpawnResult {
+                    exit_code: -1,
+                    timed_out: true,
+                    stdout_text: "",
+                    stderr_text: "timed_out",
+                }
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "provider_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_binary_and_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return SpawnResult {
+                exit_code: exit_code_of(output.status),
+                timed_out: false,
+                stdout_text: capture_text(output.stdout, max_output_bytes),
+                stderr_text: capture_text(output.stderr, max_output_bytes),
+            }
+        },
+    }
+    SpawnResult {
+        exit_code: exit_code_of(out.status),
+        timed_out: false,
+        stdout_text: capture_text(out.stdout, max_output_bytes),
+        stderr_text: capture_text(out.stderr, max_output_bytes),
+    }
+}
+
+/// Convenience: build + run a resolved binary with scrubbed env.
+pub fn run_resolved_binary(
+    program: str,
+    args: Vec<str>,
+    cwd: str,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+    max_output_bytes: u64,
+) -> SpawnResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let cmd = build_child_command(program, args, cwd, env_entries, timeout_ns)?
+    run_child_capture(cmd, max_output_bytes)?
+}

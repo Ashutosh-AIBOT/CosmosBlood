@@ -1,0 +1,94 @@
+namespace cosmos.security
+
+extern service CryptoNative {
+    fn sha256(input: [u8], mut out: [u8]) -> i32 = "cosmos_crypto_sha256"
+    fn pbkdf2_sha256(
+        password: [u8],
+        salt: [u8],
+        iterations: u32,
+        mut out: [u8],
+    ) -> i32 = "cosmos_crypto_pbkdf2_sha256"
+    fn memcmp_eq(a: [u8], b: [u8]) -> i32 = "cosmos_crypto_memcmp_eq"
+}
+
+pub const PBKDF2_DEFAULT_ITERATIONS: u32 = 210000u32
+pub const PBKDF2_SALT_BYTES: u64 = 16u64
+
+/// Compute SHA-256 hex digest using host OpenSSL `libcrypto`.
+pub fn sha256_hex_live(input: str) -> str
+    needs { CryptoNative }
+    fails { cosmos.contracts.AppError }
+{
+    let src = std.bytes.of_str(input)
+    let out = [0u8; 32]
+    let rc = CryptoNative.sha256(src.view_of(), mut out)
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(.InternalError, "sha256_failed", "retry_operation")
+    }
+    std.enc.hex_str(out)
+}
+
+/// Derive a salted PBKDF2-HMAC-SHA256 PHC-style string (`$pbkdf2-sha256$i=210000$<salt_hex>$<hash_hex>`).
+pub fn hash_password_live(password: std.Redacted<str>) -> str
+    needs { std.sys.Random, CryptoNative }
+    fails { cosmos.contracts.AppError }
+{
+    validate_password_policy(password)?
+    let salt_vec = std.sys.Random.bytes(PBKDF2_SALT_BYTES) catch {
+        std.os.Errno { .. } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "csprng_salt_failed", "retry_register")
+        }
+    }
+    let pass_bytes = std.bytes.of_str(password.expose().to_owned())
+    let derived = [0u8; 32]
+    let rc = CryptoNative.pbkdf2_sha256(pass_bytes.view_of(), salt_vec.view_of(), PBKDF2_DEFAULT_ITERATIONS, mut derived)
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(.InternalError, "pbkdf2_failed", "retry_register")
+    }
+    let salt_hex = std.enc.hex_str(salt_vec.view_of())
+    let hash_hex = std.enc.hex_str(derived)
+    "$$pbkdf2-sha256$$i=${PBKDF2_DEFAULT_ITERATIONS}$$${salt_hex}$$${hash_hex}"
+}
+
+/// Verify a password against a stored `$pbkdf2-sha256$i=<N>$<salt_hex>$<hash_hex>` string in constant time.
+pub fn verify_password_live(password: std.Redacted<str>, stored: str) -> bool
+    needs { CryptoNative }
+    fails { cosmos.contracts.AppError }
+{
+    let parts = std.text.split(stored.trim(), "$")
+    if (parts.len() != 5u64 || parts[1] != "pbkdf2-sha256") {
+        return false
+    }
+    if (!parts[2].starts_with("i=")) {
+        return false
+    }
+    let iter_str = parts[2][2u64..parts[2].len()]
+    let iter_u64 = std.num.parse_u64(iter_str) catch {
+        std.Malformed { .. } | std.Overflow { .. } => return false,
+    }
+    if (iter_u64 < 1000u64 || iter_u64 > 2000000u64) {
+        return false
+    }
+    let salt_buf = [0u8; 64]
+    let salt_len = std.enc.hex_decode(parts[3], mut salt_buf) catch {
+        std.Malformed { .. } => return false,
+    }
+    if (salt_len == 0u64 || salt_len > 64u64) {
+        return false
+    }
+    let salt_bytes = std.bytes.Bytes.with_capacity(salt_len)
+    for i in 0..salt_len {
+        salt_bytes.push_byte(salt_buf[i])
+    }
+    let expected_hash = parts[4].clone()
+    let pass_bytes = std.bytes.of_str(password.expose().to_owned())
+    let derived = [0u8; 32]
+    let rc = CryptoNative.pbkdf2_sha256(pass_bytes.view_of(), salt_bytes.view_of(), iter_u64.to_u32(), mut derived)
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(.InternalError, "pbkdf2_verify_failed", "retry_login")
+    }
+    let got_hex = std.enc.hex_str(derived)
+    let a = std.bytes.of_str(got_hex)
+    let b = std.bytes.of_str(expected_hash)
+    CryptoNative.memcmp_eq(a.view_of(), b.view_of()) == 1i32
+}

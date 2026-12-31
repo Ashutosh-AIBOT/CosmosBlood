@@ -1,0 +1,115 @@
+namespace cosmos.identity
+
+pub const SCOPE_FILE_MODE: u32 = 384u32 // 0600
+pub const MAX_SCOPE_BYTES: u64 = 2097152u64
+
+fn scope_is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn scope_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!scope_is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/identity/scopes/${scope_id.trim()}"
+}
+
+pub fn scope_path(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let dir = scope_dir(state_root, scope_id)?
+    "${dir}/scope.json"
+}
+
+fn scope_ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "scope_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "scope_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn scope_read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "scope_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_SCOPE_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "scope_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn scope_write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, SCOPE_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "scope_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "scope_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "scope_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+/// Persist a scope node (L1..L12) as a single atomic JSON document under state_root.
+pub fn save_scope_node(state_root: str, scope_id: str, node: ScopeEntity) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = scope_dir(state_root, scope_id)?
+    scope_ensure_dir(dir)?
+    let path = scope_path(state_root, scope_id)?
+    let text = std.json.encode<ScopeEntity>(node)
+    if (text.len() > MAX_SCOPE_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "scope_cap_exceeded", "shrink_scope_node")
+    }
+    scope_write_atomic(path, text)?
+}
+
+/// Load a scope node by scope_id. Refuses cross-tenant reads (Forbidden).
+pub fn load_scope_node(state_root: str, tenant_id: str, scope_id: str) -> ScopeEntity needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = scope_path(state_root, scope_id)?
+    let raw = scope_read_bounded(path)?
+    if (raw.is_empty()) {
+        fail cosmos.contracts.AppError.new(.NotFound, "scope_node_not_found", "verify_scope_node_id")
+    }
+    let node = std.json.decode<ScopeEntity>(raw) catch {
+        _ => { fail cosmos.contracts.AppError.new(.InternalError, "scope_node_decode_failed", "repair_state_root") }
+    }
+    if (node.tenant_id.trim() != tenant_id.trim()) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_tenant_forbidden", "switch_to_authorized_scope")
+    }
+    node
+}

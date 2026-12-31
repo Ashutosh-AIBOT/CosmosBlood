@@ -1,0 +1,250 @@
+namespace cosmos.server
+
+fn parse_setting_section(path: str) -> Option<str> {
+    let p = path.trim()
+    let prefix = "/api/v1/settings/"
+    if (!p.starts_with(prefix)) { return .None }
+    let sec = p[prefix.len()..p.len()].trim()
+    if (sec.is_empty() || sec.contains("/")) { return .None }
+    .Some(sec.clone())
+}
+
+fn setting_json(row: cosmos.repo.sqlite.LiveSettingRow, section: str) -> str {
+    "{\"section\":\"${json_escape(section)}\",\"revision\":${row.revision},\"payload\":${row.payload_json}}"
+}
+
+fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest, secure_cookie: bool) -> (str, bool)
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let count = try { cosmos.repo.sqlite.user_count(db)? } catch { _ => 0i64 }
+    let n = if (count < 0i64) { 0u64 } else { count.to_u64() }
+    let session = lookup_session(db, req)
+    match (session) {
+        .Some(s) => {
+            let csrf = try { csrf_token_for_raw(s.raw_token.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+            (auth_status_json_live(n, false, true, .Some(csrf)), true)
+        },
+        .None => (auth_status_json_live(n, false, false, .None), false),
+    }
+}
+
+fn clear_session_reply(status: u16, code: str, message: str, secure_cookie: bool) -> HttpReply {
+    HttpReply { status, content_type: "application/json", body: json_error(code, message), set_cookie: .Some(cosmos.security.build_clear_session_cookie(secure_cookie)) }
+}
+
+pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> Option<HttpReply>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let m = req.method.trim().upper()
+    let p = req.path.trim()
+    let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
+    let trusted = resolve_trusted_origins(public_origin)
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    if (m == "OPTIONS") { return .Some(HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None }) }
+    if (m == "GET") {
+        let (auth_status, _authed) = auth_status_for_db(db, req, secure_cookie)
+        let base = dispatch_public_get(req, db_ok, auth_status)
+        match (base) { .Some(r) => { return .Some(r) }, .None => {} }
+        if (p == "/api/v1/auth/me") {
+            let r = handle_me(db, req, secure_cookie)
+            return .Some(HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie })
+        }
+        if (p == "/api/v1/costs") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_get_costs(state_root, scope_id))
+        }
+        if (p == "/api/v1/costs/export.csv") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_export_costs_csv(state_root, scope_id))
+        }
+        if (p == "/api/v1/knowledge") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_get_knowledge(state_root, scope_id))
+        }
+        if (p == "/api/v1/reports/journal") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            let day = query_param(req.query, "day") ?? ""
+            return .Some(handle_get_reports_journal(state_root, scope_id, day))
+        }
+        if (p == "/api/v1/skills") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_get_skills(state_root, scope_id))
+        }
+        if (p == "/api/v1/notifications") {
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_get_notifications(state_root, scope_id))
+        }
+        if (parse_setting_section(p) is .Some(_)) {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => return .Some(handle_settings_get(db, req, s.user)),
+            }
+        }
+        return .None
+    }
+    if (m == "POST") {
+        if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return .Some(reply) }
+        if (p == "/api/v1/auth/register") {
+            let r = handle_register(db, req.body.clone(), secure_cookie)
+            return .Some(HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie })
+        }
+        if (p == "/api/v1/auth/login") {
+            let r = handle_login(db, req.body.clone(), secure_cookie)
+            return .Some(HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie })
+        }
+        if (p == "/api/v1/auth/logout") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let r = handle_logout(db, req, secure_cookie)
+                    return .Some(HttpReply { status: r.status, content_type: "application/json", body: r.body, set_cookie: r.cookie })
+                },
+            }
+        }
+        if (p == "/api/v1/costs") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_costs(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/knowledge") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_knowledge(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/reports/journal") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_reports_journal(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/skills/promote") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_skills_promote(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/notifications") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_notifications(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/schedules/leases/acquire") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    return .Some(handle_post_schedules_leases_acquire(state_root, scope_id, req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/scraper/validate") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    return .Some(handle_post_scraper_validate(req.body.clone()))
+                },
+            }
+        }
+        if (p == "/api/v1/toolbox/check") {
+            let session = lookup_session(db, req)
+            match (session) {
+                .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+                .Some(s) => {
+                    if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
+                    let auth = auth_ctx_from_row(s.user.clone(), s.session.id.clone())
+                    let state = cosmos.modules.toolbox.ToolboxScopeState { tenant_id: s.user.tenant_id.clone(), scope_id, enabled: true, default_tools: [], card_overrides: [], indexed_at_ms: 0u64, catalog: [] }
+                    return .Some(handle_post_toolbox_check(auth, state, req.body.clone()))
+                },
+            }
+        }
+    }
+    if (m == "PUT" && parse_setting_section(p) is .Some(_)) {
+        if (guard_live_origin(req, trusted.clone()) is .Some(reply)) { return .Some(reply) }
+        let session = lookup_session(db, req)
+        match (session) {
+            .None => return .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+            .Some(s) => {
+                if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
+                return .Some(handle_settings_put(db, req, s.user))
+            },
+        }
+    }
+    .None
+}
+
+fn auth_ctx_from_row(u: cosmos.repo.sqlite.LiveUserRow, move sid: str) -> cosmos.repo.AuthContext {
+    cosmos.repo.AuthContext {
+        user_id: u.id.clone(),
+        tenant_id: u.tenant_id.clone(),
+        role: role_from_str(u.role.clone()),
+        active_scope_id: "default".clone(),
+        active_level: "L8".clone(),
+        session_id: sid,
+    }
+}
+
+pub struct SessionLookup {
+    pub raw_token: str
+    pub session: cosmos.repo.sqlite.LiveSessionRow
+    pub user: cosmos.repo.sqlite.LiveUserRow
+}
+
+pub fn lookup_session(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+) -> Option<SessionLookup>
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let cookie_hdr = header_value(req, "cookie") ?? ""
+    let raw = match extract_cookie_value(cookie_hdr, "cosmos_session") {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    let hash = try { cosmos.security.sha256_hex_live(raw.clone())? } catch { cosmos.contracts.AppError { .. } => return .None }
+    let sess = try { cosmos.repo.sqlite.session_get_by_hash(db, hash)? } catch { _ => return .None }
+    let s = match sess { .Some(v) => v, .None => return .None }
+    if (s.revoked_at_ms is .Some(_)) { return .None }
+    if (s.expires_at_ms <= now_ms()) { return .None }
+    let u = try { cosmos.repo.sqlite.user_get_by_id(db, s.tenant_id.clone(), s.user_id.clone())? } catch { _ => return .None }
+    match (u) {
+        .Some(user) => .Some(SessionLookup { raw_token: raw, session: s, user }),
+        .None => .None,
+    }
+}

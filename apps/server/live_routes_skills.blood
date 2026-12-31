@@ -1,0 +1,82 @@
+namespace cosmos.server
+
+pub fn handle_get_skills(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let candidates = try {
+        cosmos.modules.skills.load_skill_candidates(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let promoted = try {
+        cosmos.modules.skills.load_promoted_skills(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = "{\"candidates\":${std.json.encode<Vec<cosmos.modules.skills.SkillCandidate>>(candidates)},\"promoted\":${std.json.encode<Vec<cosmos.modules.skills.PromotedSkillRecord>>(promoted)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_post_skills_promote(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Random, ServerNative }
+{
+    let input = std.json.decode<SkillPromoteInput>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_skill_promote_json"), set_cookie: .None } }
+    }
+    if (input.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "skills_scope_forbidden"), set_cookie: .None }
+    }
+    let candidate = cosmos.modules.skills.SkillCandidate {
+        id: input.id.clone(),
+        scope_id: scope_id.clone(),
+        origin_card_id: input.origin_card_id.clone(),
+        cue: input.cue.clone(),
+        lesson: input.lesson.clone(),
+        evidence: input.evidence.clone(),
+        trajectory_closed: input.trajectory_closed,
+        fell_back: input.fell_back,
+        verified_runs: input.verified_runs,
+        closed_trajectories: input.closed_trajectories,
+        child_card_ids: input.child_card_ids.clone(),
+        domain_general: input.domain_general,
+        contains_private_person_data: input.contains_private_person_data,
+    }
+    let target = input.target_layer
+    let gate = try {
+        cosmos.modules.skills.persist_promoted_skill(state_root, scope_id.clone(), candidate, target, now_ms_u64())?
+    } catch {
+        e => {
+            if (e.code == cosmos.contracts.ErrorCode.ValidationFailed && e.http_status == 422u16) {
+                return HttpReply { status: 422u16, content_type: "application/json", body: "{\"error\":\"promotion_gate_failed\",\"message\":\"${json_escape(e.message)}\",\"reasons\":[]}", set_cookie: .None }
+            }
+            return app_error_to_reply(e)
+        }
+    };
+    let body = "{\"ok\":true,\"passed\":true,\"gate\":${std.json.encode<cosmos.modules.skills.PromotionGateResult>(gate)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SkillPromoteInput {
+    pub id: str
+    pub scope_id: str
+    pub origin_card_id: str
+    pub cue: str
+    pub lesson: str
+    pub evidence: str
+    pub trajectory_closed: bool
+    pub fell_back: bool
+    pub verified_runs: u32
+    pub closed_trajectories: u32
+    pub child_card_ids: Vec<str>
+    pub domain_general: bool
+    pub contains_private_person_data: bool
+    pub target_layer: cosmos.contracts.LayerId
+}

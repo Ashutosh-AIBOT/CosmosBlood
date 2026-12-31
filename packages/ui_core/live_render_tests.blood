@@ -1,0 +1,57 @@
+namespace cosmos.ui_core
+
+test "load_asset reads bounded bytes from an existing asset file" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-render-")?
+        defer { tmp.close() ?? () }
+        let font = std.path.join(tmp.path(), "inter.json")
+        std.sys.Fs.write(font, std.bytes.of_str("{\"family\":\"Inter\",\"weight\":400}"))?
+        let bytes = load_asset(font)?
+        let expected = std.bytes.of_str("{\"family\":\"Inter\",\"weight\":400}")
+        assert bytes.len() == expected.len()
+        let same = true
+        for i in 0..bytes.len() {
+            if (bytes[i] != expected[i]) { same = false }
+        }
+        assert same
+    }
+}
+
+test "load_asset fails with NotFound for a missing asset path" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-live-render-")?
+        defer { tmp.close() ?? () }
+        let missing = std.path.join(tmp.path(), "does-not-exist.bin")
+        let missing_err = match (try { load_asset(missing)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .NotFound
+        }
+        assert missing_err
+    }
+}
+
+test "surface_kind_code maps every SurfaceKind to a display-server code" {
+    assert surface_kind_code(.Desktop) == 1u32
+    assert surface_kind_code(.Web) == 2u32
+    assert surface_kind_code(.Android) == 3u32
+    assert surface_kind_code(.Terminal) == 4u32
+}
+
+test "radius_for_surface applies presets and the Android floor" {
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Sharp, .Desktop) == 2u8
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Soft, .Desktop) == 8u8
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Rounded, .Desktop) == 14u8
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Sharp, .Android) == 4u8
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Soft, .Android) == 8u8
+    assert radius_for_surface(cosmos.ui_core.settings.RadiusPreset.Rounded, .Android) == 14u8
+}
+
+test "launch_display_server fails gracefully when the display server binary is absent" {
+    provide { std.sys.Host } {
+        let failed = match (try { launch_display_server()? }) {
+            .Ok(_) => false
+            .Err(_e) => true,
+        }
+        assert failed
+    }
+}

@@ -1,0 +1,107 @@
+namespace cosmos.voice
+
+fn make_executable(path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let base = std.sys.command("/bin/chmod")
+    let _ = std.sys.Process.run(std.sys.Command {
+        program: "/bin/chmod",
+        args: ["+x", path.clone()],
+        cwd: "/tmp",
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: base.stdout.clone(),
+        stderr: base.stderr.clone(),
+        timeout_ns: 5000000000u64,
+        raw_win_args: .None,
+    })?
+}
+
+fn write_voice_mock(path: str, body: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.write_text(path.clone(), body)?
+    make_executable(path)?
+}
+
+test "live stt transcribe returns transcript from mock binary" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-stt-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "stt")
+        write_voice_mock(mock.clone(), "#!/bin/sh\nprintf '%s' \"hello world\"\n")?
+
+        let r = stt_transcribe_live(mock, "audio.wav", "whisper-small-int8", "en", 5000000000u64)?
+        assert r.ok
+        assert r.text == "hello world"
+        assert r.exit_code == 0
+        assert !r.timed_out
+        assert r.engine == mock
+    }
+}
+
+test "live stt transcribe reports non-zero exit without panicking" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-stt-fail-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "stt")
+        write_voice_mock(mock.clone(), "#!/bin/sh\necho broken >&2\nexit 2\n")?
+
+        let r = stt_transcribe_live(mock, "audio.wav", "whisper-small-int8", "en", 5000000000u64)?
+        assert !r.ok
+        assert r.exit_code == 2
+        assert !r.timed_out
+        assert r.text == ""
+    }
+}
+
+test "live stt transcribe handles timeout gracefully" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-stt-timeout-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "stt")
+        write_voice_mock(mock.clone(), "#!/bin/sh\nsleep 2\n")?
+
+        let r = stt_transcribe_live(mock, "audio.wav", "whisper-small-int8", "en", 50000000u64)?
+        assert !r.ok
+        assert r.timed_out
+    }
+}
+
+test "live tts synthesize returns output path on success" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-tts-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "tts")
+        let out = std.path.join(tmp.path(), "out.wav")
+        write_voice_mock(mock.clone(), "#!/bin/sh\nexit 0\n")?
+
+        let r = tts_synthesize_live(mock, "hello", "alloy", out.clone(), 5000000000u64)?
+        assert r.ok
+        assert r.audio_path is .Some
+        let .Some(p) = r.audio_path else { assert false }
+        assert p == out
+        assert r.exit_code == 0
+        assert !r.timed_out
+    }
+}
+
+test "live tts synthesize reports failure without panicking" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-tts-fail-")?
+        defer { tmp.close() ?? () }
+        let bin_dir = std.path.join(tmp.path(), "bin")
+        std.sys.Fs.make_dir_all(bin_dir)?
+        let mock = std.path.join(bin_dir, "tts")
+        write_voice_mock(mock.clone(), "#!/bin/sh\necho tts-broken >&2\nexit 3\n")?
+
+        let r = tts_synthesize_live(mock, "hello", "alloy", "out.wav", 5000000000u64)?
+        assert !r.ok
+        assert r.exit_code == 3
+        assert r.audio_path is .None
+        assert !r.timed_out
+    }
+}

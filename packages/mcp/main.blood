@@ -1,0 +1,8 @@
+namespace cosmos.mcp
+
+/// Standalone entrypoint so the MCP package can be built and run directly.
+/// Wires a fresh MCP stdio session (catalog, approval modes, approval queue) into production code.
+pub fn main() -> u8 {
+    let _ = cosmos.mcp.stdio.new_stdio_session()
+    0u8
+}

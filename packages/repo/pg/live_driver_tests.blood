@@ -1,0 +1,103 @@
+namespace cosmos.repo.pg
+
+test "live driver DSN validation and redact_dsn masking" {
+    let cfg = PgConfig { url: std.Redacted.new("postgres://app:secret@127.0.0.1:5432/cosmos") }
+    let dsn = validate_pg_config(cfg)?
+    assert dsn.host == "127.0.0.1"
+    assert dsn.port == 5432
+    assert dsn.database == "cosmos"
+    assert dsn.is_loopback_ipv4 == true
+    let masked = redact_dsn("postgres://admin:topsecret@10.0.0.5:6432/cosmos?sslmode=verify-full")
+    assert masked == "postgres://<redacted>@10.0.0.5:6432/cosmos"
+    assert !masked.contains("topsecret")
+    assert !masked.contains("admin")
+    assert !masked.contains("sslmode")
+    let shown = std.text.show(cfg)
+    assert !shown.contains("secret")
+}
+
+test "live driver refuses SslMode.Disable on non-loopback and allows loopback" {
+    let remote = PgConfig {
+        url: std.Redacted.new("postgres://user:pw@db.example.com:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let denied = false
+    let _r = validate_pg_config(remote) catch {
+        cosmos.repo.RepoError.Forbidden { reason } => {
+            assert !reason.contains("pw")
+            assert reason.contains("127.0.0.1")
+            denied = true
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+        cosmos.repo.RepoError.NotFound { .. }
+        | cosmos.repo.RepoError.Conflict { .. }
+        | cosmos.repo.RepoError.ConstraintViolation { .. }
+        | cosmos.repo.RepoError.Driver { .. } => {
+            assert false
+            ParsedPgDsn { host: "", port: 0, database: "", is_loopback_ipv4: false }
+        }
+    }
+    assert denied
+
+    let local = PgConfig {
+        url: std.Redacted.new("postgres://user:pw@127.0.0.1:5432/cosmos"),
+        ssl_mode: .Disable,
+    }
+    let ok = validate_pg_config(local)?
+    assert ok.is_loopback_ipv4 == true
+}
+
+test "live pg smoke when COSMOS_TEST_PG_URL is set" {
+    provide { std.sys.Host } {
+        let maybe = std.sys.Env.var_non_empty("COSMOS_TEST_PG_URL")
+        if (maybe is .None) { return }
+        let url = maybe ?? ""
+        provide { PgNative } {
+            let cfg = PgConfig { url: std.Redacted.new(url) }
+            let db = open_live_pg(cfg)?
+            assert ping_live_pg(db)
+
+            let auth_a = cosmos.repo.AuthContext {
+                user_id: "u1",
+                tenant_id: "t-alpha",
+                session_id: "s1",
+                active_scope_id: "l8-alpha",
+                active_level: "L8",
+                role: .Owner,
+            }
+            let auth_b = cosmos.repo.AuthContext {
+                user_id: "u2",
+                tenant_id: "t-beta",
+                session_id: "s2",
+                active_scope_id: "l8-beta",
+                active_level: "L8",
+                role: .Owner,
+            }
+
+            kv_put_scoped_pg(db, auth_a, "t-alpha", "theme", "cosmos-clay-dark", 1000i64)?
+            let got_a = kv_get_scoped_pg(db, auth_a, "t-alpha", "theme")?
+            assert got_a == .Some("cosmos-clay-dark")
+
+            let missing = kv_get_scoped_pg(db, auth_b, "t-beta", "theme")?
+            assert missing is .None
+
+            // Cross-tenant read must fail closed.
+            let cross = false
+            let _r = kv_get_scoped_pg(db, auth_b, "t-alpha", "theme") catch {
+                cosmos.repo.RepoError.Forbidden { .. } => {
+                    cross = true
+                    .None
+                }
+                cosmos.repo.RepoError.NotFound { .. }
+                | cosmos.repo.RepoError.Conflict { .. }
+                | cosmos.repo.RepoError.ConstraintViolation { .. }
+                | cosmos.repo.RepoError.Driver { .. } => {
+                    assert false
+                    .None
+                }
+            }
+            assert cross
+            assert close_live_pg(db)
+        }
+    }
+}

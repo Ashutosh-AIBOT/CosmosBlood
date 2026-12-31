@@ -1,0 +1,130 @@
+namespace cosmos.web
+
+fn settings_section_label(slug: str) -> str {
+    match slug {
+        "profile" => "Profile",
+        "services" => "Services",
+        "ai-accounts" => "AI Accounts",
+        "browser" => "Browser",
+        "mcp-servers" => "MCP Servers",
+        "plugins-skills" => "Plugins & Skills",
+        "secrets" => "Secrets",
+        "users-access" => "Users & Access",
+        "connected-servers" => "Connected Servers",
+        "remote-control" => "Remote Control",
+        "costs" => "Costs",
+        "notifications" => "Notifications",
+        "chat" => "Chat",
+        "voice" => "Voice",
+        "appearance" => "Appearance",
+        "about" => "About",
+        "system-maintenance" => "System & Maintenance",
+        _ => "Profile",
+    }
+}
+
+fn settings_group_key(slug: str) -> str {
+    match slug {
+        "profile" | "services" => "account",
+        "ai-accounts" | "browser" | "mcp-servers" | "plugins-skills" => "ai-tools",
+        "secrets" | "users-access" | "connected-servers" | "remote-control" => "access-network",
+        "costs" | "notifications" | "chat" | "voice" | "appearance" => "preferences",
+        _ => "system",
+    }
+}
+
+fn settings_group_label(key: str) -> str {
+    match key {
+        "account" => "Account",
+        "ai-tools" => "AI & Tools",
+        "access-network" => "Access & Network",
+        "preferences" => "Preferences",
+        _ => "System",
+    }
+}
+
+/// Render all 17 canonical Global Settings Hub sections, grouped with active state.
+pub fn render_settings_hub_html(active_slug: str) -> str {
+    let active = sanitize_settings_slug(active_slug)
+    let slugs = cosmos.ui_core.settings.all_settings_section_ids()
+    let html = "<nav class=\"settings-hub\" aria-label=\"Global Settings Sections\">"
+    let open_group = ""
+    for slug in slugs {
+        let group_key = settings_group_key(slug)
+        if (group_key != open_group) {
+            if (!open_group.is_empty()) {
+                html.push("</ul></section>")
+            }
+            let group_id = escape_html(group_key)
+            let group_label = escape_html(settings_group_label(group_key))
+            html.push("<section class=\"settings-group\" data-settings-group=\"${group_id}\"><h3>${group_label}</h3><ul class=\"settings-list\">")
+            open_group = group_key
+        }
+        let safe_slug = escape_html(slug)
+        let label = escape_html(settings_section_label(slug))
+        let current = if (slug == active) { " aria-current=\"page\"" } else { "" }
+        html.push("<li><a class=\"settings-link\" href=\"/?mode=settings&amp;section=${safe_slug}\" data-settings-section=\"${safe_slug}\"${current}>${label}</a></li>")
+    }
+    if (!open_group.is_empty()) {
+        html.push("</ul></section>")
+    }
+    html.push("</nav>")
+    html
+}
+
+fn normalized_card_mode(raw: str) -> str {
+    match std.text.ascii_lower_str(raw.trim()) {
+        "code" => "code",
+        "system" => "system",
+        _ => "normal",
+    }
+}
+
+fn card_mode_button_html(mode: str, label: str, active: str) -> str {
+    let pressed = if (mode == active) { "true" } else { "false" }
+    let current = if (mode == active) { " aria-current=\"true\"" } else { "" }
+    "<button type=\"button\" class=\"card-mode-btn\" data-card-mode=\"${mode}\" aria-pressed=\"${pressed}\"${current}>${label}</button>"
+}
+
+/// Render the 3-mode per-card workspace switcher (Normal, Code, System).
+pub fn render_card_mode_bar_html(active_card_mode: str) -> str {
+    let active = normalized_card_mode(active_card_mode)
+    let html = "<div class=\"card-mode-bar\" role=\"group\" aria-label=\"Card mode\">"
+    html.push(card_mode_button_html("normal", "Normal", active))
+    html.push(card_mode_button_html("code", "Code", active))
+    html.push(card_mode_button_html("system", "System", active))
+    html.push("</div>")
+    html
+}
+
+/// Render the always-visible External Agent MCP status badge.
+pub fn render_mcp_badge_html(connected: u32, pending: u32, read_only: bool) -> str {
+    let mode = if read_only { "view" } else { "use" }
+    "<div class=\"mcp-badge\" role=\"status\" aria-live=\"polite\" aria-label=\"External Agent MCP badge\" data-mcp-mode=\"${mode}\" data-connected=\"${connected}\" data-pending=\"${pending}\"><span class=\"mcp-badge-mode\">MCP: ${mode} (${pending} pending)</span><span class=\"mcp-badge-clients\"> - ${connected} connected</span></div>"
+}
+
+/// Minimal layered layout CSS using only semantic tokens, never raw color literals.
+pub fn render_token_base_css() -> str {
+    let css = "@layer base {\n"
+    css.push("  :where(html) { background: var(--page); color: var(--text); }\n")
+    css.push("  :where(body) { margin: 0; min-height: 100vh; background: var(--page); color: var(--text); }\n")
+    css.push("  :where(a) { color: var(--primary); }\n")
+    css.push("}\n")
+    css.push("@layer layout {\n")
+    css.push("  :where(.cosmos-shell) { display: flex; flex-direction: column; min-height: 100vh; background: var(--page); color: var(--text); }\n")
+    css.push("  :where(.cosmos-header) { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem 1rem; background: var(--surface); border-bottom: 1px solid var(--line); }\n")
+    css.push("  :where(.cosmos-nav) { display: flex; align-items: center; gap: 0.5rem; }\n")
+    css.push("  :where(.cosmos-layout) { display: grid; grid-template-columns: 220px minmax(0, 1fr); flex: 1; }\n")
+    css.push("  :where(.cosmos-sidebar) { padding: 1rem; background: var(--sidebar); border-right: 1px solid var(--line); }\n")
+    css.push("  :where(.cosmos-main) { display: flex; flex-direction: column; gap: 1rem; padding: 1rem; background: var(--page); }\n")
+    css.push("  :where(.cosmos-panel, .composer, .card-mode-bar, .mcp-badge, .settings-group) { padding: 0.75rem; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 8px; }\n")
+    css.push("  :where(.settings-link) { display: block; padding: 0.35rem 0.5rem; color: var(--text); text-decoration: none; border-radius: 6px; }\n")
+    css.push("  :where(.settings-link:hover, .card-mode-btn:hover) { background: var(--hover); }\n")
+    css.push("  :where(.settings-link[aria-current=\"page\"], .card-mode-btn[aria-pressed=\"true\"], .cosmos-nav a[aria-current=\"page\"]) { background: var(--selected); color: var(--primary); }\n")
+    css.push("  :where(.card-mode-btn) { padding: 0.35rem 0.65rem; background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 6px; }\n")
+    css.push("  :where(.cosmos-muted) { color: var(--muted); }\n")
+    css.push("  :where(.composer textarea) { width: 100%; background: var(--surface); color: var(--text); border: 1px solid var(--line); }\n")
+    css.push("  :where(.composer button) { padding: 0.45rem 0.9rem; background: var(--primary); color: var(--surface); border: 0; }\n")
+    css.push("}\n")
+    css
+}

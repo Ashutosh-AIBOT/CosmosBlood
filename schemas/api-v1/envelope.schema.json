@@ -26,6 +26,456 @@
         "next_cursor": { "type": ["string", "null"] },
         "total_hint": { "type": ["integer", "null"], "minimum": 0 }
       }
+    },
+    "StreamEnvelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cursor",
+        "tenant_id",
+        "scope_id",
+        "root_thread_id",
+        "thread_id",
+        "kind",
+        "payload_json",
+        "timestamp_ms"
+      ],
+      "properties": {
+        "cursor": { "type": "integer", "minimum": 0 },
+        "tenant_id": { "type": "string" },
+        "scope_id": { "type": "string" },
+        "root_thread_id": { "type": "string" },
+        "thread_id": { "type": "string" },
+        "kind": { "$ref": "enums.schema.json#/$defs/StreamEventKind" },
+        "payload_json": { "type": "string" },
+        "timestamp_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "BrowserCapabilities": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "engine_kind",
+        "supports_js",
+        "supports_screenshot",
+        "supports_dom_mutation",
+        "supports_axtree",
+        "supports_cookies",
+        "supports_tls_audited"
+      ],
+      "properties": {
+        "engine_kind": { "$ref": "enums.schema.json#/$defs/BrowserEngineKind" },
+        "supports_js": { "type": "boolean" },
+        "supports_screenshot": { "type": "boolean" },
+        "supports_dom_mutation": { "type": "boolean" },
+        "supports_axtree": { "type": "boolean" },
+        "supports_cookies": { "type": "boolean" },
+        "supports_tls_audited": { "type": "boolean" }
+      }
+    },
+    "CreateBrowserSessionReq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_user_id",
+        "scope_id",
+        "card_id",
+        "profile_partition",
+        "allowed_origins",
+        "viewport_width",
+        "viewport_height",
+        "headless"
+      ],
+      "properties": {
+        "owner_user_id": { "type": "string" },
+        "scope_id": { "type": "string" },
+        "card_id": { "type": ["string", "null"] },
+        "profile_partition": { "type": "string" },
+        "allowed_origins": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "viewport_width": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "viewport_height": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "headless": { "type": "boolean" }
+      }
+    },
+    "BrowserSessionInfo": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "session_id",
+        "engine_kind",
+        "scope_id",
+        "current_url",
+        "created_at_ms",
+        "last_active_ms"
+      ],
+      "properties": {
+        "session_id": { "type": "string" },
+        "engine_kind": { "$ref": "enums.schema.json#/$defs/BrowserEngineKind" },
+        "scope_id": { "type": "string" },
+        "current_url": { "type": "string" },
+        "created_at_ms": { "type": "integer" },
+        "last_active_ms": { "type": "integer" }
+      }
+    },
+    "BrowserCookie": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "value",
+        "domain",
+        "path",
+        "secure",
+        "http_only",
+        "same_site",
+        "expires_epoch_s"
+      ],
+      "properties": {
+        "name": { "type": "string" },
+        "value": { "type": "string" },
+        "domain": { "type": "string" },
+        "path": { "type": "string" },
+        "secure": { "type": "boolean" },
+        "http_only": { "type": "boolean" },
+        "same_site": { "type": "string" },
+        "expires_epoch_s": { "type": ["integer", "null"] }
+      }
+    },
+    "NavigateResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "status_code", "title"],
+      "properties": {
+        "url": { "type": "string" },
+        "status_code": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "title": { "type": "string" }
+      }
+    },
+    "SnapshotOpts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["include_axtree", "max_bytes"],
+      "properties": {
+        "include_axtree": { "type": "boolean" },
+        "max_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "DomSnapshotResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["url", "html", "axtree_json", "truncated"],
+      "properties": {
+        "url": { "type": "string" },
+        "html": { "type": "string" },
+        "axtree_json": { "type": ["string", "null"] },
+        "truncated": { "type": "boolean" }
+      }
+    },
+    "ActionResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ok", "url", "detail"],
+      "properties": {
+        "ok": { "type": "boolean" },
+        "url": { "type": "string" },
+        "detail": { "type": "string" }
+      }
+    },
+    "ScreenshotOpts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["full_page", "max_bytes"],
+      "properties": {
+        "full_page": { "type": "boolean" },
+        "max_bytes": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ScreenshotResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mime_type", "bytes_base64", "width", "height"],
+      "properties": {
+        "mime_type": { "type": "string" },
+        "bytes_base64": { "type": "string" },
+        "width": { "type": "integer", "minimum": 0, "maximum": 4294967295 },
+        "height": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
+    },
+    "QueryLimits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_steps", "max_spend_usd"],
+      "properties": {
+        "max_steps": { "type": ["integer", "null"], "minimum": 0, "maximum": 4294967295 },
+        "max_spend_usd": { "type": ["number", "null"] }
+      }
+    },
+    "QuerySubmitRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "thread_id",
+        "text",
+        "delivery_mode",
+        "attachment_ids",
+        "requested_skill_id",
+        "plan_mode",
+        "provider_id",
+        "model_id",
+        "connection_id",
+        "limits"
+      ],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "text": { "type": "string" },
+        "delivery_mode": { "$ref": "enums.schema.json#/$defs/DeliveryMode" },
+        "attachment_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "requested_skill_id": { "type": ["string", "null"] },
+        "plan_mode": { "type": "boolean" },
+        "provider_id": { "type": ["string", "null"] },
+        "model_id": { "type": ["string", "null"] },
+        "connection_id": { "type": ["string", "null"] },
+        "limits": {
+          "oneOf": [
+            { "type": "null" },
+            { "$ref": "#/$defs/QueryLimits" }
+          ]
+        }
+      }
+    },
+    "QueryAdmissionResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "request_id",
+        "thread_id",
+        "turn_id",
+        "queue_item_id",
+        "outcome",
+        "revision"
+      ],
+      "properties": {
+        "request_id": { "type": "string" },
+        "thread_id": { "type": "string" },
+        "turn_id": { "type": ["string", "null"] },
+        "queue_item_id": { "type": ["string", "null"] },
+        "outcome": { "$ref": "enums.schema.json#/$defs/AdmissionOutcome" },
+        "revision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "QueuedInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "tenant_id",
+        "thread_id",
+        "author_user_id",
+        "text",
+        "attachment_ids_json",
+        "revision",
+        "position",
+        "paused",
+        "created_at_ms"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "tenant_id": { "type": "string" },
+        "thread_id": { "type": "string" },
+        "author_user_id": { "type": "string" },
+        "text": { "type": "string" },
+        "attachment_ids_json": { "type": "string" },
+        "revision": { "type": "integer", "minimum": 0 },
+        "position": { "type": "integer", "minimum": 0 },
+        "paused": { "type": "boolean" },
+        "created_at_ms": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "InterruptResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread_id", "paused", "interrupted_turn_id", "continuation_turn_id"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "paused": { "type": "boolean" },
+        "interrupted_turn_id": { "type": ["string", "null"] },
+        "continuation_turn_id": { "type": ["string", "null"] }
+      }
+    },
+    "ThreadContextSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread_id", "context_tokens", "compacted", "revision"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "context_tokens": { "type": "integer", "minimum": 0 },
+        "compacted": { "type": "boolean" },
+        "revision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SidebarProjectDto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "card_type",
+        "scope_level",
+        "scope_id",
+        "workspace_dir",
+        "powers",
+        "revision",
+        "updated_at_ms"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "title": { "type": "string" },
+        "card_type": { "type": "string" },
+        "scope_level": { "type": "string" },
+        "scope_id": { "type": "string" },
+        "workspace_dir": { "type": ["string", "null"] },
+        "powers": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "revision": { "type": "integer", "minimum": 0 },
+        "updated_at_ms": { "type": "integer" }
+      }
+    },
+    "ThreadSummary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "project_id",
+        "parent_thread_id",
+        "forked_from_id",
+        "title",
+        "status",
+        "pinned",
+        "archived",
+        "is_default",
+        "provider",
+        "model_id",
+        "connection_id",
+        "work_context",
+        "position",
+        "revision",
+        "updated_at_ms"
+      ],
+      "properties": {
+        "id": { "type": "string" },
+        "project_id": { "type": "string" },
+        "parent_thread_id": { "type": ["string", "null"] },
+        "forked_from_id": { "type": ["string", "null"] },
+        "title": { "type": "string" },
+        "status": { "$ref": "enums.schema.json#/$defs/ThreadStatus" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "is_default": { "type": "boolean" },
+        "provider": { "type": ["string", "null"] },
+        "model_id": { "type": ["string", "null"] },
+        "connection_id": { "type": ["string", "null"] },
+        "work_context": { "type": ["string", "null"] },
+        "position": { "type": "integer" },
+        "revision": { "type": "integer", "minimum": 0 },
+        "updated_at_ms": { "type": "integer" }
+      }
+    },
+    "SidebarSectionDto": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "scope_key", "name", "collapsed", "position", "project_ids", "revision"],
+      "properties": {
+        "id": { "type": "string" },
+        "scope_key": { "type": "string" },
+        "name": { "type": "string" },
+        "collapsed": { "type": "boolean" },
+        "position": { "type": "integer" },
+        "project_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "revision": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SidebarOrderUpdate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["scope_key", "pinned_project_ids", "agent_order", "expected_rev"],
+      "properties": {
+        "scope_key": { "type": "string" },
+        "pinned_project_ids": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "agent_order": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "expected_rev": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "DeletePreflight": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "project_id",
+        "folder_backed",
+        "can_delete_folder",
+        "file_count",
+        "is_git_repo",
+        "uncommitted_count",
+        "active_turn",
+        "blocking_workflows"
+      ],
+      "properties": {
+        "project_id": { "type": "string" },
+        "folder_backed": { "type": "boolean" },
+        "can_delete_folder": { "type": "boolean" },
+        "file_count": { "type": "integer", "minimum": 0 },
+        "is_git_repo": { "type": "boolean" },
+        "uncommitted_count": { "type": "integer", "minimum": 0 },
+        "active_turn": { "type": "boolean" },
+        "blocking_workflows": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "DeleteProjectReq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["confirm_title", "delete_folder"],
+      "properties": {
+        "confirm_title": { "type": "string" },
+        "delete_folder": { "type": "boolean" }
+      }
+    },
+    "ThreadReparentReq": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["thread_id", "new_parent_id", "expected_rev"],
+      "properties": {
+        "thread_id": { "type": "string" },
+        "new_parent_id": { "type": ["string", "null"] },
+        "expected_rev": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "SwarmUiExtensionBoundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state", "protocol_version"],
+      "properties": {
+        "state": { "$ref": "enums.schema.json#/$defs/SwarmUiFeatureState" },
+        "protocol_version": { "type": "integer", "minimum": 0, "maximum": 4294967295 }
+      }
     }
   }
 }

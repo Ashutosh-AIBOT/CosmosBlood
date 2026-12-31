@@ -1,0 +1,29 @@
+namespace cosmos.security
+
+/// Low-level TPM device bindings (FFI). Bound to `cosmos_tpm_*` shim symbols.
+/// The shipped shim is a software stub; production binds a real TPM 2.0 device.
+extern service TpmNative {
+    fn tpm_seal_key(material: [u8], pcr_mask: u32, mut out: [u8]) -> i32 = "cosmos_tpm_seal_key"
+    fn tpm_unseal_key(sealed: [u8], mut out: [u8]) -> i32 = "cosmos_tpm_unseal_key"
+    fn tpm_pcr_quote(pcr_mask: u32, mut out: [u8]) -> i32 = "cosmos_tpm_pcr_quote"
+    fn tpm_available() -> i32 = "cosmos_tpm_available"
+}
+
+/// Default PCR mask for sealed rotated key versions (PCR 0 = firmware/boot).
+pub const TPM_DEFAULT_PCR_MASK: u32 = 1u32
+/// Maximum sealed blob size the shim accepts per key version.
+pub const TPM_SEALED_BLOB_MAX: u64 = 2048u64
+
+/// High-level TPM-backed key storage boundary.
+/// Production runtime binds TpmNative; tests inject `TestTpmStore`.
+/// Key material never travels plaintext: every new key version is sealed to the TPM.
+pub service TpmStore {
+    /// Seal `key_material` for `key_id` bound to `pcr_mask`; returns an opaque sealed reference.
+    fn seal_key(key_id: std.Redacted<str>, key_material: [u8], pcr_mask: u32) -> str fails { cosmos.contracts.AppError }
+    /// Unseal a previously sealed reference back into raw key material.
+    fn unseal_key(key_id: std.Redacted<str>, sealed_hex: str) -> std.bytes.Bytes fails { cosmos.contracts.AppError }
+    /// Quote TPM PCRs for remote attestation of the sealing policy.
+    fn pcr_quote(pcr_mask: u32) -> str fails { cosmos.contracts.AppError }
+    /// Whether a TPM device is present and reachable on this host.
+    fn is_available() -> bool
+}

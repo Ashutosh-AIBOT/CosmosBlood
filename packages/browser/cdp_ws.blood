@@ -1,0 +1,130 @@
+namespace cosmos.browser
+
+/// A Chrome DevTools WebSocket endpoint as advertised by Chrome's
+/// `DevToolsActivePort` file: `ws://host:port/path` where `path` is like
+/// `/devtools/browser/<uuid>`.
+pub struct CdpWsTransport {
+    pub host: str
+    pub port: u16
+    pub path: str
+}
+
+pub fn CdpWsTransport.new(
+    move host: str,
+    port: u16,
+    move path: str,
+) -> CdpWsTransport {
+    CdpWsTransport { host, port, path }
+}
+
+/// Build the full WebSocket URL, e.g. `ws://127.0.0.1:9333/devtools/browser/abc`.
+pub fn cdp_ws_url(t: CdpWsTransport) -> str {
+    let out = "ws://"
+    out.push(t.host)
+    out.push(":")
+    std.text.push_u64(mut out, t.port.to_u64())
+    out.push(t.path)
+    out
+}
+
+/// Build a transport from a parsed `DevToolsEndpoint` (host is always loopback).
+pub fn cdp_ws_endpoint(ep: DevToolsEndpoint) -> CdpWsTransport {
+    CdpWsTransport {
+        host: "127.0.0.1",
+        port: ep.port,
+        path: ep.ws_path.clone(),
+    }
+}
+
+/// Build the HTTP/1.1 upgrade request for a CDP WebSocket connection.
+pub fn cdp_ws_handshake_request(t: CdpWsTransport, key: str) -> str {
+    let out = "GET "
+    out.push(t.path)
+    out.push(" HTTP/1.1\r\nHost: ")
+    out.push(t.host)
+    out.push(":")
+    std.text.push_u64(mut out, t.port.to_u64())
+    out.push("\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ")
+    out.push(key)
+    out.push("\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    out
+}
+
+/// Client nonce key for the opening handshake (RFC 6455): base64 of 16 bytes.
+pub fn cdp_ws_client_key(nonce: [u8; 16]) -> str {
+    std.enc.base64_str(nonce, std.enc.Base64.Standard)
+}
+
+/// A masked client-to-server WebSocket text frame (RFC 6455). The mask key is
+/// all zeros: syntactically valid, and callers that need real masking XOR the
+/// payload before calling.
+pub fn cdp_ws_text_frame(payload: [u8]) -> Vec<u8> {
+    let len = payload.len()
+    let out = std.bytes.Bytes.with_capacity(len + 10)
+    out.push_byte(0x81u8) // FIN + text opcode
+    if (len < 126u64) {
+        out.push_byte((0x80u64 | len).to_u8())
+    } else if (len < 65536u64) {
+        out.push_byte(0xfeu8) // 0x80 | 126
+        out.push_byte(((len >> 8u64) & 0xffu64).to_u8())
+        out.push_byte((len & 0xffu64).to_u8())
+    } else {
+        out.push_byte(0xffu8) // 0x80 | 127
+        let shift: u64 = 56u64
+        while (shift > 0u64) {
+            out.push_byte(((len >> shift) & 0xffu64).to_u8())
+            shift -= 8u64
+        }
+        out.push_byte((len & 0xffu64).to_u8())
+    }
+    let mask: [u8; 4] = [0u8, 0u8, 0u8, 0u8]
+    let m: u64 = 0
+    while (m < 4u64) {
+        out.push_byte(mask[m])
+        m += 1
+    }
+    out.push_bytes(payload)
+    out.into_vec()
+}
+
+/// Parse the first WebSocket frame header: `(opcode, masked, payload_len, header_len)`.
+pub fn cdp_ws_frame_header(bytes: [u8]) -> (u8, bool, u64, u64) fails { cosmos.contracts.BrowserError } {
+    if (bytes.len() < 2u64) {
+        fail cosmos.contracts.BrowserError.TransportClosed {
+            detail: "truncated WebSocket frame header",
+        }
+    }
+    let b0 = bytes[0]
+    let b1 = bytes[1]
+    let opcode = b0 & 0x0fu8
+    let masked = (b1 & 0x80u8) != 0u8
+    let len = (b1 & 0x7fu8).to_u64()
+    let header_len: u64 = 2
+    let payload_len: u64 = len
+    if (len == 126u64) {
+        if (bytes.len() < 4u64) {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "truncated WebSocket 16-bit length",
+            }
+        }
+        payload_len = (bytes[2].to_u64() << 8u64) | bytes[3].to_u64()
+        header_len = 4
+    } else if (len == 127u64) {
+        if (bytes.len() < 10u64) {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "truncated WebSocket 64-bit length",
+            }
+        }
+        payload_len = 0u64
+        let i: u64 = 2
+        while (i < 10u64) {
+            payload_len = (payload_len << 8u64) | bytes[i].to_u64()
+            i += 1
+        }
+        header_len = 10
+    }
+    if (masked) {
+        header_len += 4
+    }
+    (opcode, masked, payload_len, header_len)
+}

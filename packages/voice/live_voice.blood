@@ -1,0 +1,184 @@
+namespace cosmos.voice
+
+/// Structured result from a live speech-to-text transcription subprocess run.
+@derive(Eq, Show, std.Json)
+pub struct SttTranscriptResult {
+    pub ok: bool
+    pub text: str
+    pub exit_code: i32
+    pub timed_out: bool
+    pub engine: str
+}
+
+/// Structured result from a live text-to-speech synthesis subprocess run.
+@derive(Eq, Show, std.Json)
+pub struct TtsSynthesizeResult {
+    pub ok: bool
+    pub audio_path: Option<str>
+    pub exit_code: i32
+    pub timed_out: bool
+    pub engine: str
+}
+
+pub const STT_DEFAULT_TIMEOUT_NS: u64 = 30000000000u64
+pub const TTS_DEFAULT_TIMEOUT_NS: u64 = 30000000000u64
+pub const VOICE_MAX_OUTPUT_BYTES: u64 = 1048576u64
+
+/// Build a scrubbed command for an absolute voice STT/TTS binary.
+fn build_voice_command(
+    program: str,
+    args: Vec<str>,
+    cwd: str,
+    timeout_ns: u64,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let prog = program.trim()
+    if (prog.is_empty() || !prog.starts_with("/") || prog.contains("\0")) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "voice_program_invalid",
+            "pass_absolute_binary_path",
+        )
+    }
+    let base = std.sys.command(prog)
+    let out_args: std.Vec<str> = []
+    for a in args {
+        if (a.contains("\0")) {
+            fail cosmos.contracts.AppError.new(.ValidationFailed, "voice_arg_invalid", "remove_nul_from_arg")
+        }
+        out_args.push(a.clone())
+    }
+    let safe_cwd = if (cwd.trim().is_empty()) { base.cwd.clone() } else { cwd.trim() }
+    if (safe_cwd.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "voice_cwd_invalid", "fix_cwd")
+    }
+    std.sys.Command {
+        program: prog,
+        args: out_args,
+        cwd: safe_cwd,
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: base.stdout.clone(),
+        stderr: base.stderr.clone(),
+        timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+fn exit_code_of(status: std.sys.Exit) -> i32 {
+    match status {
+        std.sys.Exit.Code(n) => n.to_i32(),
+        std.sys.Exit.Signal(sig) => 128i32 + sig.to_i32(),
+        std.sys.Exit.Unknown => -1i32,
+    }
+}
+
+fn capture_text(bytes: [u8], max_bytes: u64) -> str {
+    let limit = if (bytes.len() < max_bytes) { bytes.len() } else { max_bytes }
+    let view = bytes[0..limit]
+    std.text.from_utf8_lossy(view)
+}
+
+/// Run `<binary> transcribe --model <model> --lang <lang> --file <audio>` and return a structured transcript.
+/// Never panics on spawn/timeout/non-zero exit; returns structured status.
+pub fn stt_transcribe_live(
+    binary: str,
+    audio_path: str,
+    model: str,
+    language: str,
+    timeout_ns: u64,
+) -> SttTranscriptResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let cmd = build_voice_command(
+        binary.clone(),
+        ["transcribe", "--model", model.clone(), "--lang", language.clone(), "--file", audio_path.clone()],
+        ".",
+        timeout_ns,
+    )?
+    let result = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return SttTranscriptResult {
+                    ok: false,
+                    text: "",
+                    exit_code: -1,
+                    timed_out: true,
+                    engine: binary.clone(),
+                }
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "voice_stt_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_binary_and_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return SttTranscriptResult {
+                ok: false,
+                text: capture_text(output.stdout, VOICE_MAX_OUTPUT_BYTES),
+                exit_code: exit_code_of(output.status),
+                timed_out: false,
+                engine: binary.clone(),
+            }
+        },
+    }
+    SttTranscriptResult {
+        ok: true,
+        text: capture_text(result.stdout, VOICE_MAX_OUTPUT_BYTES),
+        exit_code: exit_code_of(result.status),
+        timed_out: false,
+        engine: binary.clone(),
+    }
+}
+
+/// Run `<binary> synthesize --voice <voice> --text <text> --out <output_path>` and return a structured result.
+/// Never panics on spawn/timeout/non-zero exit; returns structured status.
+pub fn tts_synthesize_live(
+    binary: str,
+    text: str,
+    voice: str,
+    output_path: str,
+    timeout_ns: u64,
+) -> TtsSynthesizeResult needs { std.sys.Process } fails { cosmos.contracts.AppError } {
+    let cmd = build_voice_command(
+        binary.clone(),
+        ["synthesize", "--voice", voice.clone(), "--text", text.clone(), "--out", output_path.clone()],
+        ".",
+        timeout_ns,
+    )?
+    let result = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return TtsSynthesizeResult {
+                    ok: false,
+                    audio_path: .None,
+                    exit_code: -1,
+                    timed_out: true,
+                    engine: binary.clone(),
+                }
+            }
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "voice_tts_spawn_io:${std.sys.IoKind.message(kind)}",
+                "check_binary_and_permissions",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return TtsSynthesizeResult {
+                ok: false,
+                audio_path: .None,
+                exit_code: exit_code_of(output.status),
+                timed_out: false,
+                engine: binary.clone(),
+            }
+        },
+    }
+    TtsSynthesizeResult {
+        ok: true,
+        audio_path: .Some(output_path.clone()),
+        exit_code: exit_code_of(result.status),
+        timed_out: false,
+        engine: binary.clone(),
+    }
+}

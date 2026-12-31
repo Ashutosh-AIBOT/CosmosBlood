@@ -1,0 +1,261 @@
+namespace cosmos.agent_loop
+
+/// Each completed turn is persisted as an atomic checkpoint under
+/// `agent_loop/<run_id>/turn-N.json`; scope ownership is stored in `turn.tenant_id`
+/// and verified on every resume/step so cross-scope access fails closed.
+@derive(Eq, Show, std.Json)
+pub struct RunnerConfig {
+    pub state_root: str
+    pub scope_id: str
+    pub run_id: str
+    pub max_turns: u32 = 40u32
+    pub max_context_tokens: u64 = 128_000u64
+}
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum StepOutcome {
+    Continued,
+    Completed,
+    MaxTurnsReached,
+    ScopeDenied,
+}
+
+@derive(Eq, Show)
+pub enum SubagentAction {
+    None,
+    Enqueue { id: str, parent_id: Option<str>, depth: u64, role: str },
+    Transition { id: str, status: AgentTaskStatus, summary: str },
+}
+
+@derive(Eq, Show)
+pub struct StepRequest {
+    pub project_kind: ProjectKind = .Standard
+    pub est_tokens: u64 = 0
+    pub now_ms: u64 = 0
+    pub subagent_action: SubagentAction = .None
+    pub finish_run: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct RunnerState {
+    pub turns: Vec<AgentTurnRecord>
+    pub compaction: cosmos.agent_loop.prompt.CompactionState
+    pub ledger: SubagentLedger
+    pub saved_at_ms: u64 = 0
+}
+
+fn is_safe_runner_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+pub fn validate_runner_config(config: RunnerConfig) -> () fails { cosmos.contracts.AppError } {
+    let root = config.state_root.trim()
+    if (root.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_required", "configure_state_root")
+    }
+    if (!root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "use_absolute_state_root")
+    }
+    if (config.scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_id_required", "provide_scope_id")
+    }
+    if (!is_safe_runner_segment(config.scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    if (config.run_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "run_id_required", "provide_run_id")
+    }
+    if (!is_safe_runner_segment(config.run_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "run_id_invalid", "use_safe_run_id")
+    }
+    if (config.max_turns == 0u32) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "max_turns_invalid", "use_positive_max_turns")
+    }
+    if (config.max_context_tokens == 0u64) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "max_context_tokens_invalid", "use_positive_context_ceiling")
+    }
+    ()
+}
+
+fn turn_id_for(index: u32) -> str {
+    "turn-${index}"
+}
+
+fn scope_owned(config: RunnerConfig, stored_scope: str) -> bool {
+    stored_scope.trim() == config.scope_id.trim()
+}
+
+fn assert_checkpoint_scope(config: RunnerConfig) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    match load_checkpoint(config.state_root, config.run_id, "turn-1")? {
+        .Some(ckpt) => {
+            if (!scope_owned(config, ckpt.turn.tenant_id)) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "checkpoint_scope_mismatch", "resume_with_owner_scope")
+            }
+        }
+        .None => {}
+    }
+    ()
+}
+
+fn assert_state_scope(config: RunnerConfig, state: RunnerState) -> () fails { cosmos.contracts.AppError } {
+    for t in state.turns {
+        if (!scope_owned(config, t.tenant_id)) {
+            fail cosmos.contracts.AppError.new(.Forbidden, "runner_state_scope_mismatch", "use_state_owner_scope")
+        }
+    }
+    ()
+}
+
+/// Loads the sequential checkpoint chain for `run_id`, or returns a clean state.
+pub fn resume_or_init_run(
+    config: RunnerConfig,
+) -> RunnerState needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    validate_runner_config(config)?
+    let turns: Vec<AgentTurnRecord> = []
+    let compaction: cosmos.agent_loop.prompt.CompactionState = cosmos.agent_loop.prompt.CompactionState {}
+    let ledger: SubagentLedger = new_subagent_ledger()
+    let saved_at_ms: u64 = 0
+    let count: u32 = 0u32
+    let loading = true
+    while (loading) {
+        let next_index = count + 1u32
+        let next_id = turn_id_for(next_index)
+        match load_checkpoint(config.state_root, config.run_id, next_id)? {
+            .Some(ckpt) => {
+                if (!scope_owned(config, ckpt.turn.tenant_id)) {
+                    fail cosmos.contracts.AppError.new(.Forbidden, "checkpoint_scope_mismatch", "resume_with_owner_scope")
+                }
+                turns.push(ckpt.turn)
+                compaction = ckpt.compaction
+                ledger = ckpt.ledger
+                saved_at_ms = ckpt.saved_at_ms
+                count = next_index
+            }
+            .None => { loading = false }
+        }
+    }
+    RunnerState { turns, compaction, ledger, saved_at_ms }
+}
+
+fn ledger_has_task(ledger: SubagentLedger, id: str) -> bool {
+    for t in ledger.tasks {
+        if (t.id == id) { return true }
+    }
+    false
+}
+
+/// Appends one completed turn, updates compaction/ledger, and atomically saves it.
+pub fn run_step_and_checkpoint(
+    config: RunnerConfig,
+    state: RunnerState,
+    request: StepRequest,
+) -> (RunnerState, StepOutcome) needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    validate_runner_config(config)?
+    assert_state_scope(config, state)?
+    assert_checkpoint_scope(config)?
+    if (state.turns.len() >= config.max_turns.to_u64()) {
+        return (state.clone(), .MaxTurnsReached)
+    }
+
+    let numeric_turn = (state.turns.len() + 1u64).to_u32()
+    let next_turn_id = turn_id_for(numeric_turn)
+    match load_checkpoint(config.state_root, config.run_id, next_turn_id)? {
+        .Some(existing) => {
+            if (!scope_owned(config, existing.turn.tenant_id)) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "checkpoint_scope_mismatch", "use_checkpoint_owner_scope")
+            }
+            fail cosmos.contracts.AppError.new(.Conflict, "checkpoint_ahead_of_state", "resume_from_disk_before_step")
+        }
+        .None => {}
+    }
+
+    let reserve_tokens = config.max_context_tokens / 8u64
+    let decision = cosmos.agent_loop.prompt.plan_compaction(
+        state.compaction,
+        request.est_tokens,
+        config.max_context_tokens,
+        reserve_tokens,
+    )
+    let next_compaction = match decision {
+        .Compact { target_tokens, .. } => cosmos.agent_loop.prompt.CompactionState {
+            unanswered_count: state.compaction.unanswered_count + 1u32,
+            last_compacted_tokens: target_tokens,
+            active_turn_accepting_steer: state.compaction.active_turn_accepting_steer,
+        },
+        .Overflow { reason } => {
+            fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "compaction_overflow:${reason}", "start_new_thread_or_reduce_input")
+        },
+        .Skip | .DeferForSteer => cosmos.agent_loop.prompt.CompactionState {
+            unanswered_count: state.compaction.unanswered_count,
+            last_compacted_tokens: state.compaction.last_compacted_tokens,
+            active_turn_accepting_steer: state.compaction.active_turn_accepting_steer,
+        },
+    }
+
+    let next_ledger = state.ledger.clone()
+    let action = request.subagent_action.clone()
+    match action {
+        .None => {}
+        .Enqueue { id, parent_id, depth, role } => {
+            if (ledger_has_task(next_ledger, id)) {
+                fail cosmos.contracts.AppError.new(.Conflict, "subagent_duplicate", "use_unique_subagent_id")
+            }
+            if (!next_ledger.enqueue_task(id, parent_id, depth, role)) {
+                fail cosmos.contracts.AppError.new(.Conflict, "subagent_enqueue_rejected", "respect_depth_and_concurrency_limits")
+            }
+        }
+        .Transition { id, status, summary } => {
+            if (!next_ledger.transition(id, status, summary)) {
+                fail cosmos.contracts.AppError.new(.Conflict, "subagent_transition_rejected", "use_existing_nonterminal_task")
+            }
+        }
+    }
+
+    let prev_turn: Option<str> = if (state.turns.len() > 0u64) {
+        Option.Some(state.turns[state.turns.len() - 1u64].turn_id.clone())
+    } else {
+        .None
+    }
+    let blank_turn = AgentTurnRecord {
+        turn_id: next_turn_id,
+        thread_id: config.run_id.trim(),
+        tenant_id: config.scope_id.trim(),
+        project_kind: request.project_kind,
+        continuation_of: prev_turn,
+    }
+    let limits = TurnLimits { max_steps: 1u32, max_retries: 0u32, max_spend_cents: 0 }
+    let executing = step_turn(blank_turn, limits, 0)?
+    let completed_turn = transition_phase(executing, .Completed)
+
+    let next_turns = state.turns.clone()
+    next_turns.push(completed_turn.clone())
+    let checkpoint = LoopCheckpoint {
+        turn: completed_turn,
+        compaction: next_compaction,
+        ledger: next_ledger.clone(),
+        saved_at_ms: request.now_ms,
+    }
+    let next_state = RunnerState {
+        turns: next_turns,
+        compaction: next_compaction,
+        ledger: next_ledger,
+        saved_at_ms: request.now_ms,
+    }
+    let _saved = save_checkpoint(config.state_root, config.run_id, checkpoint)?
+    let outcome: StepOutcome = if (request.finish_run) {
+        .Completed
+    } else if (next_state.turns.len() >= config.max_turns.to_u64()) {
+        .MaxTurnsReached
+    } else {
+        .Continued
+    }
+    (next_state, outcome)
+}

@@ -18,11 +18,11 @@ test "reducer switches modes, panels, theme, and clears card on scope change" {
     assert s1.revision == 1
 
     let s2 = reduce(s1, move CosmosUiMsg.SelectCard(.Some("card-42")))
-    assert route_path(s2.clone()) == "cosmos:///L8/u1/code/card-42"
+    assert route_path(s2) == "cosmos:///L8/u1/code/card-42"
 
     let s3 = reduce(s2, move CosmosUiMsg.SelectScope("/L8/u1/L9/team"))
     assert s3.active_card_id is .None
-    assert route_path(s3.clone()) == "cosmos:///L8/u1/L9/team/code"
+    assert route_path(s3) == "cosmos:///L8/u1/L9/team/code"
 
     let s4 = reduce(s3, move CosmosUiMsg.ToggleSidebar)
     let s5 = reduce(s4, move CosmosUiMsg.ToggleRightPanel)

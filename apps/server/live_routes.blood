@@ -1,0 +1,53 @@
+namespace cosmos.server
+
+pub fn handle_settings_get(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    user: cosmos.repo.sqlite.LiveUserRow,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative }
+{
+    let section = match (parse_setting_section(req.path)) {
+        .Some(s) => s,
+        .None => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("bad_request", "invalid_settings_section"), set_cookie: .None },
+    }
+    let auth = auth_ctx_from_row(user.clone(), "session")
+    let got = try { cosmos.repo.sqlite.setting_get(db, auth, user.tenant_id.clone(), user.id.clone(), section.clone())? } catch {
+        cosmos.repo.RepoError.Forbidden { .. } => return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "cross_tenant_access_denied"), set_cookie: .None },
+        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("db_error", "setting_get_failed"), set_cookie: .None },
+    }
+    match (got) {
+        .Some(row) => HttpReply { status: 200u16, content_type: "application/json", body: setting_json(row, section), set_cookie: .None },
+        .None => HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "setting_not_found"), set_cookie: .None },
+    }
+}
+
+pub fn handle_settings_put(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    user: cosmos.repo.sqlite.LiveUserRow,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative }
+{
+    let section = match (parse_setting_section(req.path)) {
+        .Some(s) => s,
+        .None => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("bad_request", "invalid_settings_section"), set_cookie: .None },
+    }
+    let expected = try {
+        let s = parse_json_string_field(req.body, "expected_revision") ?? "0"
+        std.num.parse_i64(s.trim())?
+    } catch {
+        std.Malformed { .. } => 0i64,
+        std.Overflow {} => 0i64,
+    }
+    let payload = parse_json_string_field(req.body, "payload_json") ?? req.body.trim().clone()
+    let auth = auth_ctx_from_row(user.clone(), "session")
+    let rev = try {
+        cosmos.repo.sqlite.setting_upsert(db, auth, user.tenant_id.clone(), user.id.clone(), section.clone(), payload, expected)?
+    } catch {
+        cosmos.repo.RepoError.Conflict { expected_rev, actual_rev } => return HttpReply { status: 409u16, content_type: "application/json", body: "{\"error\":\"conflict\",\"message\":\"revision_conflict\",\"expected\":${expected_rev},\"actual\":${actual_rev}}", set_cookie: .None },
+        cosmos.repo.RepoError.Forbidden { .. } => return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "cross_tenant_access_denied"), set_cookie: .None },
+        _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("db_error", "setting_upsert_failed"), set_cookie: .None },
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"section\":\"${json_escape(section)}\",\"revision\":${rev},\"ok\":true}", set_cookie: .None }
+}

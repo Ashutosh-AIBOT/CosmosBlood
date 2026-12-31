@@ -1,0 +1,69 @@
+namespace cosmos.server
+
+pub fn handle_get_notifications(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let tenant_id = "tenant-default"
+    let items = try {
+        cosmos.modules.notifications.read_notifications(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.notifications.ScopedNotificationRecord>>(items)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_post_notifications(
+    state_root: str,
+    scope_id: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Random, ServerNative }
+{
+    let input = std.json.decode<NotifInput>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_notification_json"), set_cookie: .None } }
+    }
+    if (input.scope_id.trim() != scope_id.trim()) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "notification_scope_forbidden"), set_cookie: .None }
+    }
+    let tenant_id = "tenant-default"
+    let prefs = cosmos.modules.notifications.NotificationPrefs { sound_enabled: true, sound_volume: 70u8, os_notifications: true, phone_delivery: .Instant, quiet_start_minute: 1320u16, quiet_end_minute: 420u16 }
+    let urgency = if (input.urgency == "Critical") { cosmos.modules.notifications.AlertUrgency.Critical } else if (input.urgency == "Low") { cosmos.modules.notifications.AlertUrgency.Low } else { cosmos.modules.notifications.AlertUrgency.Normal }
+    let rec = try {
+        cosmos.modules.notifications.enqueue_notification(
+            state_root,
+            tenant_id.clone(),
+            scope_id.clone(),
+            input.notif_id.clone(),
+            input.title.clone(),
+            input.body.clone(),
+            urgency,
+            prefs,
+            now_ms_u64(),
+            true,
+        )?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = "{\"ok\":true,\"notif_id\":\"${json_escape(rec.notif_id)}\",\"delivered\":${rec.delivered},\"suppressed_reason\":${match rec.suppressed_reason { .Some(v) => "\"${json_escape(v)}\"", .None => "null" }}}"
+    HttpReply { status: 201u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+fn now_ms_u64() -> u64
+    needs { ServerNative }
+{
+    let ms = ServerNative.now_ms()
+    if (ms > 0i64) { ms.to_u64() } else { 1700000000001u64 }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct NotifInput {
+    pub notif_id: str
+    pub scope_id: str
+    pub title: str
+    pub body: str
+    pub urgency: str
+}

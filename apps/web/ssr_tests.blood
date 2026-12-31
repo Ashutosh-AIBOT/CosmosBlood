@@ -1,0 +1,189 @@
+namespace cosmos.web
+
+fn count_substr(haystack: str, needle: str) -> u64 {
+    let n = needle.len()
+    if (n == 0u64 || n > haystack.len()) { return 0u64 }
+    let total: u64 = 0u64
+    let i: u64 = 0u64
+    while (i + n <= haystack.len()) {
+        let matches = true
+        for j in 0..n {
+            if (haystack.byte(i + j) != needle.byte(j)) {
+                matches = false
+                break
+            }
+        }
+        if (matches) {
+            total = total + 1u64
+            i = i + n
+        } else {
+            i = i + 1u64
+        }
+    }
+    total
+}
+
+test "escape_html escapes XSS metacharacters byte-safely" {
+    let script = "<script>alert(1)</script>"
+    let escaped = escape_html(script)
+    assert escaped == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert !escaped.contains("<")
+    assert !escaped.contains(">")
+
+    let attr = "\" onclick=\"x\""
+    let attr_escaped = escape_html(attr)
+    assert attr_escaped == "&quot; onclick=&quot;x&quot;"
+    assert !attr_escaped.contains("\"")
+
+    let quote = escape_html("it's & <ok>")
+    assert quote == "it&#39;s &amp; &lt;ok&gt;"
+
+    let utf8 = escape_html("café <tag>")
+    assert utf8 == "café &lt;tag&gt;"
+}
+
+test "mode and settings slug sanitizers never reflect unknown input" {
+    assert sanitize_mode_slug("profile") == "profile"
+    assert sanitize_mode_slug("  AI  ") == "ai"
+    assert sanitize_mode_slug("settings") == "settings"
+    assert sanitize_mode_slug("workspace") == "workspace"
+    assert sanitize_mode_slug("<script>alert(1)</script>") == "workspace"
+    assert sanitize_mode_slug("\" onclick=\"x") == "workspace"
+    assert sanitize_mode_slug("bogus") == "workspace"
+
+    assert sanitize_settings_slug("secrets") == "secrets"
+    assert sanitize_settings_slug("  system-maintenance  ") == "system-maintenance"
+    assert sanitize_settings_slug("<script>alert(1)</script>") == "profile"
+    assert sanitize_settings_slug("unknown-section") == "profile"
+    assert sanitize_settings_slug("") == "profile"
+}
+
+test "settings hub renders 17 unique canonical sections with active aria-current" {
+    let hub = render_settings_hub_html("costs")
+    assert count_substr(hub, "data-settings-section=\"") == 17u64
+    assert count_substr(hub, "aria-current=\"page\"") == 1u64
+    assert hub.contains("data-settings-section=\"costs\" aria-current=\"page\">Costs</a>")
+
+    let ids = cosmos.ui_core.settings.all_settings_section_ids()
+    assert ids.len() == 17u64
+    for slug in ids {
+        assert hub.contains("data-settings-section=\"${slug}\"")
+    }
+
+    assert hub.contains("data-settings-group=\"account\"")
+    assert hub.contains("data-settings-group=\"ai-tools\"")
+    assert hub.contains("data-settings-group=\"access-network\"")
+    assert hub.contains("data-settings-group=\"preferences\"")
+    assert hub.contains("data-settings-group=\"system\"")
+
+    let malicious = render_settings_hub_html("<script>alert(1)</script>")
+    assert !malicious.contains("<script>")
+    assert count_substr(malicious, "data-settings-section=\"") == 17u64
+    assert malicious.contains("data-settings-section=\"profile\" aria-current=\"page\"")
+}
+
+test "card mode switcher renders exactly Normal Code and System" {
+    let bar = render_card_mode_bar_html("code")
+    assert count_substr(bar, "data-card-mode=\"") == 3u64
+    assert bar.contains(">Normal</button>")
+    assert bar.contains(">Code</button>")
+    assert bar.contains(">System</button>")
+    assert bar.contains("data-card-mode=\"code\" aria-pressed=\"true\"")
+    assert !bar.contains("Split")
+
+    let fallback = render_card_mode_bar_html("<script>alert(1)</script>")
+    assert !fallback.contains("<script>")
+    assert fallback.contains("data-card-mode=\"normal\" aria-pressed=\"true\"")
+
+    let upper = render_card_mode_bar_html("System")
+    assert upper.contains("data-card-mode=\"system\" aria-pressed=\"true\"")
+}
+
+test "token base css uses layers where and semantic tokens without raw colors" {
+    let css = render_token_base_css()
+    assert !css.contains("#")
+    assert !css.contains("rgb")
+    assert !css.contains("hsl")
+    assert css.contains("@layer")
+    assert css.contains(":where(")
+    assert css.contains("var(--page)")
+    assert css.contains("var(--surface)")
+    assert css.contains("var(--sidebar)")
+    assert css.contains("var(--text)")
+    assert css.contains("var(--muted)")
+    assert css.contains("var(--line)")
+    assert css.contains("var(--primary)")
+    assert css.contains("var(--selected)")
+    assert css.contains("var(--hover)")
+}
+
+test "render_cosmos_page emits accessible xss-safe dark and light shells" {
+    let dark = render_cosmos_page("settings", "appearance", "code", 3u32, true, true)
+    assert dark.starts_with("<!DOCTYPE html>")
+    assert dark.contains("data-theme=\"dark\"")
+    assert dark.contains("<meta http-equiv=\"Content-Security-Policy\"")
+    assert dark.contains("<header")
+    assert dark.contains("<nav")
+    assert dark.contains("<main")
+    assert dark.contains("<aside")
+    assert dark.contains("What should we work on?")
+    assert dark.contains("id=\"composer\"")
+    assert dark.contains("MCP: view (3 pending)")
+    assert !dark.contains("<script")
+    assert count_substr(dark, "data-cosmos-mode=\"") == 4u64
+    assert dark.contains("data-cosmos-mode=\"workspace\"")
+    assert dark.contains("data-cosmos-mode=\"profile\"")
+    assert dark.contains("data-cosmos-mode=\"ai\"")
+    assert dark.contains("data-cosmos-mode=\"settings\" aria-current=\"page\"")
+    assert count_substr(dark, "data-settings-section=\"") == 17u64
+    assert dark.contains("data-settings-section=\"appearance\" aria-current=\"page\"")
+    assert dark.contains(">Normal</button>")
+    assert dark.contains(">Code</button>")
+    assert dark.contains(">System</button>")
+    assert dark.contains("data-card-mode=\"code\" aria-pressed=\"true\"")
+    assert !dark.contains("Split")
+
+    let light = render_cosmos_page("profile", "secrets", "system", 0u32, false, false)
+    assert light.contains("data-theme=\"light\"")
+    assert !light.contains("data-theme=\"dark\"")
+    assert light.contains("MCP: use (0 pending)")
+    assert light.contains("data-settings-section=\"secrets\" aria-current=\"page\"")
+    assert light.contains("data-cosmos-mode=\"profile\" aria-current=\"page\"")
+    assert light.contains("data-card-mode=\"system\" aria-pressed=\"true\"")
+
+    let evil = render_cosmos_page("\"><script>alert(1)</script>", "<script>alert(2)</script>", "\" onclick=\"x", 1u32, true, true)
+    assert evil.starts_with("<!DOCTYPE html>")
+    assert !evil.contains("<script>alert(1)</script>")
+    assert !evil.contains("<script>alert(2)</script>")
+    assert !evil.contains("onclick=\"x\"")
+    assert evil.contains("data-cosmos-mode=\"workspace\" aria-current=\"page\"")
+    assert evil.contains("data-settings-section=\"profile\" aria-current=\"page\"")
+    assert evil.contains("data-card-mode=\"normal\" aria-pressed=\"true\"")
+}
+
+test "legacy renderers stay compatible for apps server" {
+    let home = render_cosmos_html("ai", 2u32, true)
+    assert home.contains("<!DOCTYPE html>")
+    assert home.contains("What should we work on?")
+    assert home.contains("MCP: view (2 pending)")
+    assert home.contains("AI Workspace")
+    assert home.contains("Settings")
+    assert count_substr(home, "data-settings-section=\"") == 17u64
+
+    let settings = render_settings_index_html()
+    assert settings.contains("AI Accounts")
+    assert settings.contains("Appearance")
+    assert settings.contains("System &amp; Maintenance")
+    assert count_substr(settings, "data-settings-section=\"") == 17u64
+    assert count_substr(settings, "aria-current=\"page\"") == 1u64
+
+    let settings_page = render_cosmos_html("settings", 0u32, true)
+    let combined = "${settings_page}${render_settings_index_html()}"
+    assert combined.starts_with("<!DOCTYPE html>")
+    assert combined.contains("data-cosmos-mode=\"settings\" aria-current=\"page\"")
+    assert count_substr(combined, "data-settings-section=\"") == 17u64
+    let ids = cosmos.ui_core.settings.all_settings_section_ids()
+    for slug in ids {
+        assert count_substr(combined, "data-settings-section=\"${slug}\"") == 1u64
+    }
+}

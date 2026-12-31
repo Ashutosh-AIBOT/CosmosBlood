@@ -1,0 +1,8 @@
+Package {
+    name: "cosmos.example.subprocess_runner"
+    version: "0.1.0"
+    src: "."
+    caps: [.Process, .Fs]
+    test_caps: [.Process, .Fs, .Env]
+    deps: []
+}

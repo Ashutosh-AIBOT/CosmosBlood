@@ -1,0 +1,11 @@
+[Unit]
+Description=CosmosBlood Environment Configuration
+Documentation=file:/etc/cosmos/cosmos.env.example
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]
+WantedBy=multi-user.target

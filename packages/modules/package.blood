@@ -2,11 +2,12 @@ Package {
     name: "cosmos.modules"
     version: "0.1.0"
     src: "."
-    caps: [.Clock, .Random]
+    caps: [.Clock, .Random, .Fs, .Env]
+    test_caps: [.Clock, .Random, .Fs, .Env]
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock, .Random] }
         Dep { name: "cosmos.identity", caps: [.Clock, .Random] }
-        Dep { name: "cosmos.security", caps: [.Clock, .Random] }
+        Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
     ]
 }

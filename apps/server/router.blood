@@ -5,69 +5,56 @@ pub struct HttpReply {
     pub status: u16
     pub content_type: str
     pub body: str
+    pub set_cookie: Option<str> = .None
 }
 
-/// Build JSON listing all 8 canonical CLI contracts from `cosmos.providers`.
-fn cli_registry_json() -> str {
-    let out = "[".clone()
+fn json_escape(raw: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(raw.len() + 8u64)
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b == 34u8) { buf.push_byte(92u8); buf.push_byte(34u8) }
+        else if (b == 92u8) { buf.push_byte(92u8); buf.push_byte(92u8) }
+        else if (b == 10u8) { buf.push_byte(92u8); buf.push_byte(110u8) }
+        else if (b == 13u8) { buf.push_byte(92u8); buf.push_byte(114u8) }
+        else if (b == 9u8) { buf.push_byte(92u8); buf.push_byte(116u8) }
+        else if (b < 32u8) { buf.push_byte(32u8) }
+        else { buf.push_byte(b) }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+fn cli_registry_json() -> str needs { std.sys.Fs, std.sys.Env } {
+    let out = "["
     let first = true
-    for cli in cosmos.providers.all_cli_kinds() {
-        let c = cosmos.providers.contract_for_cli(cli)
-        let id = cosmos.providers.cli_canonical_id(cli)
+    let detected = cosmos.providers.detect_all_clis_live()
+    for i in 0..detected.len() {
+        let item = detected[i]
         if (!first) { out.push(",") }
         first = false
-        out.push("{\"id\":\"${id}\",\"binary\":\"${c.binary_name}\",\"min_version\":\"${c.min_version}\"}")
+        let resolved_json = match item.resolved_path {
+            .Some(rp) => "\"${json_escape(rp)}\"",
+            .None => "null",
+        }
+        out.push("{\"id\":\"${item.id}\",\"binary\":\"${item.binary}\",\"min_version\":\"${item.min_version}\",\"installed\":${item.installed},\"resolved_path\":${resolved_json}}")
     }
     out.push("]")
     "{\"clis\":${out}}"
 }
 
-/// Unified pure-Blood HTTP request dispatcher for `cosmos-server`.
-/// Zero silent error swallowing: unknown paths always return HTTP 404 JSON.
-pub fn dispatch_http_request(method: str, raw_path: str) -> HttpReply {
-    let m = method.trim().lower()
-    let p = raw_path.trim()
-    if (m != "get") {
-        return HttpReply {
-            status: 405u16,
-            content_type: "application/json",
-            body: "{\"error\":\"method_not_allowed\"}",
-        }
+fn settings_sections_json() -> str {
+    "{\"sections\":[\"profile\",\"services\",\"ai-accounts\",\"browser\",\"mcp-servers\",\"plugins-skills\",\"secrets\",\"users-access\",\"connected-servers\",\"remote-control\",\"costs\",\"notifications\",\"chat\",\"voice\",\"appearance\",\"about\",\"system-maintenance\"],\"count\":17}"
+}
+
+fn validate_sse_cursor(req: HttpRequest) -> bool {
+    let raw_hdr = header_value(req, "last-event-id")
+    let raw_q = query_param(req.query, "after_cursor")
+    let candidate = match raw_hdr {
+        .Some(v) => v.trim(),
+        .None => match raw_q { .Some(v) => v.trim(), .None => return true },
     }
-    if (p == "/" || p == "/index.html") {
-        let html = cosmos.web.render_cosmos_html("ai", 0u32, true)
-        return HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: html }
-    }
-    if (p == "/settings") {
-        let nav = cosmos.web.render_settings_index_html()
-        let page = cosmos.web.render_cosmos_html("settings", 0u32, true)
-        return HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: "${page}${nav}" }
-    }
-    if (p == "/health" || p == "/api/v1/health") {
-        return HttpReply {
-            status: 200u16,
-            content_type: "application/json",
-            body: "{\"status\":\"ok\",\"engine\":\"blood\",\"members\":22}",
-        }
-    }
-    if (p == "/api/v1/cli-registry/detect") {
-        return HttpReply {
-            status: 200u16,
-            content_type: "application/json",
-            body: cli_registry_json(),
-        }
-    }
-    if (p == "/api/v1/mcp/status") {
-        let badge = cosmos.ui_core.build_mcp_navbar_badge(0u32, 0u32, true)
-        return HttpReply {
-            status: 200u16,
-            content_type: "application/json",
-            body: "{\"visible\":${badge.visible},\"connected_clients\":${badge.connected_clients},\"pending_approvals\":${badge.pending_approvals},\"mode\":\"view\"}",
-        }
-    }
-    HttpReply {
-        status: 404u16,
-        content_type: "application/json",
-        body: "{\"error\":\"not_found\",\"path\":\"${p}\"}",
+    if (candidate.is_empty()) { return true }
+    try { let _ = std.num.parse_u64(candidate)?; true } catch {
+        std.Malformed { .. } => false,
+        std.Overflow {} => false,
     }
 }

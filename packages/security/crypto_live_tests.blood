@@ -1,0 +1,18 @@
+namespace cosmos.security
+
+test "live libcrypto sha256 and pbkdf2 password round-trip pass" {
+    provide { std.sys.Host } {
+        provide { CryptoNative } {
+            let digest = sha256_hex_live("abc")?
+            assert digest == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+
+            let pw = std.Redacted.new("correct horse battery staple")
+            let wrong = std.Redacted.new("wrong horse battery staple")
+            let stored = hash_password_live(pw)?
+            assert stored.starts_with("$$pbkdf2-sha256$$i=210000$$")
+            assert verify_password_live(pw, stored)?
+            assert !verify_password_live(wrong, stored)?
+            assert !verify_password_live(pw, "not-a-valid-hash")?
+        }
+    }
+}

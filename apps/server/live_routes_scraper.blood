@@ -1,0 +1,26 @@
+namespace cosmos.server
+
+pub fn handle_post_scraper_validate(
+    body: str,
+) -> HttpReply
+{
+    let input = std.json.decode<ScraperValidateInput>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_scraper_validate_json"), set_cookie: .None } }
+    }
+    try {
+        cosmos.modules.scraper.validate_scraper_target_url(input.url.clone())?
+    } catch {
+        e => {
+            if (e.code == cosmos.contracts.ErrorCode.Forbidden) {
+                return HttpReply { status: 403u16, content_type: "application/json", body: "{\"error\":\"ssrf_target_blocked\",\"message\":\"${json_escape(e.message)}\",\"url\":\"${json_escape(input.url)}\"}", set_cookie: .None }
+            }
+            return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", e.message), set_cookie: .None }
+        }
+    };
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"url\":\"${json_escape(input.url)}\",\"blocked\":false}", set_cookie: .None }
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ScraperValidateInput {
+    pub url: str
+}

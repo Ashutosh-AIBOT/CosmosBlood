@@ -101,6 +101,20 @@ pub fn validate_origin_allowed(url: str, allowed_origins: [str]) -> str fails { 
     }
 }
 
+/// Honest capability flags for the Chromium engine: JavaScript, screenshots,
+/// DOM mutation, and the accessibility tree are all supported by Chrome via CDP.
+pub fn chromium_capabilities() -> cosmos.contracts.BrowserCapabilities {
+    cosmos.contracts.BrowserCapabilities {
+        engine_kind: .Chromium,
+        supports_js: true,
+        supports_screenshot: true,
+        supports_dom_mutation: true,
+        supports_axtree: true,
+        supports_cookies: true,
+        supports_tls_audited: false,
+    }
+}
+
 pub fn validate_session_request(req: cosmos.contracts.CreateBrowserSessionReq) -> () fails { cosmos.contracts.BrowserError } {
     if (req.owner_user_id.trim().is_empty() || req.scope_id.trim().is_empty() || req.profile_partition.trim().is_empty()) {
         fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {

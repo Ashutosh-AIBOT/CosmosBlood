@@ -73,7 +73,7 @@ fn strip_trailing_punct(s: str) -> str {
 
 pub fn normalize_lesson(lesson: str) -> str {
     let lowered = std.text.ascii_lower_str(lesson.trim())
-    strip_trailing_punct(lowered).trim().clone()
+    strip_trailing_punct(lowered).trim()
 }
 
 pub fn is_trivial_lesson(lesson: str) -> bool {
@@ -96,7 +96,7 @@ pub fn evaluate_promotion_bar(
     if (!trajectory_closed) { reasons.push("gate2_trajectory_must_be_closed") }
 
     let lesson_trim = candidate.lesson.trim()
-    let non_trivial = lesson_trim.len() >= 16 && !is_trivial_lesson(lesson_trim.clone())
+    let non_trivial = lesson_trim.len() >= 16 && !is_trivial_lesson(lesson_trim)
     if (!non_trivial) { reasons.push("gate3_lesson_trivial_or_too_short") }
 
     let no_fallback_regression = !candidate.fell_back

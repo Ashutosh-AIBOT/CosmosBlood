@@ -3,6 +3,10 @@ Package {
     version: "0.1.0"
     src: "."
     caps: []
+    test_caps: [.Fs, .Env, .Process]
+    ffi: Ffi {
+        symbols: ["cosmos_display_connect", "cosmos_display_create_window", "cosmos_display_create_surface", "cosmos_display_swap_buffers", "cosmos_display_close_window", "cosmos_display_disconnect"]
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
     ]

@@ -1,0 +1,259 @@
+namespace cosmos.server
+
+test "health endpoint returns db_ok engine and state" {
+    provide { std.sys.Host } {
+    let req = HttpRequest { method: "GET", raw_target: "/api/v1/health", path: "/api/v1/health", query: "", headers: [], body: "" }
+    let reply = dispatch_public_get(req, true, "{\"initialized\":true,\"registration_open\":false,\"authenticated\":false,\"csrf_token\":null}")
+    assert reply is .Some(_)
+    let r = reply ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+    assert r.status == 200u16
+    assert r.body.contains("\"db_ok\":true")
+    assert r.body.contains("\"engine\":\"blood\"")
+    assert r.body.contains("\"state\":\"ready\"")
+    }
+}
+
+test "guard rejects untrusted origin on mutating route" {
+    let trusted: Vec<str> = ["https://cosmos.example.com"]
+    let bad = req("POST", "/api/v1/costs", [
+        HttpHeader { name: "origin", value: "https://evil.example" },
+    ], "{}")
+    let denied = guard_live_origin(bad, trusted.clone())
+    assert denied is .Some(_)
+    let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+    assert r.status == 403u16
+    assert r.body.contains("untrusted_origin")
+}
+
+test "guard allows trusted origin on mutating route" {
+    let trusted: Vec<str> = ["https://cosmos.example.com"]
+    let ok = req("POST", "/api/v1/costs", [
+        HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+    ], "{}")
+    assert guard_live_origin(ok, trusted.clone()) is .None
+}
+
+test "guard requires CSRF header on mutating route" {
+    provide { cosmos.security.CryptoNative } {
+        let trusted: Vec<str> = ["https://cosmos.example.com"]
+        let raw = "session-token-1"
+        let missing = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+        ], "{}")
+        let denied = guard_csrf_for_raw(missing, raw.clone())
+        assert denied is .Some(_)
+        let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert r.status == 403u16
+        assert r.body.contains("csrf_token_required")
+
+        let csrf = try { csrf_token_for_raw(raw.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+        assert !csrf.is_empty()
+        let ok_req = req("POST", "/api/v1/costs", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+            HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() },
+        ], "{}")
+        assert guard_csrf_for_raw(ok_req, raw.clone()) is .None
+    }
+}
+
+test "scraper blocks loopback and RFC1918 and metadata hosts" {
+    let blocked = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://169.254.169.254/metadata" })
+    let r1 = handle_post_scraper_validate(blocked)
+    assert r1.status == 403u16
+    assert r1.body.contains("ssrf_target_blocked")
+
+    let spoofed = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://127.0.0.1.evil.com/" })
+    let r2 = handle_post_scraper_validate(spoofed)
+    assert r2.status == 403u16
+    assert r2.body.contains("ssrf_target_blocked")
+
+    let local = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "http://localhost/" })
+    let r3 = handle_post_scraper_validate(local)
+    assert r3.status == 403u16
+
+    let ok = std.json.encode<ScraperValidateInput>(ScraperValidateInput { url: "https://example.com/" })
+    let r4 = handle_post_scraper_validate(ok)
+    assert r4.status == 200u16
+    assert r4.body.contains("\"blocked\":false")
+}
+
+test "toolbox rejects path traversal in args" {
+    let bad = std.json.encode<ToolboxCheckInput>(ToolboxCheckInput { tool_key: "fs.read", args_text: "../../etc/passwd", requested_output_bytes: 0u64 })
+    let r = handle_post_toolbox_check(
+        cosmos.repo.AuthContext { user_id: "u1", tenant_id: "t1", role: .Owner, active_scope_id: "s1", active_level: "L8", session_id: "sess-1" },
+        cosmos.modules.toolbox.ToolboxScopeState { tenant_id: "t1", scope_id: "s1", enabled: true, default_tools: [], card_overrides: [], indexed_at_ms: 0u64, catalog: [] },
+        bad,
+    )
+    assert r.status == 403u16
+}
+
+test "costs ledger round trip in TempDir" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-costs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let empty = handle_get_costs(root.clone(), scope)
+        assert empty.status == 200u16
+        assert empty.body == "[]"
+
+        let entry_json = "{\"id\":\"c1\",\"scope_id\":\"${scope}\",\"project_label\":\"proj\",\"owner_user_id\":\"u1\",\"provider\":\"aws\",\"model_id\":\"gpt-4\",\"total_cost_microusd\":100,\"source\":\"Provider\",\"billing\":\"ApiKey\"}"
+        let post = handle_post_costs(root.clone(), scope, entry_json)
+        assert post.status == 201u16
+
+        let got = handle_get_costs(root.clone(), scope)
+        assert got.status == 200u16
+        assert got.body.contains("\"id\":\"c1\"")
+        assert got.body.contains("\"total_cost_microusd\":100")
+
+        let csv = handle_export_costs_csv(root.clone(), scope)
+        assert csv.status == 200u16
+        assert csv.content_type.starts_with("text/csv")
+        assert csv.body.contains("c1")
+    }
+}
+
+test "costs cross-scope isolation reads only own scope data" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-costs-x-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let entry_json = "{\"id\":\"c1\",\"scope_id\":\"scope-a\",\"project_label\":\"proj\",\"owner_user_id\":\"u1\",\"provider\":\"aws\",\"model_id\":\"gpt-4\",\"total_cost_microusd\":100,\"source\":\"Provider\",\"billing\":\"ApiKey\"}"
+        let _ = handle_post_costs(root.clone(), "scope-a", entry_json)
+        let other = handle_get_costs(root.clone(), "scope-b")
+        assert other.status == 200u16
+        assert !other.body.contains("\"id\":\"c1\"")
+    }
+}
+
+test "knowledge desk round trip in TempDir" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-know-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let empty = handle_get_knowledge(root.clone(), scope)
+        assert empty.status == 200u16
+        assert empty.body == "[]"
+
+        let item_json = "{\"id\":\"k1\",\"scope_id\":\"${scope}\",\"person_id\":\"u1\",\"kind\":\"News\",\"age_days\":0,\"title\":\"T1\",\"summary\":\"S1\",\"score\":5}"
+        let post = handle_post_knowledge(root.clone(), scope, item_json)
+        assert post.status == 201u16
+
+        let got = handle_get_knowledge(root.clone(), scope)
+        assert got.status == 200u16
+        assert got.body.contains("\"id\":\"k1\"")
+        assert got.body.contains("\"title\":\"T1\"")
+    }
+}
+
+test "reports journal append read and torn tail recovery" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-reports-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let day = "2026-12-31"
+        let ev_json = "{\"id\":\"e1\",\"scope_id\":\"${scope}\",\"card_id\":\"card-1\",\"source\":\"cli\",\"kind\":\"task\",\"status\":\"done\",\"title\":\"first\",\"timestamp_ms\":1000,\"day\":\"${day}\"}"
+        let post = handle_post_reports_journal(root.clone(), scope, ev_json)
+        assert post.status == 201u16
+
+        let got = handle_get_reports_journal(root.clone(), scope, day)
+        assert got.status == 200u16
+        assert got.body.contains("\"id\":\"e1\"")
+        assert got.body.contains("\"status\":\"done\"")
+
+        let path = cosmos.modules.reports.journal_path(root, scope, day)?
+        let raw = std.sys.Fs.read_text(path)?
+        std.sys.Fs.write(path, std.bytes.of_str("${raw}{\"id\":\"torn\""))?
+
+        let got2 = handle_get_reports_journal(root.clone(), scope, day)
+        assert got2.status == 200u16
+        assert got2.body.contains("\"id\":\"e1\"")
+    }
+}
+
+test "skills promotion gate rejects trivial lesson with 422" {
+    provide { std.sys.Host, ServerNative } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-skills-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let input = SkillPromoteInput {
+            id: "s1", scope_id: scope.clone(), origin_card_id: "card-1",
+            cue: "cue", lesson: "be careful", evidence: "ev",
+            trajectory_closed: true, fell_back: false,
+            verified_runs: 0, closed_trajectories: 0,
+            child_card_ids: [], domain_general: false,
+            contains_private_person_data: false,
+            target_layer: cosmos.contracts.LayerId.L8,
+        }
+        let body = std.json.encode<SkillPromoteInput>(input)
+        let r = handle_post_skills_promote(root.clone(), scope, body)
+        assert r.status == 422u16
+        assert r.body.contains("promotion_gate_failed")
+    }
+}
+
+test "skills promotion gate passes valid candidate" {
+    provide { std.sys.Host, ServerNative } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-skills-2-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let input = SkillPromoteInput {
+            id: "s2", scope_id: scope.clone(), origin_card_id: "card-1",
+            cue: "fix retry loop", lesson: "always close the transaction after retry", evidence: "logs show retry success",
+            trajectory_closed: true, fell_back: false,
+            verified_runs: 0, closed_trajectories: 0,
+            child_card_ids: ["c1", "c2"], domain_general: true,
+            contains_private_person_data: false,
+            target_layer: cosmos.contracts.LayerId.L8,
+        }
+        let body = std.json.encode<SkillPromoteInput>(input)
+        let r = handle_post_skills_promote(root.clone(), scope, body)
+        assert r.status == 200u16
+        assert r.body.contains("\"passed\":true")
+
+        let got = handle_get_skills(root.clone(), scope)
+        assert got.status == 200u16
+        assert got.body.contains("\"promoted\"")
+    }
+}
+
+test "notifications round trip in TempDir" {
+    provide { std.sys.Host, ServerNative } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-notif-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let notif_json = "{\"notif_id\":\"n1\",\"scope_id\":\"${scope}\",\"title\":\"Alert\",\"body\":\"Something happened\",\"urgency\":\"Normal\"}"
+        let post = handle_post_notifications(root.clone(), scope, notif_json)
+        assert post.status == 201u16
+
+        let got = handle_get_notifications(root.clone(), scope)
+        assert got.status == 200u16
+        assert got.body.contains("\"notif_id\":\"n1\"")
+        assert got.body.contains("\"title\":\"Alert\"")
+    }
+}
+
+test "schedules lease acquire then busy" {
+    provide { std.sys.Host, ServerNative } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-sched-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let scope = "scope-a"
+        let acquire_json = "{\"schedule_id\":\"sch-1\",\"owner_id\":\"owner-1\",\"scope_id\":\"${scope}\",\"ttl_ms\":60000}"
+        let r1 = handle_post_schedules_leases_acquire(root.clone(), scope, acquire_json)
+        assert r1.status == 200u16
+        assert r1.body.contains("\"outcome\":\"acquired\"")
+
+        let steal_json = "{\"schedule_id\":\"sch-1\",\"owner_id\":\"owner-2\",\"scope_id\":\"${scope}\",\"ttl_ms\":60000}"
+        let r2 = handle_post_schedules_leases_acquire(root.clone(), scope, steal_json)
+        assert r2.status == 409u16
+        assert r2.body.contains("\"outcome\":\"busy\"")
+    }
+}

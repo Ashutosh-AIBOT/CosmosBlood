@@ -1,0 +1,25 @@
+[Unit]
+Description=Cosmos Server
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cosmos-server
+EnvironmentFile=/etc/cosmos/cosmos.env
+WorkingDirectory=/app
+Restart=always
+RestartSec=5
+User=cosmos
+Group=cosmos
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/app/.cosmos-state
+CapabilityBoundingSet=
+AmbientCapabilities=
+SeccompProfile=/etc/cosmos/seccomp.json
+
+[Install]
+WantedBy=multi-user.target

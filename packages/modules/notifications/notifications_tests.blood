@@ -42,7 +42,7 @@ test "device registry add remove and active filter" {
 
     assert devices.len() == 2
     assert devices[0].label == "Phone New"
-    let active = active_device_ids(devices.clone())
+    let active = active_device_ids(devices)
     assert active.len() == 1
     assert active[0] == "d1"
 

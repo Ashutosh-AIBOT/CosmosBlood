@@ -88,7 +88,7 @@ pub fn empty_log() -> DiagnosticLog { DiagnosticLog { entries: [], bytes_used: 0
 
 pub fn append_log(log: DiagnosticLog, entry: DiagnosticEntry) -> DiagnosticLog {
     let next = log.clone()
-    let sz = entry_size(entry.clone())
+    let sz = entry_size(entry)
     next.entries.push(entry.clone())
     next.bytes_used = next.bytes_used + sz
     // Ring-buffer cap: drop oldest until within MAX_LOG_BYTES.

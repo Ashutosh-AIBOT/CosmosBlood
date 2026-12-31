@@ -1,0 +1,86 @@
+namespace cosmos.providers
+
+/// Explicit result of a failover selection attempt.
+@derive(Eq, Show, std.Json)
+pub struct FailoverPick {
+    pub account: Option<ProviderAccount>
+    pub attempts: u32
+    pub skipped_unusable: u32
+    pub skipped_breaker: u32
+}
+
+/// Select the next healthy account after `current_id`, skipping breaker-tripped keys.
+pub fn select_next_failover_account(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+    current_id: str,
+    breaker: FailoverBreaker,
+    now_ms: u64,
+) -> FailoverPick {
+    let ordered = failover_order(accounts, mode, pinned_id)
+    let seen_current = false
+    let attempts: u32 = 0u32
+    let skipped_unusable: u32 = 0u32
+    let skipped_breaker: u32 = 0u32
+    for acct in ordered {
+        if (!seen_current) {
+            if (acct.id == current_id) {
+                seen_current = true
+            }
+            continue
+        }
+        attempts = attempts + 1u32
+        if (!account_is_usable(acct.clone())) {
+            skipped_unusable = skipped_unusable + 1u32
+            continue
+        }
+        let key = "${cli_canonical_id(acct.cli)}|${acct.id}"
+        if (!breaker.allow(key, now_ms)) {
+            skipped_breaker = skipped_breaker + 1u32
+            continue
+        }
+        return FailoverPick {
+            account: .Some(acct.clone()),
+            attempts: attempts,
+            skipped_unusable: skipped_unusable,
+            skipped_breaker: skipped_breaker,
+        }
+    }
+    FailoverPick {
+        account: .None,
+        attempts: attempts,
+        skipped_unusable: skipped_unusable,
+        skipped_breaker: skipped_breaker,
+    }
+}
+
+/// Apply a classified failure to breaker + selection and return the next account.
+pub fn failover_after_failure(
+    accounts: Vec<ProviderAccount>,
+    mode: RoutingMode,
+    pinned_id: Option<str>,
+    current: ProviderAccount,
+    failure: ClassifiedFailure,
+    mut breaker: FailoverBreaker,
+    now_ms: u64,
+    cooldown_ms: u64,
+) -> FailoverPick {
+    let key = "${cli_canonical_id(current.cli)}|${current.id}"
+    if (should_trip_breaker(failure.kind)) {
+        breaker.trip(key, now_ms, cooldown_ms, failure.kind)
+    }
+    select_next_failover_account(accounts, mode, pinned_id, current.id.clone(), breaker, now_ms)
+}
+
+fn should_trip_breaker(kind: FailureKind) -> bool {
+    match kind {
+        .Auth => true,
+        .Quota => true,
+        .RateLimited => true,
+        .ModelUnavailable => true,
+        .UnsupportedInput => true,
+        .Blocked => true,
+        _ => false,
+    }
+}

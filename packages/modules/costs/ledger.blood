@@ -57,13 +57,25 @@ pub fn redact_project_for_viewer(entry: CostEntry, viewer_user_id: str, viewer_i
     "[Private Project]"
 }
 
-/// Escape CSV cell values against spreadsheet formula injection (`=`, `+`, `-`, `@`).
+/// Escape CSV cell values against quote breakage and spreadsheet formula injection.
 pub fn csv_escape_safe(raw: str) -> str {
     if (raw.len() == 0u64) { return "\"\"" }
     let first = raw.byte(0u64)
-    let dangerous = first == 61u8 || first == 43u8 || first == 45u8 || first == 64u8
+    let dangerous = first == 61u8 || first == 43u8 || first == 45u8 || first == 64u8 || first == 9u8 || first == 13u8 || first == 10u8
+    let buf = std.bytes.Bytes.with_capacity(raw.len() + 4u64)
+    buf.push_byte(34u8)
     if (dangerous) {
-        return "\"'${raw}\""
+        buf.push_byte(39u8)
     }
-    "\"${raw}\""
+    for i in 0..raw.len() {
+        let b = raw.byte(i)
+        if (b == 34u8) {
+            buf.push_byte(34u8)
+            buf.push_byte(34u8)
+        } else {
+            buf.push_byte(b)
+        }
+    }
+    buf.push_byte(34u8)
+    std.text.from_utf8_lossy(buf.view_of())
 }

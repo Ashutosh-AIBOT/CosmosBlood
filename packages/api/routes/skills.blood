@@ -54,7 +54,7 @@ fn enforce(
     needs { cosmos.security.CsrfSigner }
     fails { cosmos.contracts.AppError }
 {
-    cosmos.api.enforce_guard(req, policy, auth.clone(), trusted_origins, csrf_secret)?
+    cosmos.api.enforce_guard(req, policy, auth, trusted_origins, csrf_secret)?
     let .Some(ctx) = auth else { fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again") }
     ctx.clone()
 }
@@ -64,7 +64,7 @@ pub fn handle_list_skills(req: cosmos.api.IncomingRequest, auth: Option<cosmos.r
 {
     let .Some(policy) = skills_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path") }
     let ctx = enforce(req, policy, auth, trusted_origins, csrf_secret)?
-    let (skills, pending, archived_count) = cosmos.modules.skills.list_visible(ctx.clone(), state, ctx.tenant_id, ctx.active_scope_id)?
+    let (skills, pending, archived_count) = cosmos.modules.skills.list_visible(ctx, state, ctx.tenant_id, ctx.active_scope_id)?
     SkillsListResponse { skills, pending_proposals: pending, archived_count }
 }
 
@@ -73,7 +73,7 @@ pub fn handle_propose_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos
 {
     let .Some(policy) = skills_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path") }
     let ctx = enforce(req, policy, auth, trusted_origins, csrf_secret)?
-    cosmos.modules.skills.propose_skill(ctx.clone(), state, ctx.tenant_id, ctx.active_scope_id, proposal_id, body.candidate, body.target_layer, now_ms)?
+    cosmos.modules.skills.propose_skill(ctx, state, ctx.tenant_id, ctx.active_scope_id, proposal_id, body.candidate, body.target_layer, now_ms)?
 }
 
 pub fn handle_toggle_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, move state: cosmos.modules.skills.SkillsVaultState, body: SkillToggleRequest, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.skills.SkillsVaultState, cosmos.modules.skills.SkillRecord)
@@ -82,7 +82,7 @@ pub fn handle_toggle_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos.
     let .Some(policy) = skills_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path") }
     let ctx = enforce(req, policy, auth, trusted_origins, csrf_secret)?
     let id = skill_id_from_path(req.path, "/toggle")?
-    cosmos.modules.skills.toggle_skill(ctx.clone(), state, ctx.tenant_id, ctx.active_scope_id, id, body.enabled)?
+    cosmos.modules.skills.toggle_skill(ctx, state, ctx.tenant_id, ctx.active_scope_id, id, body.enabled)?
 }
 
 pub fn handle_evaluate_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, state: cosmos.modules.skills.SkillsVaultState, body: SkillEvaluateRequest, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> cosmos.modules.skills.PromotionGateResult
@@ -91,7 +91,7 @@ pub fn handle_evaluate_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmo
     let .Some(policy) = skills_route_policy(req.method, req.path) else { fail cosmos.contracts.AppError.new(.NotFound, "route_not_found", "verify_endpoint_path") }
     let ctx = enforce(req, policy, auth, trusted_origins, csrf_secret)?
     let id = skill_id_from_path(req.path, "/evaluate")?
-    cosmos.modules.skills.evaluate_skill(ctx.clone(), state, ctx.tenant_id, ctx.active_scope_id, id, body.candidate, body.target_layer)?
+    cosmos.modules.skills.evaluate_skill(ctx, state, ctx.tenant_id, ctx.active_scope_id, id, body.candidate, body.target_layer)?
 }
 
 pub fn handle_promote_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, move state: cosmos.modules.skills.SkillsVaultState, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.skills.SkillsVaultState, cosmos.modules.skills.SkillRecord)
@@ -101,7 +101,7 @@ pub fn handle_promote_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos
     let ctx = enforce(req, policy, auth, trusted_origins, csrf_secret)?
     let proposal_id = skill_id_from_path(req.path, "/promote")?
     let skill_id = "skill-${proposal_id}"
-    cosmos.modules.skills.promote_proposal(ctx.clone(), state, ctx.tenant_id, ctx.active_scope_id, proposal_id, skill_id)?
+    cosmos.modules.skills.promote_proposal(ctx, state, ctx.tenant_id, ctx.active_scope_id, proposal_id, skill_id)?
 }
 
 pub fn handle_retire_skill(req: cosmos.api.IncomingRequest, auth: Option<cosmos.repo.AuthContext>, move state: cosmos.modules.skills.SkillsVaultState, archive_id: str, body: SkillRetireRequest, now_ms: u64, trusted_origins: [str], csrf_secret: std.Redacted<str>) -> (cosmos.modules.skills.SkillsVaultState, cosmos.modules.skills.ArchivedSkill)

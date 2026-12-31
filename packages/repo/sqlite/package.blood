@@ -2,7 +2,14 @@ Package {
     name: "cosmos.repo.sqlite"
     src: "."
     caps: [.Clock, .Fs, .Random, .Stdio]
-    test_caps: [.Scheduler]
+    test_caps: [.Env, .Fs, .Scheduler]
+    ffi: Ffi {
+        symbols: ["cosmos_sqlite_*"]
+        common: Link {
+            c_sources: ["cosmos_sqlite_shim.c", "cosmos_sqlite_auth_shim.c"]
+            libs: ["sqlite3"]
+        }
+    }
     deps: [
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock] }

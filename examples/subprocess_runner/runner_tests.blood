@@ -1,0 +1,71 @@
+namespace cosmos.example.subprocess_runner
+
+fn sh_cmd(script: str) -> std.sys.Command {
+    std.sys.Command {
+        program: "/bin/sh",
+        args: ["-c", script.clone()],
+        cwd: "/tmp",
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: 5000000000u64,
+        raw_win_args: .None,
+    }
+}
+
+test "captures stdout and exit code 0" {
+    provide { std.sys.Host } {
+        let r = run(sh_cmd("echo hello runner"))?
+        assert r.ok
+        assert r.exit_code == 0
+        assert r.stdout.contains("hello runner")
+        assert !r.timed_out
+    }
+}
+
+test "reports non-zero exit without failing" {
+    provide { std.sys.Host } {
+        let r = run(sh_cmd("echo broken >&2; exit 3"))?
+        assert !r.ok
+        assert r.exit_code == 3
+        assert r.stderr.contains("broken")
+        assert !r.timed_out
+    }
+}
+
+test "reports a timeout as timed_out instead of failing" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.Command {
+            program: "/bin/sh",
+            args: ["-c", "sleep 2"],
+            cwd: "/tmp",
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 50000000u64,
+            raw_win_args: .None,
+        }
+        let r = run(cmd)?
+        assert !r.ok
+        assert r.timed_out
+    }
+}
+
+test "fails with IoError when the binary does not exist" {
+    provide { std.sys.Host } {
+        let cmd = std.sys.Command {
+            program: "/nonexistent/bin/cosmos-missing",
+            args: [],
+            cwd: "/tmp",
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: std.sys.Stream.Capture,
+            stderr: std.sys.Stream.Capture,
+            timeout_ns: 5000000000u64,
+            raw_win_args: .None,
+        }
+        run(cmd) catch {
+            std.sys.IoError { .. } => { return }
+        }
+        assert false
+    }
+}

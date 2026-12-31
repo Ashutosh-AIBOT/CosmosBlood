@@ -1,0 +1,75 @@
+namespace cosmos.example.http_client
+
+pub struct HttpResult {
+    pub status: u64
+    pub ok: bool
+    pub headers: str
+    pub body: str
+}
+
+/// GET `url` through the `curl` extern service, bounded by `timeout_ms`.
+/// `env` replaces the child environment (pass `.Some` with a `PATH` that
+/// resolves `curl` to a test mock, or `.None` for the default `PATH`).
+/// The response is split on the first blank line into headers and body.
+pub fn get(url: str, timeout_ms: u64, env: Option<Vec<str>>) -> HttpResult needs { std.sys.Process } fails { std.sys.IoError } {
+    let seconds = timeout_ms / 1000u64
+    let resolved_env = env ?? ["PATH=/usr/bin:/bin"]
+    let cmd = std.sys.Command {
+        program: "curl",
+        args: ["-sS", "--max-time", "${seconds}", "-D", "-", url.clone()],
+        cwd: "/tmp",
+        env: .Some(resolved_env),
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        timeout_ns: timeout_ms * 1_000_000u64,
+        raw_win_args: .None,
+    }
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind, path } => {
+            if (kind == .TimedOut) {
+                return HttpResult {
+                    status: 0,
+                    ok: false,
+                    headers: "",
+                    body: "timed_out",
+                }
+            }
+            fail std.sys.IoError { kind, path }
+        },
+        std.sys.Nonzero { output } => {
+            return HttpResult {
+                status: 0,
+                ok: false,
+                headers: "",
+                body: output.stderr,
+            }
+        },
+    }
+    let (headers, body) = split_headers(out.stdout)
+    let status = parse_status(headers)
+    HttpResult {
+        status: status,
+        ok: status >= 200u64 && status < 300u64,
+        headers: headers,
+        body: body,
+    }
+}
+
+fn split_headers(combined: str) -> (str, str) {
+    let sep = "\r\n\r\n"
+    let idx = combined.find(sep) catch { NotFound => combined.len() }
+    if (idx >= combined.len()) {
+        return (combined, "")
+    }
+    let body_start = idx + sep.len()
+    (combined[0..idx], combined[body_start..])
+}
+
+fn parse_status(headers: str) -> u64 {
+    let .Some(first) = headers.lines().get_cloned(0) else { return 0u64 }
+    let parts = first.split(" ")
+    let .Some(token) = parts.get_cloned(1) else { return 0u64 }
+    std.num.parse_u64(token) catch { .. => 0u64 }
+}

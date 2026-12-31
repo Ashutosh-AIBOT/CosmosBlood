@@ -198,7 +198,7 @@ pub fn handle_compact_request(
     let .Some(ctx) = auth else {
         fail cosmos.contracts.AppError.new(.Unauthorized, "authentication_required", "sign_in_again")
     }
-    let idx = find_active_index(active, ctx.tenant_id.clone(), thread_id.clone())
+    let idx = find_active_index(active, ctx.tenant_id, thread_id)
     if (idx is .Some(_)) {
         fail cosmos.contracts.AppError.new(.Conflict, "active_turn_blocks_compaction", "wait_for_turn_end")
     }

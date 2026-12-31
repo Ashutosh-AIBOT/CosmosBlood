@@ -2,7 +2,7 @@ namespace cosmos.agent_loop.prompt
 
 pub const MAX_COMPACTIONS_UNANSWERED: u32 = 4u32
 
-@derive(Eq, Show, std.Json)
+@derive(Copy, Eq, Show, std.Json)
 pub struct CompactionState {
     pub unanswered_count: u32 = 0u32
     pub last_compacted_tokens: u64 = 0

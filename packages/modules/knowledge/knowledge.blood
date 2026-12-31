@@ -89,7 +89,7 @@ pub fn filter_items(items: Vec<KnowledgeItem>, q: KnowledgeQuery) -> Vec<Knowled
     let cap = clamp_limit(if (q.limit == 0u32) { DEFAULT_QUERY_LIMIT } else { q.limit })
     let count: u32 = 0u32
     for item in items {
-        if (!matches_query(item.clone(), q.clone())) { continue }
+        if (!matches_query(item, q)) { continue }
         if (count >= cap) { break }
         out.push(item.clone())
         count = count + 1u32
@@ -154,7 +154,7 @@ pub fn rag_candidates(items: Vec<KnowledgeItem>, scope_id: str, limit: u32) -> V
         for item in items {
             if (count >= cap) { break }
             if (bucket_rank(item.bucket) != pass) { continue }
-            if (!eligible_for_rag(item.clone(), scope_id.clone())) { continue }
+            if (!eligible_for_rag(item, scope_id)) { continue }
             out.push(item.clone())
             count = count + 1u32
         }

@@ -79,8 +79,8 @@ pub fn is_over_budget(ledger: CostLedger) -> bool {
 }
 
 pub fn budget_alert_message(ledger: CostLedger) -> Option<str> {
-    if (!is_over_budget(ledger.clone())) { return .None }
-    let spend = total_spend_micro(ledger.clone())
+    if (!is_over_budget(ledger)) { return .None }
+    let spend = total_spend_micro(ledger)
     let cap = ledger.budget_micro_usd
     .Some("budget_exceeded: spend ${spend} micro_usd > cap ${cap} micro_usd")
 }
@@ -106,7 +106,7 @@ pub fn in_window(day_iso: str, since_day_iso: str, until_day_iso: str) -> bool {
 fn aggregate_by(events: Vec<UsageEvent>, since: str, until: str, kind: str) -> Vec<AggregateRow> {
     let out: Vec<AggregateRow> = []
     for ev in events {
-        if (!in_window(ev.day_iso.clone(), since.clone(), until.clone())) { continue }
+        if (!in_window(ev.day_iso, since, until)) { continue }
         let key = match kind {
             "provider" => ev.provider.clone(),
             "model" => ev.model_id.clone(),
@@ -174,7 +174,7 @@ pub fn csv_escape(field: str) -> str {
 pub fn to_csv(rows: Vec<AggregateRow>) -> str {
     let out = "key,calls,unpriced_calls,spend_micro_usd\n"
     for r in rows {
-        let key = csv_escape(r.key.clone())
+        let key = csv_escape(r.key)
         let calls = r.calls
         let unpriced = r.unpriced_calls
         let spend = r.spend_micro_usd

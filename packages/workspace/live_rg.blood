@@ -1,0 +1,136 @@
+namespace cosmos.workspace
+
+/// Guarded ripgrep binary path.
+pub const RG_PATH: str = "/usr/bin/rg"
+/// Max stdout bytes captured from rg.
+pub const RG_CAPTURE_BYTES: u64 = 65536u64
+/// Max file size rg will scan.
+pub const RG_MAX_FILESIZE: str = "2M"
+/// rg process timeout in nanoseconds (10 seconds).
+pub const RG_TIMEOUT_NS: u64 = 10000000000u64
+
+/// A single ripgrep match.
+@derive(Eq, Show, std.Json)
+pub struct RgMatch {
+    pub path: str
+    pub text: str
+}
+
+/// Result of a guarded ripgrep search.
+@derive(Eq, Show, std.Json)
+pub struct RgResult {
+    pub matches: Vec<RgMatch>
+    pub exit_code: i32
+}
+
+/// Validate that an rg search pattern is safe (no null, traversal, or absolute escape).
+fn is_safe_rg_pattern(pattern: str) -> bool {
+    let p = pattern.trim()
+    if (p.is_empty()) { return false }
+    if (p.contains("\0")) { return false }
+    if (p.contains("..")) { return false }
+    if (p.starts_with("/")) { return false }
+    true
+}
+
+/// Validate that an optional subpath is safe relative to the workspace root.
+fn is_safe_rg_subpath(subpath: str) -> bool {
+    if (subpath.is_empty()) { return true }
+    if (subpath.contains("\0")) { return false }
+    if (subpath.contains("..")) { return false }
+    if (subpath.starts_with("/")) { return false }
+    if (subpath.starts_with("\\")) { return false }
+    for i in 0..subpath.len() {
+        let b = subpath.byte(i)
+        if (b == 0u8 || b == 10u8 || b == 13u8) { return false }
+    }
+    true
+}
+
+/// Parse rg line-oriented output into match records.
+fn parse_rg_lines(output: str) -> Vec<RgMatch> {
+    let out: Vec<RgMatch> = []
+    for line in output.lines() {
+        if (line.is_empty()) { continue }
+        let idx = line.find(":") catch { std.NotFound { .. } => 0u64 }
+        if (idx == 0u64) { continue }
+        let path = line[0..idx].clone()
+        let rest = line[(idx + 1u64)..].clone()
+        out.push(RgMatch { path: path, text: rest })
+    }
+    out
+}
+
+/// Run a guarded ripgrep search within a confined workspace root.
+/// Uses /usr/bin/rg directly with --no-follow, --max-filesize 2M, --color never,
+/// bounded stdout (64 KiB), 10s timeout, and a clean env (PATH=/usr/bin:/bin).
+pub fn run_guarded_rg(
+    root_dir: str,
+    pattern: str,
+    subpath: Option<str>,
+    max_count: Option<u64>,
+) -> RgResult needs { std.sys.Fs, std.sys.Process } fails { cosmos.contracts.AppError } {
+    let safe_root = validate_live_git_root(root_dir)?
+
+    if (!is_safe_rg_pattern(pattern)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "rg_pattern_invalid", "use_safe_pattern")
+    }
+
+    let sp: str = match subpath {
+        .Some(p) => {
+            if (!is_safe_rg_subpath(p)) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "rg_subpath_invalid", "use_relative_subpath")
+            }
+            p.clone()
+        }
+        .None => ""
+    }
+
+    let base = std.sys.command(RG_PATH)
+    let out_args: Vec<str> = ["--no-follow", "--max-filesize", RG_MAX_FILESIZE, "--color", "never", pattern.clone()]
+    if (!sp.is_empty()) {
+        out_args.push(sp)
+    }
+    match max_count {
+        .Some(n) => {
+            out_args.push("--max-count")
+            out_args.push("${n}")
+        }
+        .None => {}
+    }
+    out_args.push(".")
+
+    let cmd = std.sys.Command {
+        program: RG_PATH,
+        args: out_args,
+        cwd: safe_root,
+        env: .Some(["PATH=/usr/bin:/bin"]),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: RG_TIMEOUT_NS,
+        raw_win_args: .None,
+    }
+
+    let out = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            fail cosmos.contracts.AppError.new(
+                .InternalError,
+                "rg_exec_io:${std.sys.IoKind.message(kind)}",
+                "check_rg_binary",
+            )
+        },
+        std.sys.Nonzero { output } => {
+            return RgResult {
+                matches: parse_rg_lines(capture_stdout(output.stdout)),
+                exit_code: exit_code_of(output.status),
+            }
+        }
+    }
+
+    RgResult {
+        matches: parse_rg_lines(capture_stdout(out.stdout)),
+        exit_code: exit_code_of(out.status),
+    }
+}

@@ -1,0 +1,51 @@
+namespace cosmos.server
+
+pub fn handle_teams_list(
+    state_root: str,
+    scope_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entries = try {
+        cosmos.modules.costs.read_cost_entries(state_root, scope_id.clone(), scope_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_teams_invite(
+    state_root: str,
+    body: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entry = std.json.decode<cosmos.modules.costs.CostEntry>(body) catch {
+        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_invite_json"), set_cookie: .None } }
+    };
+    try {
+        cosmos.modules.costs.append_cost_entry(state_root, entry.scope_id.clone(), entry)?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"invited\":\"${json_escape(entry.scope_id)}\"}", set_cookie: .None }
+}
+
+pub fn handle_teams_get(
+    state_root: str,
+    team_id: str,
+) -> HttpReply
+    needs { std.sys.Fs }
+{
+    let entries = try {
+        cosmos.modules.costs.read_cost_entries(state_root, team_id.clone(), team_id.clone())?
+    } catch {
+        e => { return app_error_to_reply(e) }
+    };
+    if (entries.len() == 0u64) {
+        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "team_not_found"), set_cookie: .None }
+    }
+    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}

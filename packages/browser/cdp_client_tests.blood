@@ -1,0 +1,174 @@
+namespace cosmos.browser
+
+test "cdp_decode_message splits responses from events and parses frame navigation" {
+    let resp = cdp_decode_message("{\"id\":7,\"result_json\":\"{\\\"ok\\\":true}\",\"error_message\":null}")?
+    match resp {
+        .Response(r) => {
+            assert r.id == 7u64
+            assert r.result_json == .Some("{\"ok\":true}")
+            assert r.error_message == .None
+        }
+        .Event(_e) => assert false,
+    }
+
+    let ev = cdp_decode_message(
+        "{\"method\":\"Page.frameNavigated\",\"params\":{\"frame\":{\"id\":\"f1\",\"parent_id\":null,\"url\":\"https://approved.local/\"}}}",
+    )?
+    match ev {
+        .Event(inner) => assert inner == CdpEvent.PageFrameNavigated { frame_id: "f1", parent_frame_id: .None, url: "https://approved.local/" }
+        .Response(r) => assert false,
+    }
+
+    let load = cdp_decode_message("{\"method\":\"Page.loadEventFired\",\"params\":{\"timestamp\":1234.5}}")?
+    match load {
+        .Event(inner) => assert inner == CdpEvent.PageLoadEventFired { timestamp: 1234.5 }
+        .Response(r) => assert false,
+    }
+
+    let created = cdp_decode_message(
+        "{\"method\":\"Target.created\",\"params\":{\"targetId\":\"t1\",\"sessionId\":\"s1\",\"url\":\"about:blank\"}}",
+    )?
+    match created {
+        .Event(inner) => assert inner == CdpEvent.TargetCreated { target_id: "t1", session_id: .Some("s1"), url: "about:blank" }
+        .Response(r) => assert false,
+    }
+
+    let destroyed = cdp_decode_message("{\"method\":\"Target.destroyed\",\"params\":{\"targetId\":\"t1\"}}")?
+    match destroyed {
+        .Event(inner) => assert inner == CdpEvent.TargetDestroyed { target_id: "t1" }
+        .Response(r) => assert false,
+    }
+
+    let other = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":\"frame-data-123\"}")?
+    match other {
+        .Event(inner) => assert inner == CdpEvent.Other { method: "Page.screencastFrame", params_json: "frame-data-123" }
+        _ => assert false,
+    }
+
+    let object_params = cdp_decode_message("{\"method\":\"Page.screencastFrame\",\"params\":{\"data\":\"abc\"}}")?
+    match object_params {
+        .Event(inner) => assert inner == CdpEvent.Other { params_json: "{}", method: "Page.screencastFrame" }
+        _ => assert false,
+    }
+
+    let malformed = try {
+        let _m = cdp_decode_message("not-json")?
+        false
+    } catch {
+        cosmos.contracts.BrowserError.TransportClosed { .. } => true
+        cosmos.contracts.BrowserError.UnsupportedCapability { .. }
+        | cosmos.contracts.BrowserError.DisallowedOrigin { .. }
+        | cosmos.contracts.BrowserError.SessionNotFound { .. }
+        | cosmos.contracts.BrowserError.TargetChanged { .. }
+        | cosmos.contracts.BrowserError.NavigationFailed { .. }
+        | cosmos.contracts.BrowserError.ElementNotFound { .. }
+        | cosmos.contracts.BrowserError.Timeout { .. }
+        | cosmos.contracts.BrowserError.AdmissionLimitExceeded { .. } => false
+    }
+    assert malformed
+}
+
+test "CdpClient matches responses to pending requests and stashes events" {
+    let client = CdpClient.new()
+    let req = CdpClient.send_request(mut client, .None, "Page.navigate", "{\"url\":\"https://approved.local/\"}")?
+    assert req.id == 1u64
+    assert client.pending.len() == 1u64
+
+    let reply = "{\"id\":${req.id},\"result_json\":\"{\\\"frameId\\\":\\\"fr1\\\"}\",\"error_message\":null}"
+    let msg = cdp_decode_message(reply)?
+    match CdpClient.feed(mut client, move msg) {
+        .Some(r) => {
+            assert r.id == req.id
+            assert r.result_json == .Some("{\"frameId\":\"fr1\"}")
+        }
+        .None => assert false,
+    }
+    assert client.pending.is_empty()
+
+    let ev = cdp_decode_message("{\"method\":\"Page.loadEventFired\",\"params\":{\"timestamp\":1.0}}")?
+    match CdpClient.feed(mut client, move ev) {
+        .Some(_) => assert false
+        .None => {}
+    }
+    assert client.events.len() == 1u64
+
+    let taken = CdpClient.take_event(mut client, "Page.loadEventFired")
+    match taken {
+        .Some(inner) => assert inner == CdpEvent.PageLoadEventFired { timestamp: 1.0 }
+        .None => assert false,
+    }
+    assert client.events.is_empty()
+
+    let missing = CdpClient.take_event(mut client, "Page.loadEventFired")
+    assert missing == .None
+}
+
+test "cdp client round-trips a CDP response over a real process pipe" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-browser-cdp-")?
+        defer { tmp.close() ?? () }
+        let dir = tmp.path()
+        let plan = ChromiumLaunchPlan {
+            binary_path: "/bin/cat",
+            partition_dir: dir.clone(),
+            args: [],
+            clean_env: [("PATH", "/usr/bin:/bin")],
+        }
+        let child = spawn_chromium(move plan)?
+        let client = CdpClient.new()
+        let frame = "{\"id\":42,\"result_json\":\"{}\",\"error_message\":null}"
+        let _ = cdp_send_frame(mut child, frame) ?? ()
+        let line = cdp_read_line(mut child, mut client, DEFAULT_CDP_TIMEOUT_MS * 1_000_000u64) ?? .None
+        let _ = std.sys.IoChild.close_stdin(mut child)
+        let tail = cdp_read_line(mut child, mut client, 1_000_000u64) ?? .None
+        cdp_dispose_child(move child)
+        match line {
+            .Some(l) => {
+                assert l == "{\"id\":42,\"result_json\":\"{}\",\"error_message\":null}"
+                let msg = cdp_decode_message(l) ?? CdpMessage.Event(CdpEvent.Other { method: "", params_json: "" })
+                match msg {
+                    .Response(r) => assert r.id == 42u64
+                    .Event(_e) => assert false,
+                }
+            }
+            .None => assert false,
+        }
+        assert tail == .None
+    }
+}
+
+test "cdp wire framing builds and parses masked text frames" {
+    let payload = std.bytes.of_str("hello").view_of()
+    let frame = cdp_ws_text_frame(payload)
+    let (opcode, masked, length, header_len) = cdp_ws_frame_header(frame.view_of())?
+    assert opcode == 0x1u8
+    assert masked
+    assert length == 5u64
+    assert header_len == 6u64
+
+    let long_payload: Vec<u8> = Vec.filled(70000u64, 0u8)
+    let long_frame = cdp_ws_text_frame(long_payload.view_of())
+    let (opcode2, masked2, length2, header_len2) = cdp_ws_frame_header(long_frame.view_of())?
+    assert opcode2 == 0x1u8
+    assert masked2
+    assert length2 == 70000u64
+    assert header_len2 == 10u64 + 4u64
+}
+
+test "cdp websocket handshake and url helpers" {
+    let ep = DevToolsEndpoint { port: 9333u16, ws_path: "/devtools/browser/abc-123" }
+    let t = cdp_ws_endpoint(ep)
+    assert t.host == "127.0.0.1"
+    assert t.port == 9333u16
+    assert t.path == "/devtools/browser/abc-123"
+    assert cdp_ws_url(t) == "ws://127.0.0.1:9333/devtools/browser/abc-123"
+
+    let req = cdp_ws_handshake_request(t, "dGhlIHNhbXBsZSBub25jZQ==")
+    assert req.contains("GET /devtools/browser/abc-123 HTTP/1.1")
+    assert req.contains("Upgrade: websocket")
+    assert req.contains("Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==")
+    assert req.contains("Sec-WebSocket-Version: 13")
+
+    let key = cdp_ws_client_key([0u8; 16])
+    assert key == "AAAAAAAAAAAAAAAAAAAAAA=="
+}

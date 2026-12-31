@@ -1,0 +1,71 @@
+namespace cosmos.ui_core.settings
+
+/// Canonical Global Settings Hub route ID for a section (mirrors apps/server & frontend).
+pub fn settings_section_id(section: cosmos.contracts.SettingsSectionId) -> str {
+    match section {
+        .Profile => "profile",
+        .Services => "services",
+        .AiAccounts => "ai-accounts",
+        .Browser => "browser",
+        .McpServers => "mcp-servers",
+        .PluginsSkills => "plugins-skills",
+        .Secrets => "secrets",
+        .UsersAccess => "users-access",
+        .ConnectedServers => "connected-servers",
+        .RemoteControl => "remote-control",
+        .Costs => "costs",
+        .Notifications => "notifications",
+        .Chat => "chat",
+        .Voice => "voice",
+        .Appearance => "appearance",
+        .About => "about",
+        .SystemMaintenance => "system-maintenance",
+    }
+}
+
+/// Parse a canonical Global Settings Hub route ID; unknown slugs are rejected.
+pub fn settings_section_from_id(raw: str) -> Option<cosmos.contracts.SettingsSectionId> {
+    match raw.trim() {
+        "profile" => .Some(.Profile),
+        "services" => .Some(.Services),
+        "ai-accounts" => .Some(.AiAccounts),
+        "browser" => .Some(.Browser),
+        "mcp-servers" => .Some(.McpServers),
+        "plugins-skills" => .Some(.PluginsSkills),
+        "secrets" => .Some(.Secrets),
+        "users-access" => .Some(.UsersAccess),
+        "connected-servers" => .Some(.ConnectedServers),
+        "remote-control" => .Some(.RemoteControl),
+        "costs" => .Some(.Costs),
+        "notifications" => .Some(.Notifications),
+        "chat" => .Some(.Chat),
+        "voice" => .Some(.Voice),
+        "appearance" => .Some(.Appearance),
+        "about" => .Some(.About),
+        "system-maintenance" => .Some(.SystemMaintenance),
+        _ => .None,
+    }
+}
+
+/// Ordered canonical section IDs for the 17 Global Settings Hub entries.
+pub fn all_settings_section_ids() -> Vec<str> {
+    [
+        "profile",
+        "services",
+        "ai-accounts",
+        "browser",
+        "mcp-servers",
+        "plugins-skills",
+        "secrets",
+        "users-access",
+        "connected-servers",
+        "remote-control",
+        "costs",
+        "notifications",
+        "chat",
+        "voice",
+        "appearance",
+        "about",
+        "system-maintenance",
+    ]
+}

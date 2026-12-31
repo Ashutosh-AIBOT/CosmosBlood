@@ -35,8 +35,11 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   }, [controller]);
 
   useEffect(() => {
-    if (snap.status === 'uninitialized') setMode('register');
-  }, [snap.status]);
+    if (snap.status === 'uninitialized' || (snap.status === 'unauthenticated' && snap.registrationOpen)) {
+      // Offer register when backend is uninitialized or registration is open.
+      if (snap.status === 'uninitialized') setMode('register');
+    }
+  }, [snap.status, snap.registrationOpen]);
 
   useEffect(() => {
     if (snap.retryAfterSeconds === null) return;
@@ -48,6 +51,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
 
   const isLocked = snap.retryAfterSeconds !== null && snap.retryAfterSeconds > 0;
   const disabled = snap.busy || isLocked || snap.status === 'loading';
+  const canRegister = snap.status === 'uninitialized' || snap.registrationOpen || mode === 'register';
   const showRegister = snap.status === 'uninitialized' || mode === 'register';
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -85,6 +89,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   };
 
   const bannerMessage = localError ?? snap.error?.message ?? null;
+  const bannerCode = snap.error?.code ?? null;
 
   return (
     <main className="cosmos-auth-screen" data-testid="auth-gate-screen">
@@ -109,7 +114,10 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
               className="cosmos-auth-tab"
               data-testid="auth-mode-login"
               data-active={!showRegister}
-              onClick={() => { setMode('login'); setLocalError(null); }}
+              onClick={() => {
+                setMode('login');
+                setLocalError(null);
+              }}
             >
               Sign in
             </button>
@@ -120,9 +128,12 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
               className="cosmos-auth-tab"
               data-testid="auth-mode-register"
               data-active={showRegister}
-              onClick={() => { setMode('register'); setLocalError(null); }}
+              onClick={() => {
+                setMode('register');
+                setLocalError(null);
+              }}
             >
-              Use invite
+              {snap.registrationOpen ? 'Register' : 'Use invite'}
             </button>
           </div>
         )}
@@ -130,6 +141,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
         {bannerMessage && (
           <div className="cosmos-auth-error" role="alert" data-testid="auth-error-banner">
             <span>{bannerMessage}</span>
+            {bannerCode && <span className="cosmos-auth-remediation">Code: {bannerCode}</span>}
             {snap.error?.remediation_action && (
               <span className="cosmos-auth-remediation">{snap.error.remediation_action}</span>
             )}
@@ -193,7 +205,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
                   required
                 />
               </label>
-              {snap.status !== 'uninitialized' && (
+              {snap.status !== 'uninitialized' && !snap.registrationOpen && (
                 <label className="cosmos-auth-label">
                   <span>Invite token</span>
                   <input
@@ -208,12 +220,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
             </>
           )}
 
-          <button
-            className="cosmos-auth-submit"
-            type="submit"
-            data-testid="auth-submit-btn"
-            disabled={disabled}
-          >
+          <button className="cosmos-auth-submit" type="submit" data-testid="auth-submit-btn" disabled={disabled}>
             {isLocked
               ? `Try again in ${snap.retryAfterSeconds}s`
               : snap.busy
@@ -222,6 +229,10 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
                   ? 'Create account'
                   : 'Sign in'}
           </button>
+
+          {snap.status !== 'uninitialized' && !showRegister && !snap.registrationOpen && !canRegister && (
+            <p className="cosmos-auth-subtitle">Registration is closed. Ask an owner for an invite.</p>
+          )}
         </form>
       </section>
     </main>

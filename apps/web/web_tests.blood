@@ -3,7 +3,7 @@ namespace cosmos.web
 test "web shell dispatches messages and formats browser url" {
     let w0 = create_web_shell("https://cosmos.local", "/L8/u1")
     assert w0.ui.active_surface == .Web
-    assert browser_url(w0.clone()) == "https://cosmos.local/normal"
+    assert browser_url(w0) == "https://cosmos.local/normal"
 
     let w1 = dispatch(w0, move cosmos.ui_core.CosmosUiMsg.SetMode(.Incognito))
     let w2 = dispatch(w1, move cosmos.ui_core.CosmosUiMsg.SelectCard(.Some("c-7")))
