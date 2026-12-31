@@ -1,0 +1,23 @@
+namespace cosmos.desktop_blood
+
+/// Auto launch — Auto-start configuration for desktop app.
+@derive(Eq, Show, std.Json)
+pub struct AutoLaunch {
+    pub enabled: bool
+    pub launch_at_login: bool
+    pub launch_path: str
+    pub args: Vec<str>
+}
+
+pub fn auto_launch() -> AutoLaunch {
+    AutoLaunch {
+        enabled: false,
+        launch_at_login: false,
+        launch_path: "".clone(),
+        args: [],
+    }
+}
+
+pub fn auto_launch_description() -> str {
+    "Auto launch: Auto-start configuration for desktop application."
+}

@@ -1,0 +1,23 @@
+namespace cosmos.desktop_blood
+
+/// IPC — Inter-process communication channel configuration.
+@derive(Eq, Show, std.Json)
+pub struct IpcChannel {
+    pub channel: str
+    pub handler: str
+    pub is_sync: bool
+    pub timeout_ms: u64
+}
+
+pub fn ipc_channel() -> IpcChannel {
+    IpcChannel {
+        channel: "cosmos-ipc".clone(),
+        handler: "default-handler".clone(),
+        is_sync: false,
+        timeout_ms: 5000u64,
+    }
+}
+
+pub fn ipc_channel_description() -> str {
+    "IPC: Inter-process communication channel configuration."
+}

@@ -1,0 +1,23 @@
+namespace cosmos.desktop_blood
+
+/// Tray — System tray icon configuration.
+@derive(Eq, Show, std.Json)
+pub struct TrayIcon {
+    pub id: str
+    pub tooltip: str
+    pub is_visible: bool
+    pub menu_items: Vec<str>
+}
+
+pub fn tray_icon() -> TrayIcon {
+    TrayIcon {
+        id: "cosmos-tray".clone(),
+        tooltip: "Cosmos Desktop".clone(),
+        is_visible: true,
+        menu_items: ["show".clone(), "hide".clone(), "quit".clone()],
+    }
+}
+
+pub fn tray_icon_description() -> str {
+    "Tray: System tray icon configuration with tooltip and menu items."
+}

@@ -1,0 +1,29 @@
+namespace cosmos.desktop_blood
+
+/// Main window — Electron main window configuration.
+@derive(Eq, Show, std.Json)
+pub struct MainWindow {
+    pub id: str
+    pub title: str
+    pub width: u32
+    pub height: u32
+    pub resizable: bool
+    pub fullscreen: bool
+    pub always_on_top: bool
+}
+
+pub fn main_window() -> MainWindow {
+    MainWindow {
+        id: "main-window".clone(),
+        title: "Cosmos Desktop".clone(),
+        width: 1200u32,
+        height: 800u32,
+        resizable: true,
+        fullscreen: false,
+        always_on_top: false,
+    }
+}
+
+pub fn main_window_description() -> str {
+    "Main window: Electron main window configuration with size and display settings."
+}
