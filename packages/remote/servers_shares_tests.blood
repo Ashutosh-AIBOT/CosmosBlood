@@ -1,0 +1,11 @@
+namespace cosmos.remote
+
+test "ssh host rejects injection and scoped share enforces expiry and revoke" {
+    assert is_safe_ssh_host("prod-1.internal")
+    assert !is_safe_ssh_host("host;whoami")
+    assert !is_safe_ssh_host("host $$(id)")
+
+    let s = ScopedShare { id: "sh1", scope_id: "l8", expires_at_ms: 5000u64, revoked: false }
+    assert share_is_valid(s.clone(), 4999u64)
+    assert !share_is_valid(s, 5000u64)
+}

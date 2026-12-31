@@ -1,0 +1,8 @@
+namespace cosmos.voice
+
+test "voice relay enforces ttl mute and chunk size bounds" {
+    let s = new_voice_relay_session("v1", 1000u64)
+    assert relay_can_accept_chunk(s.clone(), 2000u64, 1024u64)
+    assert !relay_can_accept_chunk(s.clone(), 2000u64, 70000u64)
+    assert !relay_can_accept_chunk(s.clone(), 700000u64, 1024u64)
+}

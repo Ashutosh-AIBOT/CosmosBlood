@@ -1,0 +1,24 @@
+namespace cosmos.workspace
+
+/// Reject shell metacharacters and `..` traversal in git branch names.
+pub fn is_safe_branch_name(branch: str) -> bool {
+    let b = branch.trim()
+    let n = b.len()
+    if (n == 0u64 || n > 120u64) { return false }
+    if (b.starts_with("-") || b.contains("..") || b.contains(" ") || b.contains(";") || b.contains("`")) {
+        return false
+    }
+    true
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PersonalAgentCard {
+    pub id: str
+    pub name: str
+    pub default_branch: str
+    pub git_initialized: bool = false
+}
+
+pub fn can_initialize_git(card: PersonalAgentCard) -> bool {
+    !card.git_initialized && is_safe_branch_name(card.default_branch)
+}
