@@ -1,0 +1,96 @@
+namespace cosmos.config
+
+/// Keys permitted in the live, non-secret `cosmos.toml`.
+pub const NON_SECRET_TOML_KEYS: [str; 8] = [
+    "bind_host", "port", "data_dir", "state_root", "log_dir", "db_driver", "browser_disable_gpu", "allow_open_registration",
+]
+
+/// True if `key` is a boot secret that must never be persisted to TOML.
+fn is_boot_secret_key(key: str) -> bool {
+    for s in boot_secret_keys() {
+        if (key == s) { return true }
+    }
+    false
+}
+
+/// True if `key` is one of the allowed non-secret TOML keys.
+fn is_allowed_toml_key(key: str) -> bool {
+    match key {
+        "bind_host" | "port" | "data_dir" | "state_root" | "log_dir" | "db_driver" | "browser_disable_gpu" | "allow_open_registration" => true
+        _ => false
+    }
+}
+
+/// Serialize a flat `Map<str, str>` to `key = "value"\n` TOML lines.
+fn serialize_toml(m: Map<str, str>) -> str {
+    let buf = std.bytes.of_str("")
+    for k in Map.keys(m) {
+        let v = match Map.get_cloned(m, k) {
+            .Some(x) => x
+            .None => { continue }
+        }
+        buf.push_str(k)
+        buf.push_str(" = \"")
+        for byte in std.bytes.of_str(v) {
+            match byte {
+                '"' => { buf.push_str("\\\"") }
+                '\\' => { buf.push_str("\\\\") }
+                _ => { buf.push_byte(byte) }
+            }
+        }
+        buf.push_str("\"\n")
+    }
+    buf.into_str_lossy()
+}
+
+/// Write `text` to `path` atomically (temp file + commit) so a crash never leaves a
+/// torn `cosmos.toml` on disk.
+fn write_toml_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let af = std.sys.AtomicFile.create(path, 420u32) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail .Io { detail: "cannot open toml $p: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail .Io { detail: "cannot write toml $p: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail .Io { detail: "cannot commit toml $p: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+}
+
+/// Write/update non-secret keys atomically to `<data_dir>/cosmos.toml`.
+///
+/// Any key in `boot_secret_keys()` (`COSMOS_AUTH_SECRET`, `COSMOS_DB_URL`,
+/// `COSMOS_DB_PASSWORD`, `COSMOS_TEST_PG_URL`) is explicitly rejected so secrets can
+/// never land in TOML. Only `NON_SECRET_TOML_KEYS` are permitted.
+pub fn put_config_values(data_dir: str, values: Map<str, str>) -> () needs { std.sys.Fs } fails { ConfigError } {
+    let toml_path = std.path.join(data_dir, "cosmos.toml")
+    std.sys.Fs.make_dir_all(data_dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail .Io { detail: "cannot create data_dir $path: ${std.sys.IoKind.message(kind)}" }
+        }
+    }
+    let current = read_toml_file(data_dir)
+    for k in Map.keys(values) {
+        if (is_boot_secret_key(k)) {
+            fail .InvalidValue { key: k.clone(), reason: "boot secret keys must never be written to cosmos.toml" }
+        }
+        if (!is_allowed_toml_key(k)) {
+            fail .InvalidValue { key: k.clone(), reason: "key not allowed in live non-secret toml store" }
+        }
+        let v = match Map.get_cloned(values, k) {
+            .Some(x) => x
+            .None => { continue }
+        }
+        current.insert(k.clone(), v)
+    }
+    let text = serialize_toml(current)
+    write_toml_atomic(toml_path, text)?
+}

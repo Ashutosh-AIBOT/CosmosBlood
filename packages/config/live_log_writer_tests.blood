@@ -1,0 +1,88 @@
+namespace cosmos.config
+
+test "appends entries to cosmos.log in order" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-log-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let log_dir = tmp.join("logs")?
+        append_log_entry(log_dir, "first-entry")?
+        append_log_entry(log_dir, "second-entry")?
+        let text = std.sys.Fs.read_text(std.path.join(log_dir, LOG_FILE_NAME))?
+        assert text == "first-entry\nsecond-entry\n"
+    }
+}
+
+test "rotates active log when append would exceed max bytes" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-rot-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let log_dir = tmp.join("logs")?
+        std.sys.Fs.make_dir_all(log_dir)?
+        let log_path = std.path.join(log_dir, LOG_FILE_NAME)
+        let archive_1 = std.path.join(log_dir, "${LOG_FILE_NAME}.1")
+        let near_full = MAX_LOG_FILE_BYTES - 1u64
+        // pre-size the active log to just under the 2 MiB ceiling
+        std.sys.Fs.write(log_path, std.Vec.zeroed_u8(near_full))?
+        append_log_entry(log_dir, "x")?
+        // active log renamed away, fresh log holds only the new entry
+        assert std.sys.Fs.exists(archive_1)?
+        let active = std.sys.Fs.read_text(log_path)?
+        assert active == "x\n"
+        let st = std.sys.Fs.stat(archive_1)?
+        assert st.len == near_full
+    }
+}
+
+test "archive cap keeps at most MAX_LOG_ARCHIVES and prunes oldest" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-cap-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let log_dir = tmp.join("logs")?
+        std.sys.Fs.make_dir_all(log_dir)?
+        let log_path = std.path.join(log_dir, LOG_FILE_NAME)
+        let markers = ["e0", "e1", "e2", "e3", "e4"]
+        for m in markers {
+            std.sys.Fs.write(log_path, std.bytes.of_str(m))?
+            rotate_logs(log_dir)?
+        }
+        // exactly MAX_LOG_ARCHIVES (3) archives remain, no .4, oldest pruned
+        assert !std.sys.Fs.exists(std.path.join(log_dir, "${LOG_FILE_NAME}.4"))?
+        assert std.sys.Fs.read_text(std.path.join(log_dir, "${LOG_FILE_NAME}.1"))? == "e4"
+        assert std.sys.Fs.read_text(std.path.join(log_dir, "${LOG_FILE_NAME}.2"))? == "e3"
+        assert std.sys.Fs.read_text(std.path.join(log_dir, "${LOG_FILE_NAME}.3"))? == "e2"
+    }
+}
+
+test "rejects log_dir containing '..' traversal" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-trav-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let safe_dir = tmp.join("logs")?
+        let traversal = "${safe_dir}/../etc"
+        append_log_entry(traversal, "x") catch {
+            ConfigError.InvalidValue { .. } => { return }
+            ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => {
+                fail ConfigError.Io { detail: "unexpected error for traversal" }
+            }
+        }
+        assert false
+    }
+}
+
+test "rejects symlink log_dir" {
+    provide { std.sys.Env.Test, std.sys.SystemFs } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-link-")?
+        defer { tmp.close() catch { std.sys.IoError { .. } => { assert false } } }
+        let real_dir = tmp.join("real")?
+        std.sys.Fs.make_dir_all(real_dir)?
+        let link = tmp.join("link")?
+        std.sys.Fs.symlink(real_dir, link)?
+        append_log_entry(link, "x") catch {
+            ConfigError.InvalidValue { .. } => { return }
+            ConfigError.MissingRequired { .. } | ConfigError.WeakAuthSecret { .. } | ConfigError.Io { .. } => {
+                fail ConfigError.Io { detail: "unexpected error for symlink" }
+            }
+        }
+        assert false
+    }
+}
