@@ -4,6 +4,7 @@ import { validateOwnerRegistration, type AuthController, type AuthSessionSnapsho
 import { OAuthButtons } from './oauth-buttons.tsx';
 import { AccountTypeSelect } from './account-type-select.tsx';
 import { AuthHeader } from './auth-header.tsx';
+import { humanErrorMessage } from './authFormHelpers.ts';
 import './authGate.css';
 
 export interface AuthGateProps {
@@ -12,25 +13,6 @@ export interface AuthGateProps {
   onAuthenticated?: (safeNext: string) => void;
   children: React.ReactNode;
 }
-
-const OAUTH_ERROR_MAP: Record<string, string> = {
-  invalid_credentials: 'Invalid email/username or password.',
-  check_email_or_password: 'Invalid email/username or password.',
-  email_already_registered: 'An account with this email already exists.',
-  registration_closed: 'Registration is closed. Ask an owner for an invite.',
-  invite_required: 'Registration is closed. Ask an owner for an invite.',
-  email_or_identifier_required: 'Please enter your username or email and password.',
-  email_and_password_required: 'Please enter a valid email address and password.',
-  validation_failed: 'Please check your input and try again.',
-  internal: 'Unexpected error. Please try again.',
-  InternalError: 'Unexpected error. Please try again.',
-};
-
-const humanErrorMessage = (code: string | null, message: string | null): string => {
-  if (message && !OAUTH_ERROR_MAP[message ?? '']) return message;
-  if (code && OAUTH_ERROR_MAP[code]) return OAUTH_ERROR_MAP[code];
-  return message ?? 'Authentication failed. Please try again.';
-};
 
 const goToOAuth = (provider: string) => {
   const base = typeof window !== 'undefined' ? window.location.origin : '';
@@ -51,6 +33,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteToken, setInviteToken] = useState('');
   const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [accountType, setAccountType] = useState('user');
   const [localError, setLocalError] = useState<string | null>(null);
   const [oauthConfig, setOauthConfig] = useState<{ configured: boolean; providers: Record<string, boolean> } | null>(null);
 
@@ -110,6 +93,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
         username: identifier,
         email,
         password,
+        display_name: fullName.trim(),
         invite_token: inviteToken || undefined,
       });
     } else {
@@ -179,7 +163,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
 
         <form className="cosmos-auth-form" onSubmit={(e) => void handleSubmit(e)}>
           {!showRegister && (
-            <AccountTypeSelect value="user" disabled={disabled} onChange={() => {}} />
+            <AccountTypeSelect value={accountType} disabled={disabled} onChange={setAccountType} />
           )}
           <label className="cosmos-auth-label">
             <span>{showRegister ? 'Username' : 'Username or email'}</span>
@@ -282,7 +266,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
           )}
           <OAuthButtons
             providers={oauthConfig?.providers ?? {}}
-            configured={oauthConfig?.configured ?? false}
+            configured={oauthConfig?.configured ?? null}
             onClick={goToOAuth}
           />
 

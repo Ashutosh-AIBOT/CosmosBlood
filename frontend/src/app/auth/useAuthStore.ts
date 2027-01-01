@@ -17,6 +17,7 @@ export interface RegisterRequest {
   username: string;
   email: string;
   password: string;
+  display_name?: string;
   invite_token?: string;
 }
 
@@ -224,6 +225,7 @@ export function createAuthController(client: CosmosClient): AuthController {
             username: input.username.trim(),
             email: input.email.trim(),
             password: input.password,
+            ...(input.display_name?.trim() ? { display_name: input.display_name.trim() } : {}),
             ...(input.invite_token?.trim() ? { invite_token: input.invite_token.trim() } : {}),
           },
           { skipScopeFencing: true },

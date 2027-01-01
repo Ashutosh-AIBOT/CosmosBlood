@@ -32,7 +32,7 @@ export function AiModeShell({ clis, mcp, onSend }: AiModeShellProps): JSX.Elemen
   const [contextOpen, setContextOpen] = useState(true);
   const [model, setModel] = useState<string>('auto');
   const [effort, setEffort] = useState<string>('medium');
-  const [xomniMode, setXomniMode] = useState<'Normal' | 'Code' | 'System'>('Normal');
+  const [cardMode, setCardMode] = useState<'Normal' | 'Code' | 'System'>('Normal');
   const [account, setAccount] = useState<string>('default');
 
   const installed = clis.filter((c) => c.installed).length;
@@ -103,7 +103,7 @@ export function AiModeShell({ clis, mcp, onSend }: AiModeShellProps): JSX.Elemen
               <option>high</option>
             </select>
             <span>Mode</span>
-            <select value={xomniMode} onChange={(e) => setXomniMode(e.target.value as any)} className="cosmos-ai-select">
+            <select value={cardMode} onChange={(e) => setCardMode(e.target.value as any)} className="cosmos-ai-select">
               <option>Normal</option>
               <option>Code</option>
               <option>System</option>

@@ -5,6 +5,7 @@ import { createSessionRuntime } from './app/session.ts';
 import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
 import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
 import { AiModeShell } from './app/ai/AiModeShell.tsx';
+import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
 import {
   activeCard,
   createInitialWorkspaceState,
@@ -163,7 +164,7 @@ export function App(): React.JSX.Element {
         <main className="cosmos-main">
           {mode === 'settings' ? (
             <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" csrfToken={csrfToken} />
-          ) : (
+          ) : mode === 'workspace' ? (
             <>
               <WorkspacePanel
                 state={workspace}
@@ -172,34 +173,7 @@ export function App(): React.JSX.Element {
                 onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
                 onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
               />
-
-              {mode === 'ai' ? (
-                <AiModeShell
-                  clis={clis}
-                  mcp={mcp}
-                  onSend={(text) => {
-                    console.log('AI send:', text);
-                    setDraft('');
-                  }}
-                />
-              ) : (
-                <section className="cosmos-card cosmos-stack" aria-label="Mode content">
-                  <h1>{mode === 'profile' ? 'Profile' : 'Workspace Control'}</h1>
-                  <p className="cosmos-muted">
-                    {mode === 'profile' && 'Profile identity and defaults (wired through Settings > Profile).'}
-                    {mode === 'workspace' && 'Manage cards, split layout, and runtime visibility.'}
-                  </p>
-                  <label className="cosmos-muted" htmlFor="composer">Prompt</label>
-                  <textarea id="composer" className="cosmos-textarea" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Describe a task..." />
-                  <div className="cosmos-row">
-                    <span className="cosmos-muted">Engine: {health?.engine ?? 'blood'} · DB: {String(health?.db_ok ?? false)}</span>
-                    <button type="button" className="cosmos-btn-primary" disabled={!draft.trim()} onClick={() => setDraft('')}>Send</button>
-                  </div>
-                </section>
-              )}
-
               <McpApprovalPanel items={approvals} onDecide={decide} />
-
               <section className="cosmos-card cosmos-stack" aria-label="Registered CLIs">
                 <div className="cosmos-row">
                   <h2>AI CLI Registry</h2>
@@ -218,6 +192,17 @@ export function App(): React.JSX.Element {
                 </div>
               </section>
             </>
+          ) : mode === 'ai' ? (
+            <AiModeShell
+              clis={clis}
+              mcp={mcp}
+              onSend={(text) => {
+                console.log('AI send:', text);
+                setDraft('');
+              }}
+            />
+          ) : (
+            <ProfileModeView />
           )}
         </main>
 
