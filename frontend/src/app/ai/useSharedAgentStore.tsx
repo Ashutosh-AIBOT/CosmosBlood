@@ -57,7 +57,7 @@ export function SharedAgentProvider({ children }: { children: React.ReactNode })
   const [selectedCli, setSelectedCli] = useState<string>('auto');
   const [effort, setEffort] = useState<'low' | 'medium' | 'high'>('medium');
   const [routingMode, setRoutingMode] = useState<'Auto' | 'Pinned'>('Auto');
-  const [accountAccent] = useState<AccentColor>('clay');
+  const [accountAccent, setAccountAccent] = useState<AccentColor>('clay');
   const [mcpMode, setMcpMode] = useState<'view' | 'use'>('view');
 
   const addThread = useCallback((thread: AgentThread) => {
