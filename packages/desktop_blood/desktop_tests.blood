@@ -76,5 +76,5 @@ test "desktop_sidecar has correct defaults" {
 test "desktop_registry has correct defaults" {
     let r = desktop_registry()
     assert r.total_components == 4u64
-    assert desktop_registry_description() == "Desktop registry: All desktop components combined."
+    assert desktop_registry_description() == "Desktop registry: Combined windows, preferences, sidecars, and components."
 }
