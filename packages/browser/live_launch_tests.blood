@@ -1,0 +1,86 @@
+namespace cosmos.browser
+
+test "live launch plan uses clean partition dir and strict flags" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-browser-launch-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let plan = plan_live_launch(
+            root.clone(),
+            "user_a",
+            "scope_1",
+            "part_main",
+            "/usr/bin/chromium",
+        )?
+        let ok = validate_live_launch_plan(plan.clone())?
+        assert ok
+        assert plan.binary == "/usr/bin/chromium"
+        assert plan.partition_dir.contains("browser/user_a_scope_1_part_main")
+        assert !clean_env_has_forbidden_keys(plan.clean_env.clone())
+
+        let has_port0 = false
+        let has_headless = false
+        let has_gpu = false
+        for a in plan.args.clone() {
+            if (a == "--remote-debugging-port=0") { has_port0 = true }
+            if (a == "--headless=new") { has_headless = true }
+            if (a == "--disable-gpu") { has_gpu = true }
+        }
+        assert has_port0
+        assert has_headless
+        assert has_gpu
+
+        let created = ensure_partition_dir(plan.partition_dir.clone())?
+        assert std.sys.Fs.exists(created)?
+        assert !is_forbidden_launch_env_key("PATH")
+        assert is_forbidden_launch_env_key("COSMOS_AUTH_SECRET")
+        assert is_forbidden_launch_env_key("COSMOS_DB_URL")
+        assert is_forbidden_launch_env_key("GH_TOKEN")
+    }
+}
+
+test "live launch plan rejects secret env forwarding and bad partition" {
+    let bad_env: Vec<(str, str)> = [
+        ("PATH", "/usr/bin:/bin"),
+        ("COSMOS_AUTH_SECRET", "leak"),
+    ]
+    assert clean_env_has_forbidden_keys(bad_env)
+
+    let bad = match (try {
+        let _p = plan_live_launch("/tmp/cosmos", "u", "../bad", "p", "/usr/bin/chromium")?
+        false
+    }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert bad
+
+    let bad_plan = LiveLaunchPlan {
+        binary: "/usr/bin/chromium",
+        partition_dir: "/tmp/x",
+        args: ["--remote-debugging-port=9222"],
+        clean_env: [("PATH", "/usr/bin:/bin")],
+    }
+    let rejected = match (try { let _v = validate_live_launch_plan(bad_plan)?; false }) {
+        .Ok(v) => v
+        .Err(_) => true
+    }
+    assert rejected
+}
+
+test "live chromium probe is graceful when binary missing" {
+    provide { std.sys.Host } {
+        let found = discover_browser_binary_from_env(.None, "/definitely/missing")
+        assert found is .None
+        // Host probe may or may not find chromium; it must not panic.
+        let host = probe_host_chromium()
+        match host {
+            .Some(p) => {
+                assert p.starts_with("/")
+                assert p.contains("chromium")
+            }
+            .None => { assert true }
+        }
+    }
+}
