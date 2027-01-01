@@ -80,6 +80,49 @@
     font-weight: 500;
   }
 
+  :where(.cosmos-level-orb-strip) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    padding-left: 4px;
+    margin-left: 4px;
+    border-left: 1px solid var(--line);
+  }
+
+  :where(.cosmos-level-orb) {
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    line-height: 1;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: border-color var(--fast, 110ms) var(--ease, ease), background var(--fast, 110ms) var(--ease, ease);
+  }
+
+  :where(.cosmos-level-orb:hover) {
+    background: var(--hover);
+    border-color: var(--primary);
+  }
+
+  :where(.cosmos-level-orb.is-active) {
+    background: var(--selected);
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 28%, transparent);
+  }
+
+  :where(.cosmos-level-orb-agent) {
+    border-color: var(--primary);
+    color: var(--primary);
+  }
+
   :where(.cosmos-scope-switcher) {
     display: flex;
     align-items: center;

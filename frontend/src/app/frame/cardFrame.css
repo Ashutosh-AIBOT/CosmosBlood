@@ -85,18 +85,26 @@
   }
 
   :where(.cosmos-level-sidebar-section-header) {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 0;
+    background: transparent;
     font-size: calc(var(--ui-scale, 1) * 11px);
     font-weight: 600;
     color: var(--muted);
     text-transform: uppercase;
     letter-spacing: 0.05em;
-    padding: 4px 10px;
+    padding: 6px 10px;
     cursor: pointer;
     border-radius: var(--r-md, 8px);
+    text-align: left;
   }
 
   :where(.cosmos-level-sidebar-section-header:hover) {
     background: var(--hover);
+    color: var(--text);
   }
 
   :where(.cosmos-level-sidebar-row) {

@@ -241,9 +241,11 @@ export function App(): React.JSX.Element {
             <AiModeShell
               clis={clis}
               mcp={mcp}
-              onSend={(text) => {
-                console.log('AI send:', text);
-                setDraft('');
+              scopeLevel={activeScope.level}
+              worldEpoch={purgeRegistry.getWorldEpoch()}
+              onOpenSettingsSection={(sec) => {
+                setMode('settings');
+                setSection(sec);
               }}
             />
           ) : (

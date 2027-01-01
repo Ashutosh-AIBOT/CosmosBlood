@@ -1,59 +1,38 @@
-import React, { useState } from 'react';
-import { AiThreadSidebar } from './AiThreadSidebar.tsx';
-import { AiComposer } from './AiComposer.tsx';
-import { AiContextPanel } from './AiContextPanel.tsx';
-import { AiMessageStream } from './AiMessageStream.tsx';
-
-interface CliEntry {
-  id: string;
-  binary: string;
-  min_version: string;
-  installed?: boolean;
-}
-
-interface McpStatus {
-  mode?: string;
-  connected_clients?: number;
-  pending_approvals?: number;
-}
+import React from 'react';
+import {
+  CosmosAgentPanel,
+  type AgentCliEntry,
+  type AgentMcpStatus,
+} from './CosmosAgentPanel.tsx';
 
 interface AiModeShellProps {
-  clis: CliEntry[];
-  mcp: McpStatus | null;
-  onSend: (text: string) => void;
+  clis: AgentCliEntry[];
+  mcp: AgentMcpStatus | null;
+  scopeLevel?: string;
+  worldEpoch?: number;
+  onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
-const INITIAL_MESSAGES = [
-  { id: 'msg-1', role: 'assistant' as const, content: 'Hi! I\'m Cosmos. What should we work on today?' },
-];
-
-export function AiModeShell({ clis, mcp, onSend }: AiModeShellProps): JSX.Element {
-  const [sidebarOpen, setSidebarOpen] = useState(true);
-  const [contextOpen, setContextOpen] = useState(true);
-  const [messages, setMessages] = useState(INITIAL_MESSAGES);
-
-  const handleSend = (text: string) => {
-    const userMsg = { id: `msg-${Date.now()}`, role: 'user' as const, content: text };
-    setMessages((prev) => [...prev, userMsg]);
-    onSend(text);
-  };
-
+/**
+ * Full-screen AI Mode host — renders the exact same unified CosmosAgentPanel
+ * used inside every L1-L10 card (zero duplicate UI or settings).
+ */
+export function AiModeShell({
+  clis,
+  mcp,
+  scopeLevel = 'L8',
+  worldEpoch = 1,
+  onOpenSettingsSection,
+}: AiModeShellProps): React.JSX.Element {
   return (
-    <section className="cosmos-ai-shell" aria-label="AI Chat Mode">
-      <AiThreadSidebar open={sidebarOpen} onToggle={() => setSidebarOpen((s) => !s)} onNewThread={() => setMessages([])} />
-      <div className="cosmos-ai-center">
-        <AiMessageStream messages={messages} />
-        <AiComposer
-          clis={clis}
-          mcp={mcp}
-          onSend={handleSend}
-          onModelChange={() => {}}
-          onEffortChange={() => {}}
-          onModeChange={() => {}}
-          onAccountChange={() => {}}
-        />
-      </div>
-      <AiContextPanel open={contextOpen} onToggle={() => setContextOpen((s) => !s)} mcp={mcp} />
-    </section>
+    <CosmosAgentPanel
+      cardId="global-ai"
+      scopeLevel={scopeLevel}
+      worldEpoch={worldEpoch}
+      displayTitle="Cosmos Agent"
+      clis={clis}
+      mcp={mcp}
+      onOpenSettingsSection={onOpenSettingsSection}
+    />
   );
 }
