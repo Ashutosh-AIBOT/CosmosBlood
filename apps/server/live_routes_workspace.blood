@@ -1,0 +1,124 @@
+namespace cosmos.server
+
+/// Resolve the confined workspace root from environment variables.
+/// Priority: COSMOS_WORKSPACE_ROOT -> <COSMOS_DATA_DIR>/workspace
+/// Auto-creates the directory if absent; rejects traversal and symlinks.
+fn resolve_workspace_root() -> str needs { std.sys.Fs, std.sys.Env } fails { cosmos.contracts.AppError, std.sys.IoError } {
+    let root = std.sys.Env.var("COSMOS_WORKSPACE_ROOT") ?? ""
+    let clean_root = if (root.trim().is_empty()) {
+        let data_dir = std.sys.Env.var("COSMOS_DATA_DIR") ?? ".cosmos-data"
+        "${data_dir.trim()}/workspace"
+    } else {
+        root.trim()
+    }
+    let exists = std.sys.Fs.exists(clean_root) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        let _ = std.sys.Fs.make_dir_all(clean_root)?;
+    }
+    cosmos.workspace.validate_live_git_root(clean_root)?
+}
+
+pub fn handle_workspace_git(
+    root_dir: str,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    secure_cookie: bool,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Fs, std.sys.Process }
+{
+    let session = lookup_session(db, req)
+    match (session) {
+        .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+        .Some(_s) => {},
+    }
+    let branch = cosmos.workspace.git_current_branch(root_dir) catch {
+        cosmos.contracts.AppError { .. } => return HttpReply { status: 200u16, content_type: "application/json", body: "{\"branch\":\"\",\"diff_stat\":\"\",\"status\":\"not_a_git_repo\"}", set_cookie: .None },
+    }
+    let diff_stat = cosmos.workspace.git_diff_stat(root_dir) catch {
+        cosmos.contracts.AppError { .. } => ""
+    }
+    let status = cosmos.workspace.run_live_git(root_dir, "status", ["--short"]) catch {
+        cosmos.contracts.AppError { .. } => cosmos.workspace.GitExecResult { exit_code: -1i32, stdout_text: "", stderr_text: "" }
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"branch\":\"${json_escape(branch)}\",\"diff_stat\":\"${json_escape(diff_stat)}\",\"status\":\"${json_escape(status.stdout_text)}\"}", set_cookie: .None }
+}
+
+pub fn handle_workspace_search(
+    root_dir: str,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    secure_cookie: bool,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Fs, std.sys.Process }
+{
+    let session = lookup_session(db, req)
+    match (session) {
+        .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+        .Some(_s) => {},
+    }
+    let pattern = parse_json_string_field(req.body, "pattern") ?? ""
+    if (pattern.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "pattern_required"), set_cookie: .None }
+    }
+    let subpath_opt = parse_json_string_field(req.body, "subpath")
+    let result = cosmos.workspace.run_guarded_rg(root_dir, pattern, subpath_opt, .None) catch {
+        cosmos.contracts.AppError { message, .. } => {
+            return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
+        }
+    }
+    let encoded = std.json.encode<cosmos.workspace.RgResult>(result)
+    HttpReply { status: 200u16, content_type: "application/json", body: encoded, set_cookie: .None }
+}
+
+pub fn handle_workspace_file_read(
+    root_dir: str,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    secure_cookie: bool,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Fs }
+{
+    let session = lookup_session(db, req)
+    match (session) {
+        .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+        .Some(_s) => {},
+    }
+    let rel_path = parse_json_string_field(req.body, "rel_path") ?? ""
+    if (rel_path.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "rel_path_required"), set_cookie: .None }
+    }
+    let content = cosmos.workspace.read_workspace_file(root_dir, rel_path, 65536u64) catch {
+        cosmos.contracts.AppError { code, message, .. } => {
+            let status = if (code == .Forbidden) { 403u16 } else if (code == .ResourceLimitExceeded) { 413u16 } else { 500u16 }
+            return HttpReply { status, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
+        }
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"content\":\"${json_escape(content)}\"}", set_cookie: .None }
+}
+
+pub fn handle_workspace_file_write(
+    root_dir: str,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+    secure_cookie: bool,
+) -> HttpReply
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Fs }
+{
+    let session = lookup_session(db, req)
+    match (session) {
+        .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
+        .Some(_s) => {},
+    }
+    let rel_path = parse_json_string_field(req.body, "rel_path") ?? ""
+    let contents = parse_json_string_field(req.body, "contents") ?? ""
+    if (rel_path.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "rel_path_required"), set_cookie: .None }
+    }
+    cosmos.workspace.write_workspace_file(root_dir, rel_path, contents) catch {
+        cosmos.contracts.AppError { code, message, .. } => {
+            let status = if (code == .Forbidden) { 403u16 } else { 500u16 }
+            return HttpReply { status, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
+        }
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"ok\":true}", set_cookie: .None }
+}
