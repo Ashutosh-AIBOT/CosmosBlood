@@ -1,0 +1,25 @@
+namespace cosmos.agent_backend_blood
+
+/// DB connection — Database connection configuration.
+@derive(Eq, Show, std.Json)
+pub struct DbConnection {
+    pub driver: str
+    pub host: str
+    pub port: u16
+    pub database: str
+    pub pool_size: u64
+}
+
+pub fn db_connection() -> DbConnection {
+    DbConnection {
+        driver: "postgres".clone(),
+        host: "localhost".clone(),
+        port: 5432u16,
+        database: "agentworks".clone(),
+        pool_size: 10u64,
+    }
+}
+
+pub fn db_connection_description() -> str {
+    "DB connection: Database connection configuration."
+}

@@ -1,0 +1,23 @@
+namespace cosmos.agent_backend_blood
+
+/// Cache — Cache configuration for backend.
+@derive(Eq, Show, std.Json)
+pub struct Cache {
+    pub enabled: bool
+    pub driver: str
+    pub ttl_seconds: u64
+    pub max_size_mb: u64
+}
+
+pub fn cache() -> Cache {
+    Cache {
+        enabled: true,
+        driver: "redis".clone(),
+        ttl_seconds: 3600u64,
+        max_size_mb: 512u64,
+    }
+}
+
+pub fn cache_description() -> str {
+    "Cache: Cache configuration for backend."
+}

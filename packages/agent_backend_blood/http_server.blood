@@ -1,0 +1,25 @@
+namespace cosmos.agent_backend_blood
+
+/// HTTP server — Backend HTTP server configuration.
+@derive(Eq, Show, std.Json)
+pub struct HttpServer {
+    pub host: str
+    pub port: u16
+    pub read_timeout_ms: u64
+    pub write_timeout_ms: u64
+    pub idle_timeout_ms: u64
+}
+
+pub fn http_server() -> HttpServer {
+    HttpServer {
+        host: "0.0.0.0".clone(),
+        port: 8080u16,
+        read_timeout_ms: 30000u64,
+        write_timeout_ms: 30000u64,
+        idle_timeout_ms: 120000u64,
+    }
+}
+
+pub fn http_server_description() -> str {
+    "HTTP server: Backend HTTP server configuration."
+}
