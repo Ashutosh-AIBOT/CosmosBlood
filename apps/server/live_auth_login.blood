@@ -14,7 +14,8 @@ pub fn handle_login(
     if (login_key.is_empty() || password.is_empty()) {
         return AuthResult { status: 400u16, body: json_error("email_or_identifier_required", "email_or_identifier_required"), cookie: .None }
     }
-    let found = try { cosmos.repo.sqlite.user_get_by_email(db, login_key.lower())? } catch { _ => .None }
+    let found_by_email = try { cosmos.repo.sqlite.user_get_by_email(db, login_key.lower())? } catch { _ => .None }
+    let found = if (found_by_email is .Some(_)) { found_by_email } else { try { cosmos.repo.sqlite.user_get_by_username(db, login_key.lower())? } catch { _ => .None } }
     let user = match found {
         .Some(u) => u,
         .None => return AuthResult { status: 401u16, body: json_error("invalid_credentials", "check_email_or_password"), cookie: .None },

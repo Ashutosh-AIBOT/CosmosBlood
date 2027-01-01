@@ -223,6 +223,13 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 """,
         },
+        Migration {
+            version: 6u32,
+            name: "V006_username_column.sql",
+            sql: """
+ALTER TABLE users ADD COLUMN username TEXT;
+""",
+        },
     ]
 }
 
