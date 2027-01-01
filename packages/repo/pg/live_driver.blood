@@ -31,11 +31,9 @@ pub fn supports_live_driver_binding() -> bool {
     true
 }
 
-fn safe_pg_target(cfg: PgConfig) -> str {
+fn safe_pg_target(cfg: PgConfig) -> str fails { cosmos.repo.RepoError } {
     let raw = cfg.url.expose().to_owned()
-    let dsn = parse_and_validate_dsn(raw) catch { _ => {
-        return "invalid-dsn"
-    } }
+    let dsn = parse_and_validate_dsn(raw)?
     "${dsn.host}:${dsn.port}/${dsn.database}"
 }
 
@@ -49,7 +47,7 @@ pub fn open_live_pg(cfg: PgConfig) -> LivePgDb
     let handle = PgNative.connect(bytes.view_of())
     if (handle == 0u64) {
         // Never leak DSN/password in errors.
-        let target = safe_pg_target(cfg)
+        let target = safe_pg_target(cfg)?
         fail cosmos.repo.RepoError.Driver { detail: "PQconnectdb failed (${target})" }
     }
     let db = LivePgDb { handle }
