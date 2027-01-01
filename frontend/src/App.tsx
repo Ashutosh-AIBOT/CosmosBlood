@@ -10,10 +10,12 @@ import { CreateCardModal } from './app/workspace/CreateCardModal.tsx';
 import { DeleteCardModal } from './app/workspace/DeleteCardModal.tsx';
 import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
 import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
-import { type ScopeTarget } from '../../shared/contracts/accessScope.ts';
+import { type ScopeTarget, parseScopeKey } from './shared/contracts/accessScope.ts';
 import {
   activeCard,
+  addCard,
   createInitialWorkspaceState,
+  deleteCard,
   setActiveCard,
   setCardMode,
   togglePalette,
@@ -64,20 +66,22 @@ export function App(): React.JSX.Element {
   const [deleteCardOpen, setDeleteCardOpen] = useState(false);
   const [deleteCardTitle, setDeleteCardTitle] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(true);
+  const creatorUnlocked = !authRequired;
   const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
     { key: 'user', label: 'User (Earthly Identity) · L8', level: 'L8' },
     { key: 'scope:L9', label: 'Company (L9)', level: 'L9' },
   ]);
   const purgeRegistry = useMemo(() => createScopePurgeRegistry(1), []);
 
-  const activeScope: ScopeTarget = {
+  const [activeScope, setActiveScope] = useState<ScopeTarget>({
     level: 'L8',
     scopeId: 'owner',
     entityId: null,
     label: 'User (Earthly Identity)',
     personName: 'Ashutosh',
-    creatorUnlocked: false,
-  };
+    creatorUnlocked,
+  });
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -93,10 +97,11 @@ export function App(): React.JSX.Element {
     let active = true;
     const load = async () => {
       try {
-        const [h, c, m] = await Promise.all([
+        const [h, c, m, s] = await Promise.all([
           fetch('/api/v1/health'),
           fetch('/api/v1/cli-registry/detect'),
           fetch('/api/v1/mcp/status'),
+          fetch('/api/v1/auth/status', { credentials: 'same-origin' }),
         ]);
         if (!active) return;
         if (h.ok) setHealth((await h.json()) as HealthPayload);
@@ -105,6 +110,10 @@ export function App(): React.JSX.Element {
           if (Array.isArray(data.clis)) setClis(data.clis);
         }
         if (m.ok) setMcp((await m.json()) as McpStatus);
+        if (s.ok) {
+          const data = (await s.json()) as { auth_required?: boolean };
+          setAuthRequired(Boolean(data.auth_required));
+        }
       } catch {
         if (!active) return;
       }
@@ -167,6 +176,16 @@ export function App(): React.JSX.Element {
   const handleScopeSelect = (key: string) => {
     const nextEpoch = purgeRegistry.getWorldEpoch() + 1;
     purgeRegistry.purgeAndAdvance(nextEpoch);
+    const parsed = parseScopeKey(key);
+    if (!parsed) return;
+    const { level, entityId } = parsed;
+    setActiveScope((prev) => ({
+      ...prev,
+      level,
+      scopeId: entityId ?? null,
+      entityId,
+      label: level === 'Absolute' ? 'Absolute' : `L${level.slice(1)}`,
+    }));
     // In Phase 2 backend integration, call POST /api/v1/scope/switch here
     // and update activeScope / worldEpoch from the response.
   };
@@ -180,6 +199,7 @@ export function App(): React.JSX.Element {
           dark={dark}
           setDark={setDark}
           activeScope={activeScope}
+          creatorUnlocked={creatorUnlocked}
           onScopeSelect={handleScopeSelect}
           mcpMode={mcp?.mode ?? 'review'}
           mcpPending={pending}
@@ -204,6 +224,9 @@ export function App(): React.JSX.Element {
           ) : mode === 'workspace' ? (
             <WorkspaceModeView
               state={workspace}
+              activeScope={activeScope}
+              creatorUnlocked={creatorUnlocked}
+              onSelectScope={handleScopeSelect}
               onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
               onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
               onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
