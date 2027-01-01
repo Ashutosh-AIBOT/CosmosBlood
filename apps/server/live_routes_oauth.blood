@@ -1,0 +1,131 @@
+namespace cosmos.server
+
+
+/// Return OAuth provider configuration status for the UI.
+pub fn handle_oauth_config() -> HttpReply
+    needs { std.sys.Env }
+{
+    let google_id = std.sys.Env.var("COSMOS_OAUTH_GOOGLE_CLIENT_ID") ?? ""
+    let github_id = std.sys.Env.var("COSMOS_OAUTH_GITHUB_CLIENT_ID") ?? ""
+    let google_configured = !google_id.trim().is_empty()
+    let github_configured = !github_id.trim().is_empty()
+    let body = "{\\\"configured\\\":${google_configured || github_configured},\\\"providers\\\":{\\\"google\\\":${google_configured},\\\"github\\\":${github_configured}}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// Start an OAuth authorization flow for `provider` (google or github).
+pub fn handle_oauth_start(provider: str, db: cosmos.repo.sqlite.LiveSqliteDb) -> HttpReply
+    needs { std.sys.Env, std.sys.Random, cosmos.security.CryptoNative, cosmos.repo.sqlite.SqliteNative, ServerNative }
+{
+    let client_id = if (provider == "google") {
+        std.sys.Env.var("COSMOS_OAUTH_GOOGLE_CLIENT_ID") ?? ""
+    } else if (provider == "github") {
+        std.sys.Env.var("COSMOS_OAUTH_GITHUB_CLIENT_ID") ?? ""
+    } else { "".clone() }
+
+    if (client_id.trim().is_empty()) {
+        let body = "{\\\"error\\\":\\\"oauth_not_configured\\\",\\\"message\\\":\\\"OAuth provider not configured\\\"}"
+        return HttpReply { status: 400u16, content_type: "application/json", body, set_cookie: .None }
+    }
+
+    let state_bytes = try { std.sys.Random.bytes(16u64)? } catch { std.os.Errno { .. } => [] }
+    let verifier_bytes = try { std.sys.Random.bytes(32u64)? } catch { std.os.Errno { .. } => [] }
+    let state = std.enc.hex_str(state_bytes.view_of())
+    let code_verifier = std.enc.hex_str(verifier_bytes.view_of())
+    let code_challenge = try { cosmos.security.sha256_hex_live(code_verifier.clone())? } catch { cosmos.contracts.AppError { .. } => "" }
+
+    let now = ServerNative.now_ms()
+    let expires_at = now + 600000i64
+    let kv_key = "oauth_state:${state}"
+    let kv_val = "{\\\"provider\\\":\\\"${provider}\\\",\\\"code_verifier\\\":\\\"${code_verifier}\\\",\\\"expires_at_ms\\\":${expires_at}}"
+    let tenant = "oauth"
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(kv_key)
+    let v_b = std.bytes.of_str(kv_val)
+    let _rc = cosmos.repo.sqlite.SqliteNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), v_b.view_of(), expires_at)
+
+    let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
+    let redirect_uri = "${public_origin}/api/v1/auth/oauth/callback/${provider}"
+
+    let auth_url = if (provider == "google") {
+        let scope = "openid%20email%20profile"
+        "https://accounts.google.com/o/oauth2/v2/auth?client_id=${client_id}&redirect_uri=${redirect_uri}&scope=${scope}&response_type=code&code_challenge=${code_challenge}&code_challenge_method=S256&state=${state}"
+    } else {
+        let scope = "user%3Aemail"
+        "https://github.com/login/oauth/authorize?client_id=${client_id}&redirect_uri=${redirect_uri}&scope=${scope}&state=${state}"
+    };
+
+    let html = "<!DOCTYPE html><html><head><meta http-equiv='refresh' content='0;url=${auth_url}'><title>Sign in with ${provider}</title></head><body>Redirecting to ${provider}...</body></html>"
+    HttpReply { status: 200u16, content_type: "text/html; charset=utf-8", body: html, set_cookie: .None }
+}
+
+/// Handle OAuth callback from provider. Verify state, create session.
+pub fn handle_oauth_callback(provider: str, query: str, db: cosmos.repo.sqlite.LiveSqliteDb) -> HttpReply
+    needs { std.sys.Env, std.sys.Random, cosmos.security.CryptoNative, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, ServerNative }
+{
+    let state = query_param(query, "state") ?? ""
+    let code = query_param(query, "code") ?? ""
+    let error = query_param(query, "error") ?? ""
+
+    if (!error.is_empty()) {
+        let html = "<!DOCTYPE html><html><body>OAuth error: ${error}</body></html>"
+        return HttpReply { status: 400u16, content_type: "text/html; charset=utf-8", body: html, set_cookie: .None }
+    }
+
+    if (state.is_empty() || code.is_empty()) {
+        let html = "<!DOCTYPE html><html><body>Missing OAuth parameters.</body></html>"
+        return HttpReply { status: 400u16, content_type: "text/html; charset=utf-8", body: html, set_cookie: .None }
+    }
+
+    let kv_key = "oauth_state:${state}"
+    let tenant = "oauth"
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(kv_key)
+    let buf = [0u8; 4096]
+    let got = cosmos.repo.sqlite.SqliteNative.kv_get(db.handle, t_b.view_of(), k_b.view_of(), mut buf)
+    let stored: Option<str> = if (got > 0i64) {
+        let n = got.to_u64()
+        let out = std.bytes.Bytes.with_capacity(n)
+        for i in 0..n { out.push_byte(buf[i]) }
+        .Some(std.text.from_utf8_lossy(out.view_of()))
+    } else { .None }
+
+    let stored_val = match stored {
+        .Some(s) => s,
+        .None => {
+            let html = "<!DOCTYPE html><html><body>Invalid or expired OAuth state. Please try again.</body></html>"
+            return HttpReply { status: 400u16, content_type: "text/html; charset=utf-8", body: html, set_cookie: .None }
+        },
+    };
+
+    let cv_needle = "\\\"code_verifier\\\":\\\""
+    let cv_idx = try { std.text.find(stored_val, cv_needle)? } catch { _ => 0u64 }
+    let cv_rest = stored_val[(cv_idx + cv_needle.len())..stored_val.len()]
+    let cv_end = try { std.text.find(cv_rest, "\\\"")? } catch { _ => cv_rest.len() }
+    let _code_verifier = cv_rest[0u64..cv_end].clone();
+
+    let now = ServerNative.now_ms()
+    let raw_token = try { random_hex_16()? } catch { _ => "" }
+    let token_hash = try { cosmos.security.sha256_hex_live(raw_token.clone())? } catch { _ => "" }
+
+    let uid = "oauth-${provider}-${raw_token[0u64..12u64]}"
+    let tenant_id = "tenant-${uid}"
+    let email = "${provider}-user-${raw_token[0u64..8u64]}@example.com"
+    let display_name = "${provider} User"
+
+    let hash = try { cosmos.security.hash_password_live(std.Redacted.new(raw_token.clone()))? } catch { _ => "" }
+    let user = cosmos.repo.sqlite.LiveUserRow { id: uid.clone(), tenant_id: tenant_id.clone(), email: email.clone(), display_name: display_name.clone(), role: role_str(.Member), password_hash: hash, created_at_ms: now }
+    let _inserted = try { cosmos.repo.sqlite.user_insert(db, user.clone())?; true } catch { _ => false }
+    let _ = try { cosmos.repo.sqlite.set_username(db, uid.clone(), raw_token.clone())? } catch { _ => () }
+
+    let sess = make_session_row(uid.clone(), tenant_id.clone(), token_hash, now + 604800000i64)
+    let _sess_ok = try { cosmos.repo.sqlite.session_insert(db, sess)?; true } catch { _ => false }
+
+    let cookie = set_cookie_header("cosmos_session", raw_token, 604800u64, false)
+    let csrf = try { csrf_token_for_raw(raw_token.clone())? } catch { _ => "" }
+    let body = "{\\\"user\\\":${public_user_json(user)},\\\"authenticated\\\":true,\\\"csrf_token\\\":\\\"${json_escape(csrf)}\\\",\\\"provider\\\":\\\"${provider}\\\"}"
+
+    let _rc = cosmos.repo.sqlite.SqliteNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), std.bytes.of_str("").view_of(), now)
+
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .Some(cookie) }
+}

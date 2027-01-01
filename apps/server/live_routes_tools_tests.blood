@@ -1,0 +1,247 @@
+namespace cosmos.server
+
+@derive(Eq, Show, std.Json)
+pub struct ProbeInput {
+    pub required_str: str
+    pub opt_str: Option<str> = .None
+    pub opt_bool: Option<bool> = .None
+    pub plain_bool: bool = false
+}
+
+test "probe json decode optional fields" {
+    let full = std.json.decode<ProbeInput>("{\"required_str\":\"a\",\"opt_str\":\"b\",\"opt_bool\":true,\"plain_bool\":true}")?
+    assert full.required_str == "a"
+    assert full.opt_str is .Some(_)
+    assert full.opt_bool is .Some(_)
+    assert full.plain_bool
+    let opt_val = match full.opt_str { .Some(v) => v, .None => "".clone() }
+    assert opt_val == "b"
+    let opt_bool_val = match full.opt_bool { .Some(v) => v, .None => false }
+    assert opt_bool_val
+    let minimal = std.json.decode<ProbeInput>("{\"required_str\":\"a\"}")?
+    assert minimal.opt_str is .None
+    assert minimal.opt_bool is .None
+    assert !minimal.plain_bool
+    let nulls = std.json.decode<ProbeInput>("{\"required_str\":\"a\",\"opt_str\":null,\"opt_bool\":null}")?
+    assert nulls.opt_str is .None
+    assert nulls.opt_bool is .None
+}
+
+test "probe json decode escapes roundtrip" {
+    let body = "{\"required_str\":\"line1\\nline2 \\\"quoted\\\" back\\\\slash\",\"opt_str\":\"x\"}"
+    let v = std.json.decode<ProbeInput>(body)?
+    assert v.required_str == "line1\nline2 \"quoted\" back\\slash"
+    assert v.opt_str is .Some(_)
+}
+
+fn tools_seed_and_login(db: cosmos.repo.sqlite.LiveSqliteDb) -> (str, str)
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    let reg = handle_register(db, "{\"email\":\"tools@example.com\",\"password\":\"secretpassword\",\"display_name\":\"Tools Owner\"}", false)
+    assert reg.status == 201u16
+    let res = handle_login(db, "{\"email\":\"tools@example.com\",\"password\":\"secretpassword\"}", false)
+    assert res.status == 200u16
+    let cookie = match res.cookie { .Some(c) => c, .None => "".clone() }
+    let semi = cookie.find(";") ?? cookie.len()
+    let pair = cookie[0..semi]
+    let eq = pair.find("=") ?? 0u64
+    let raw_token = pair[(eq + 1u64)..pair.len()].clone()
+    let csrf = try { csrf_token_for_raw(raw_token.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+    (raw_token, csrf)
+}
+
+fn tools_cookie_vec(raw_token: str) -> Vec<HttpHeader> {
+    [HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" }]
+}
+
+fn tools_auth_vec(raw_token: str, csrf: str) -> Vec<HttpHeader> {
+    [HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" }, HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() }]
+}
+
+test "tools followups CRUD conflict and workspace revision roundtrip" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-tools-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let work_root = std.path.join(tmp.path(), "workspace")
+                        let _ = std.sys.Fs.make_dir_all(work_root)?
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+                        let nf = handle_followups_create(state_root, req("POST", "/api/v1/followups", cookie_only, "{\"text\":\"x\"}"), db.clone())
+                        assert nf.status == 403u16
+                        let created = handle_followups_create(state_root, req("POST", "/api/v1/followups", auth, "{\"text\":\"Ship the \\\"tools\\\" plan\\nthen review\"}"), db.clone())
+                        assert created.status == 201u16
+                        assert created.body.contains("Ship the")
+                        let dup = handle_followups_create(state_root, req("POST", "/api/v1/followups", auth, "{\"id\":\"fu-dup\",\"text\":\"first\"}"), db.clone())
+                        assert dup.status == 201u16
+                        let dup2 = handle_followups_create(state_root, req("POST", "/api/v1/followups", auth, "{\"id\":\"fu-dup\",\"text\":\"second\"}"), db.clone())
+                        assert dup2.status == 409u16
+                        let bad = handle_followups_create(state_root, req("POST", "/api/v1/followups", auth, "{not json"), db.clone())
+                        assert bad.status == 400u16
+                        let listed = handle_followups_list(state_root, req("GET", "/api/v1/followups", cookie_only, ""), db.clone())
+                        assert listed.status == 200u16
+                        assert listed.body.contains("fu-dup")
+                        let patched = handle_followups_patch(state_root, req("PATCH", "/api/v1/followups/fu-dup", auth, "{\"done\":true}"), db.clone(), "fu-dup")
+                        assert patched.status == 200u16
+                        assert patched.body.contains("\"done\":true")
+                        let pf = handle_followups_patch(state_root, req("PATCH", "/api/v1/followups/fu-nope", auth, "{\"done\":true}"), db.clone(), "fu-nope")
+                        assert pf.status == 404u16
+                        let deleted = handle_followups_delete(state_root, req("DELETE", "/api/v1/followups/fu-dup", auth, ""), db.clone(), "fu-dup")
+                        assert deleted.status == 200u16
+                        let del2 = handle_followups_delete(state_root, req("DELETE", "/api/v1/followups/fu-dup", auth, ""), db.clone(), "fu-dup")
+                        assert del2.status == 404u16
+                        let write_body = "{\"rel_path\":\"note.txt\",\"contents\":\"line1\\nline2 \\\"quoted\\\" back\\\\slash\"}"
+                        let written = handle_workspace_file_write(work_root, db.clone(), req("POST", "/api/v1/workspace/file/write", cookie_only, write_body), false)
+                        assert written.status == 200u16
+                        let rev_needle = "\"revision\":\""
+                        let ridx = try { std.text.find(written.body, rev_needle)? } catch { std.NotFound {} => written.body.len() }
+                        let after = written.body[(ridx + rev_needle.len())..written.body.len()]
+                        let rend = try { std.text.find(after, "\"")? } catch { std.NotFound {} => after.len() }
+                        let revision = after[0..rend].clone()
+                        assert revision.len() == 64u64
+                        let stale = handle_workspace_file_write(work_root, db.clone(), req("POST", "/api/v1/workspace/file/write", cookie_only, "{\"rel_path\":\"note.txt\",\"contents\":\"v2\",\"expected_revision\":\"0000000000000000000000000000000000000000000000000000000000000000\"}"), false)
+                        assert stale.status == 409u16
+                        let ok_write = handle_workspace_file_write(work_root, db.clone(), req("POST", "/api/v1/workspace/file/write", cookie_only, "{\"rel_path\":\"note.txt\",\"contents\":\"v2\",\"expected_revision\":\"${revision}\"}"), false)
+                        assert ok_write.status == 200u16
+                        let files_listed = handle_files_list(work_root, req("POST", "/api/v1/workspace/files/list", auth, "{\"path\":\"\"}"), db.clone())
+                        assert files_listed.status == 200u16
+                        assert files_listed.body.contains("note.txt")
+                        let trav = handle_files_list(work_root, req("POST", "/api/v1/workspace/files/list", auth, "{\"path\":\"../etc\"}"), db.clone())
+                        assert trav.status == 403u16
+                        let diff_r = handle_git_diff(work_root, req("POST", "/api/v1/workspace/git/diff", auth, "{}"), db.clone())
+                        assert diff_r.status == 200u16
+                        assert diff_r.body.contains("\"not_a_git_repo\":true")
+                        let branches_r = handle_git_branches(work_root, req("GET", "/api/v1/workspace/git/branches", cookie_only, ""), db.clone())
+                        assert branches_r.status == 200u16
+                        assert branches_r.body.contains("\"not_a_git_repo\":true")
+                        // read back the v2 content written with the correct revision
+                        let read_back = handle_workspace_file_read(work_root, db.clone(), req("POST", "/api/v1/workspace/file/read", cookie_only, "{\"rel_path\":\"note.txt\"}"), false)
+                        assert read_back.status == 200u16
+                        assert read_back.body.contains("\"content\":\"v2\"")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "tools thread messages usage btw compact roundtrip keeps main thread untouched" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-tools-thread-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+                        let sl = lookup_session(db.clone(), req("GET", "/api/v1/auth/me", cookie_only, ""))
+                        let tenant = match sl { .Some(s) => s.user.tenant_id.clone(), .None => "".clone() }
+                        let uid = match sl { .Some(s) => s.user.id.clone(), .None => "".clone() }
+                        assert !tenant.is_empty()
+                        let node = cosmos.identity.ScopeEntity { id: "thr-t1", tenant_id: tenant, owner_user_id: uid, level: .L8, parent_id: .None, path_prefix: "/", kind: .None, title: "Tools thread", card_type: .Some("chat_thread"), work_domain: .None, created_at_ms: 0u64 }
+                        let _ = cosmos.identity.save_scope_node(state_root, "thr-t1", node)?
+                        let append_body = "{\"role\":\"user\",\"content\":\"hello \\\"world\\\"\\nsecond line\"}"
+                        let appended = handle_chat_messages_append(state_root, req("POST", "/api/v1/chat/threads/thr-t1/messages", auth, append_body), db.clone(), "thr-t1")
+                        assert appended.status == 201u16
+                        let listed = handle_chat_messages_list(state_root, req("GET", "/api/v1/chat/threads/thr-t1/messages", cookie_only, ""), db.clone(), "thr-t1")
+                        assert listed.status == 200u16
+                        assert listed.body.contains("hello \\\"world\\\"\\nsecond line")
+                        let usage = handle_context_usage(state_root, req("GET", "/api/v1/chat/threads/thr-t1/usage", cookie_only, ""), db.clone(), "thr-t1")
+                        assert usage.status == 200u16
+                        assert usage.body.contains("\"message_count\":1")
+                        let btw = handle_sidechat_btw(state_root, req("POST", "/api/v1/chat/threads/thr-t1/btw", auth, "{\"question\":\"What does this thread say?\"}"), db.clone(), "thr-t1")
+                        assert btw.status == 200u16
+                        assert btw.body.contains("\"isolation\":\"sidechat\"")
+                        let btw_bad = handle_sidechat_btw(state_root, req("POST", "/api/v1/chat/threads/thr-t1/btw", auth, "{\"question\":\"\"}"), db.clone(), "thr-t1")
+                        assert btw_bad.status == 400u16
+                        let usage2 = handle_context_usage(state_root, req("GET", "/api/v1/chat/threads/thr-t1/usage", cookie_only, ""), db.clone(), "thr-t1")
+                        assert usage2.status == 200u16
+                        assert usage2.body.contains("\"message_count\":1")
+                        let compact = handle_context_compact(state_root, req("POST", "/api/v1/chat/threads/thr-t1/compact", auth, "{\"max_tokens\":100}"), db.clone(), "thr-t1")
+                        assert compact.status == 200u16
+                        assert compact.body.contains("\"mode\":\"plan\"")
+                        assert compact.body.contains("\"kept_messages\":1")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "tools dispatch gates unauthenticated routes with 401 and falls through unknown subpaths" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-tools-gate-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let get_routes: Vec<str> = ["/api/v1/followups", "/api/v1/workspace/git/branches", "/api/v1/schedules", "/api/v1/chat/threads/thr-1/messages", "/api/v1/chat/threads/thr-1/usage"]
+                        for r in get_routes {
+                            let reply = dispatch_live_tools(req("GET", r, [], ""), db.clone(), false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                        }
+                        let post_routes: Vec<str> = ["/api/v1/workspace/files/list", "/api/v1/workspace/files/action", "/api/v1/workspace/git/diff", "/api/v1/followups", "/api/v1/voice/stt", "/api/v1/chat/threads/thr-1/messages", "/api/v1/chat/threads/thr-1/compact", "/api/v1/chat/threads/thr-1/btw"]
+                        for r in post_routes {
+                            let reply = dispatch_live_tools(req("POST", r, [], "{}"), db.clone(), false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                        }
+                        let patch_reply = dispatch_live_tools(req("PATCH", "/api/v1/followups/fu-1", [], "{}"), db.clone(), false)
+                        match patch_reply {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                        let del_reply = dispatch_live_tools(req("DELETE", "/api/v1/followups/fu-1", [], ""), db.clone(), false)
+                        match del_reply {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                        let unknown = dispatch_live_tools(req("GET", "/api/v1/chat/threads/thr-1/nope", [], ""), db.clone(), false)
+                        assert unknown is .None
+                        let ext_get_routes: Vec<str> = ["/api/v1/teams", "/api/v1/admin/overview", "/api/v1/mcp/approvals", "/api/v1/browser/action/x", "/api/v1/workspace/pty", "/api/v1/connectors"]
+                        for r in ext_get_routes {
+                            let reply = dispatch_live_ext(req("GET", r, [], ""), db.clone(), true, false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                        }
+                        let ext_post = dispatch_live_ext(req("POST", "/api/v1/workspace/pty", [], "{\"command\":\"ls\"}"), db.clone(), true, false)
+                        match ext_post {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                        let ext_invite = dispatch_live_ext(req("POST", "/api/v1/teams/invite", [], "{}"), db.clone(), true, false)
+                        match ext_invite {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

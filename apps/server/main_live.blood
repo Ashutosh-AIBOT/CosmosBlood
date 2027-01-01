@@ -1,5 +1,31 @@
 namespace cosmos.server
 
+/// Dispatch chain: core routes → extended routes → agent tool routes → 404.
+fn dispatch_chain_tools(
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    db_ok: bool,
+    secure_cookie: bool,
+    p: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Net, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    match dispatch_live(req, db, db_ok, secure_cookie) {
+        .Some(r) => r,
+        .None => {
+            match dispatch_live_ext(req, db, db_ok, secure_cookie) {
+                .Some(r) => r,
+                .None => {
+                    match dispatch_live_tools(req, db, secure_cookie) {
+                        .Some(r) => r,
+                        .None => HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None },
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn serve_once_live(
     listener: std.os.Fd,
     web_dist: Option<str>,
@@ -20,28 +46,10 @@ fn serve_once_live(
                     let reply = if (req.method == "GET") {
                         match try_serve_static(web_dist, p) {
                             .Some(static_reply) => static_reply,
-                            .None => {
-                                match dispatch_live(req, db, db_ok, secure_cookie) {
-                                    .Some(r) => r,
-                                    .None => {
-                                        match dispatch_live_ext(req, db, db_ok, secure_cookie) {
-                                            .Some(r) => r,
-                                            .None => HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None },
-                                        }
-                                    }
-                                }
-                            }
+                            .None => dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
                         }
                     } else {
-                        match dispatch_live(req, db, db_ok, secure_cookie) {
-                            .Some(r) => r,
-                            .None => {
-                                match dispatch_live_ext(req, db, db_ok, secure_cookie) {
-                                    .Some(r) => r,
-                                    .None => HttpReply { status: 404u16, content_type: "application/json", body: "{\"error\":\"not_found\",\"path\":\"${json_escape(p)}\"}", set_cookie: .None },
-                                }
-                            }
-                        }
+                        dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
                     }
                     send_all(client, http_response(reply))
                 },

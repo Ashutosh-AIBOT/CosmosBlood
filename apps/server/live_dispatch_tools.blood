@@ -1,0 +1,167 @@
+namespace cosmos.server
+
+/// Dispatch for Cosmos Agent tool routes (files, review, followups, context, sidechat,
+/// voice, schedules, chat messages). Runs after dispatch_live and dispatch_live_ext.
+/// Every route is auth-gated (401) and mutations require CSRF (403) + trusted origin.
+pub fn dispatch_live_tools(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, secure_cookie: bool) -> Option<HttpReply>
+    needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let m = req.method.trim().upper()
+    let p = req.path.trim()
+    if (m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE") {
+        let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
+        let trusted = resolve_trusted_origins(public_origin)
+        if (guard_live_origin(req, trusted) is .Some(reply)) { return .Some(reply) }
+    }
+    let thread_prefix = "/api/v1/chat/threads/"
+    if (p.starts_with(thread_prefix)) {
+        let handled = dispatch_tools_thread_subpath(req, db, secure_cookie, m, p, thread_prefix)
+        match handled { .Some(r) => return .Some(r), .None => {} }
+    }
+    if (m == "GET") {
+        if (p == "/api/v1/workspace/git/branches") {
+            if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
+            return .Some(handle_git_branches(root, req, db))
+        }
+        if (p == "/api/v1/followups") {
+            if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_followups_list(state_root, req, db))
+        }
+        if (p == "/api/v1/schedules") {
+            if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            let scope_id = query_param(req.query, "scope_id") ?? ""
+            return .Some(handle_get_schedules(state_root, scope_id))
+        }
+        return .None
+    }
+    if (m == "POST") {
+        if (p == "/api/v1/workspace/files/list") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
+            return .Some(handle_files_list(root, req, db))
+        }
+        if (p == "/api/v1/workspace/files/action") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
+            return .Some(handle_files_action(root, req, db))
+        }
+        if (p == "/api/v1/workspace/git/diff") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
+            return .Some(handle_git_diff(root, req, db))
+        }
+        if (p == "/api/v1/followups") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_followups_create(state_root, req, db))
+        }
+        if (p == "/api/v1/voice/stt") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_voice_stt(state_root, req, db))
+        }
+        return .None
+    }
+    let fu_prefix = "/api/v1/followups/"
+    if (p.starts_with(fu_prefix)) {
+        let id = p[fu_prefix.len()..p.len()]
+        if (!id.is_empty() && !id.contains("/")) {
+            if (m == "PATCH") {
+                if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+                let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+                return .Some(handle_followups_patch(state_root, req, db, id))
+            }
+            if (m == "DELETE") {
+                if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+                let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+                return .Some(handle_followups_delete(state_root, req, db, id))
+            }
+        }
+    }
+    .None
+}
+
+fn tools_config_error() -> HttpReply {
+    HttpReply { status: 500u16, content_type: "application/json", body: json_error("config_error", "state_root_must_be_absolute"), set_cookie: .None }
+}
+
+fn tools_workspace_error() -> HttpReply {
+    HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None }
+}
+
+fn tools_guard(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, secure_cookie: bool) -> Option<HttpReply>
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    let session = lookup_session_active(db, req)
+    match (session) {
+        .None => .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+        .Some(_s) => .None,
+    }
+}
+
+fn tools_mut_guard(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, secure_cookie: bool) -> Option<HttpReply>
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    let session = lookup_session_active(db, req)
+    match (session) {
+        .None => .Some(clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie)),
+        .Some(s) => {
+            if (is_auth_required()) {
+                guard_csrf_for_raw(req, s.raw_token.clone())
+            } else { .None }
+        },
+    }
+}
+
+/// Route /api/v1/chat/threads/:id/{messages,usage,compact,btw}. Returns .None when the
+/// path is not a known thread sub-route (so the caller can fall through to 404).
+fn dispatch_tools_thread_subpath(
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    secure_cookie: bool,
+    m: str,
+    p: str,
+    thread_prefix: str,
+) -> Option<HttpReply>
+    needs { std.sys.Fs, std.sys.Env, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let rest = p[thread_prefix.len()..p.len()]
+    let slash_idx = rest.find("/") ?? rest.len()
+    let thread_id = rest[0..slash_idx].clone()
+    let sub = if (slash_idx < rest.len()) { rest[(slash_idx + 1u64)..rest.len()].clone() } else { "".clone() }
+    if (thread_id.is_empty() || sub.is_empty() || sub.contains("/")) { return .None }
+    if (sub == "messages") {
+        if (m == "GET") {
+            if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_chat_messages_list(state_root, req, db, thread_id))
+        }
+        if (m == "POST") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_chat_messages_append(state_root, req, db, thread_id))
+        }
+        return .None
+    }
+    if (sub == "usage" && m == "GET") {
+        if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+        let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+        return .Some(handle_context_usage(state_root, req, db, thread_id))
+    }
+    if (m == "POST") {
+        if (sub == "compact") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_context_compact(state_root, req, db, thread_id))
+        }
+        if (sub == "btw") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_sidechat_btw(state_root, req, db, thread_id))
+        }
+    }
+    .None
+}

@@ -1,0 +1,68 @@
+namespace cosmos.server
+
+pub const VOICE_AUDIO_MAX_BYTES: u64 = 10485760u64 // 10 MiB
+pub const VOICE_AUDIO_DIR: str = "voice"
+
+@derive(Eq, Show, std.Json)
+pub struct VoiceSttInput {
+    pub audio_path: str
+    pub model: Option<str> = .None
+    pub language: Option<str> = .None
+}
+
+fn stt_unconfigured_body() -> str {
+    "{\"ok\":false,\"error\":\"stt_not_configured\",\"hint\":\"set COSMOS_STT_BINARY or use the Web Speech fallback\"}"
+}
+
+/// POST /api/v1/voice/stt — server-side speech-to-text via a local STT binary.
+/// Audio must already exist under <state_root>/voice/ (written by the desktop shell).
+/// Failures return structured JSON so the client can fall back to Web Speech.
+pub fn handle_voice_stt(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let _resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let input = std.json.decode<VoiceSttInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_stt_json"), set_cookie: .None },
+    }
+    let rel = input.audio_path.trim()
+    if (rel.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "audio_path_required"), set_cookie: .None }
+    }
+    if (!cosmos.workspace.is_safe_relative_path(rel)) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "path_traversal_blocked"), set_cookie: .None }
+    }
+    let binary = (std.sys.Env.var("COSMOS_STT_BINARY") ?? "").trim()
+    if (binary.is_empty()) {
+        return HttpReply { status: 503u16, content_type: "application/json", body: stt_unconfigured_body(), set_cookie: .None }
+    }
+    let audio_full = std.path.join(std.path.join(state_root, VOICE_AUDIO_DIR), rel)
+    let st = std.sys.Fs.lstat(audio_full) catch {
+        std.sys.IoError { .. } => return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "audio_file_not_found"), set_cookie: .None },
+    }
+    if (st.kind == .Symlink) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "symlink_blocked"), set_cookie: .None }
+    }
+    if (st.kind != .File) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "audio_must_be_file"), set_cookie: .None }
+    }
+    if (st.len > VOICE_AUDIO_MAX_BYTES) {
+        return HttpReply { status: 413u16, content_type: "application/json", body: json_error("resource_limit_exceeded", "audio_too_large"), set_cookie: .None }
+    }
+    let model = match input.model { .Some(v) => { let t = v.trim(); if (t.is_empty()) { "base".clone() } else { t } }, .None => "base".clone() }
+    let language = match input.language { .Some(v) => { let t = v.trim(); if (t.is_empty()) { "en".clone() } else { t } }, .None => "en".clone() }
+    let result = try {
+        cosmos.voice.stt_transcribe_live(binary, audio_full, model, language, cosmos.voice.STT_DEFAULT_TIMEOUT_NS)?
+    } catch {
+        cosmos.contracts.AppError { message, .. } => {
+            return HttpReply { status: 503u16, content_type: "application/json", body: "{\"ok\":false,\"error\":\"stt_failed\",\"message\":\"${json_escape(message)}\",\"hint\":\"use the Web Speech fallback\"}", set_cookie: .None }
+        }
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: std.json.encode<cosmos.voice.SttTranscriptResult>(result), set_cookie: .None }
+}

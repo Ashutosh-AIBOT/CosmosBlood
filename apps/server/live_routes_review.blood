@@ -1,0 +1,102 @@
+namespace cosmos.server
+
+@derive(Eq, Show, std.Json)
+pub struct GitDiffInput {
+    pub path: Option<str> = .None
+    pub staged: Option<bool> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct GitBranchEntry {
+    pub name: str
+    pub current: bool
+}
+
+fn git_not_repo_body() -> str {
+    "{\"ok\":true,\"not_a_git_repo\":true,\"branch\":\"\",\"diff\":\"\"}"
+}
+
+fn git_branches_not_repo_body() -> str {
+    "{\"ok\":true,\"not_a_git_repo\":true,\"current\":\"\",\"branches\":[]}"
+}
+
+/// POST /api/v1/workspace/git/diff — per-file unified diff or --stat summary.
+/// Body: { path?: str, staged?: bool }. Never mutates; read-only git inspection.
+pub fn handle_git_diff(
+    root_dir: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let _resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let input = std.json.decode<GitDiffInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_diff_json"), set_cookie: .None },
+    }
+    let staged = match input.staged { .Some(v) => v, .None => false }
+    let rel_path = match input.path { .Some(v) => v.trim(), .None => "".clone() }
+    if (!rel_path.is_empty() && !cosmos.workspace.is_safe_relative_path(rel_path)) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "path_traversal_blocked"), set_cookie: .None }
+    }
+    let branch = try { cosmos.workspace.git_current_branch(root_dir)? } catch {
+        cosmos.contracts.AppError { .. } => {
+            return HttpReply { status: 200u16, content_type: "application/json", body: git_not_repo_body(), set_cookie: .None }
+        }
+    }
+    let args: Vec<str> = []
+    if (staged) { args.push("--staged") }
+    if (rel_path.is_empty()) {
+        args.push("--stat")
+    } else {
+        args.push("--")
+        args.push(rel_path.clone())
+    }
+    let result = cosmos.workspace.run_live_git(root_dir, "diff", args) catch {
+        cosmos.contracts.AppError { message, .. } => {
+            return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", message), set_cookie: .None }
+        }
+    }
+    let diff_text = if (result.exit_code != 0) { "".clone() } else { result.stdout_text }
+    let body = "{\"ok\":true,\"not_a_git_repo\":false,\"branch\":\"${json_escape(branch)}\",\"staged\":${staged},\"path\":\"${json_escape(rel_path)}\",\"diff\":\"${json_escape(diff_text)}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// GET /api/v1/workspace/git/branches — list local branches with the current one flagged.
+pub fn handle_git_branches(
+    root_dir: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let _resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let current = try { cosmos.workspace.git_current_branch(root_dir)? } catch {
+        cosmos.contracts.AppError { .. } => {
+            return HttpReply { status: 200u16, content_type: "application/json", body: git_branches_not_repo_body(), set_cookie: .None }
+        }
+    }
+    let listing = cosmos.workspace.run_live_git(root_dir, "branch", []) catch {
+        cosmos.contracts.AppError { .. } => {
+            return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "git_branch_failed"), set_cookie: .None }
+        }
+    }
+    let branches: Vec<GitBranchEntry> = []
+    if (listing.exit_code == 0) {
+        for line in listing.stdout_text.lines() {
+            let trimmed = line.trim()
+            if (trimmed.is_empty()) { continue }
+            let is_current = trimmed.starts_with("*")
+            let name = if (is_current) { trimmed[1u64..trimmed.len()].trim() } else { trimmed }
+            if (name.is_empty()) { continue }
+            branches.push(GitBranchEntry { name: name.clone(), current: is_current || name == current })
+        }
+    }
+    let body = "{\"ok\":true,\"not_a_git_repo\":false,\"current\":\"${json_escape(current)}\",\"branches\":${std.json.encode<Vec<GitBranchEntry>>(branches)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}

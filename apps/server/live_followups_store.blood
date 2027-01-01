@@ -1,0 +1,133 @@
+namespace cosmos.server
+
+pub const FOLLOWUP_FILE_MODE: u32 = 384u32 // 0600
+pub const MAX_FOLLOWUP_BYTES: u64 = 1048576u64
+pub const MAX_FOLLOWUP_TEXT: u64 = 4096u64
+pub const MAX_FOLLOWUPS_PER_TENANT: u64 = 500u64
+
+@derive(Eq, Show, std.Json)
+pub struct FollowupItem {
+    pub id: str
+    pub thread_id: Option<str>
+    pub text: str
+    pub done: bool
+    pub pinned: bool
+    pub created_at_ms: u64
+    pub updated_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FollowupCreateInput {
+    pub id: Option<str> = .None
+    pub thread_id: Option<str> = .None
+    pub text: str
+    pub done: Option<bool> = .None
+    pub pinned: Option<bool> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FollowupPatchInput {
+    pub text: Option<str> = .None
+    pub done: Option<bool> = .None
+    pub pinned: Option<bool> = .None
+}
+
+fn fu_now_ms() -> u64
+    needs { ServerNative }
+{
+    let ms = ServerNative.now_ms()
+    if (ms > 0i64) { ms.to_u64() } else { 0u64 }
+}
+
+fn fu_dir(state_root: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/followups"
+}
+
+fn fu_path(state_root: str, tenant_id: str) -> str fails { cosmos.contracts.AppError } {
+    if (!chat_msg_safe_segment(tenant_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tenant_id_invalid", "use_safe_tenant_id")
+    }
+    let dir = fu_dir(state_root)?
+    "${dir}/${tenant_id.trim()}.json"
+}
+
+fn fu_ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "fu_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "fu_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn fu_read_all(path: str) -> Vec<FollowupItem> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "fu_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_FOLLOWUP_BYTES) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    if (text.trim().is_empty()) { return [] }
+    std.json.decode<Vec<FollowupItem>>(text) catch {
+        _ => fail cosmos.contracts.AppError.new(.InternalError, "fu_file_corrupt", "inspect_or_restore_followups_file"),
+    }
+}
+
+fn fu_write_all(path: str, items: Vec<FollowupItem>) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let encoded = std.json.encode<Vec<FollowupItem>>(items)
+    if (encoded.len() > MAX_FOLLOWUP_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "followups_too_large", "prune_followups")
+    }
+    let af = std.sys.AtomicFile.create(path, FOLLOWUP_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "fu_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+fn fu_find_index(items: Vec<FollowupItem>, item_id: str) -> i64 {
+    let idx = -1i64
+    let i = 0u64
+    for it in items {
+        if (it.id == item_id) { idx = i.to_i64() }
+        i = i + 1u64
+    }
+    idx
+}

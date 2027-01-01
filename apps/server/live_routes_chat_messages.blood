@@ -1,0 +1,257 @@
+namespace cosmos.server
+
+pub const CHAT_MSG_FILE_MODE: u32 = 384u32 // 0600
+pub const MAX_CHAT_MSG_BYTES: u64 = 2097152u64
+pub const MAX_CHAT_MSG_CONTENT: u64 = 65536u64
+
+@derive(Eq, Show, std.Json)
+pub struct ChatThreadMessage {
+    pub id: str
+    pub role: str
+    pub content: str
+    pub created_at_ms: u64
+    pub model: Option<str>
+    pub effort: Option<str>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct AppendChatMessageInput {
+    pub id: Option<str>
+    pub role: str
+    pub content: str
+    pub model: Option<str>
+    pub effort: Option<str>
+}
+
+fn chat_msg_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+fn chat_msg_dir(state_root: str, tenant_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!chat_msg_safe_segment(tenant_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tenant_id_invalid", "use_safe_tenant_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/chat/messages/${tenant_id.trim()}"
+}
+
+fn chat_msg_file_path(state_root: str, tenant_id: str, thread_id: str) -> str fails { cosmos.contracts.AppError } {
+    if (!chat_msg_safe_segment(thread_id)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "thread_id_invalid", "use_safe_thread_id")
+    }
+    let dir = chat_msg_dir(state_root, tenant_id)?
+    "${dir}/${thread_id.trim()}.json"
+}
+
+fn chat_msg_ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "chat_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "chat_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn chat_msg_read_all(path: str) -> Vec<ChatThreadMessage> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "chat_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_CHAT_MSG_BYTES) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    if (text.trim().is_empty()) { return [] }
+    std.json.decode<Vec<ChatThreadMessage>>(text) catch {
+        _ => fail cosmos.contracts.AppError.new(.InternalError, "chat_file_corrupt", "inspect_or_restore_thread_file"),
+    }
+}
+
+fn chat_msg_write_all(path: str, msgs: Vec<ChatThreadMessage>) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let encoded = std.json.encode<Vec<ChatThreadMessage>>(msgs)
+    if (encoded.len() > MAX_CHAT_MSG_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "chat_thread_too_large", "start_new_thread")
+    }
+    let af = std.sys.AtomicFile.create(path, CHAT_MSG_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "chat_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+pub fn handle_chat_messages_list(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let clean_tid = thread_id.trim()
+    if (!chat_msg_safe_segment(clean_tid)) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "thread_id_invalid"), set_cookie: .None }
+    }
+    let node = try {
+        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), clean_tid.clone())?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let _view = try {
+        cosmos.identity.resolve_node_view(resolved.auth.clone(), resolved.scope.clone(), node)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let path = try {
+        chat_msg_file_path(state_root, resolved.auth.tenant_id.clone(), clean_tid)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let msgs = try {
+        chat_msg_read_all(path)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let body = std.json.encode<Vec<ChatThreadMessage>>(msgs)
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_chat_messages_append(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let clean_tid = thread_id.trim()
+    if (!chat_msg_safe_segment(clean_tid)) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "thread_id_invalid"), set_cookie: .None }
+    }
+    let node = try {
+        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), clean_tid.clone())?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let _view = try {
+        cosmos.identity.resolve_node_view(resolved.auth.clone(), resolved.scope.clone(), node)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let input = std.json.decode<AppendChatMessageInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_message_json"), set_cookie: .None },
+    }
+    let role = input.role.trim().lower()
+    if (role != "user" && role != "assistant" && role != "system") {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_message_role"), set_cookie: .None }
+    }
+    if (input.content.trim().is_empty() || input.content.len() > MAX_CHAT_MSG_CONTENT) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_message_content"), set_cookie: .None }
+    }
+    let dir = try {
+        chat_msg_dir(state_root.clone(), resolved.auth.tenant_id.clone())?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    try {
+        chat_msg_ensure_dir(dir)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let path = try {
+        chat_msg_file_path(state_root, resolved.auth.tenant_id.clone(), clean_tid)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let msgs = try {
+        chat_msg_read_all(path.clone())?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let now = ServerNative.now_ms()
+    let ts_u64 = if (now < 0i64) { 0u64 } else { now.to_u64() }
+    let msg_id = match input.id {
+        .Some(v) => {
+            let trimmed = v.trim()
+            if (trimmed.is_empty()) {
+                "msg-${ts_u64}-${msgs.len()}"
+            } else if (!chat_msg_safe_segment(trimmed)) {
+                return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_message_id"), set_cookie: .None }
+            } else {
+                trimmed.clone()
+            }
+        },
+        .None => "msg-${ts_u64}-${msgs.len()}",
+    }
+    for existing in msgs {
+        if (existing.id == msg_id) {
+            let dup_body = std.json.encode<ChatThreadMessage>(existing.clone())
+            return HttpReply { status: 200u16, content_type: "application/json", body: dup_body, set_cookie: .None }
+        }
+    }
+    let msg = ChatThreadMessage {
+        id: msg_id,
+        role,
+        content: input.content.clone(),
+        created_at_ms: ts_u64,
+        model: input.model.clone(),
+        effort: input.effort.clone(),
+    }
+    msgs.push(msg.clone())
+    try {
+        chat_msg_write_all(path, msgs)?
+    } catch {
+        err => return app_error_reply(err),
+    }
+    let body = std.json.encode<ChatThreadMessage>(msg)
+    HttpReply { status: 201u16, content_type: "application/json", body, set_cookie: .None }
+}

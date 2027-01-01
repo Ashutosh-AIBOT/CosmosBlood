@@ -1,0 +1,57 @@
+namespace cosmos.server
+
+test "chat_msg_safe_segment accepts safe ids and rejects traversal" {
+    assert chat_msg_safe_segment("thr-smoke-1")
+    assert chat_msg_safe_segment("msg_01.json")
+    assert !chat_msg_safe_segment("")
+    assert !chat_msg_safe_segment(".")
+    assert !chat_msg_safe_segment("..")
+    assert !chat_msg_safe_segment("a/b")
+    assert !chat_msg_safe_segment("a\\b")
+    assert !chat_msg_safe_segment("bad id")
+}
+
+test "chat_msg_read_all fails closed on corrupt json" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-chat-corrupt-")?
+        defer { tmp.close() ?? () }
+        let path = std.path.join(tmp.path(), "corrupt.json")
+        let af = std.sys.AtomicFile.create(path.clone(), CHAT_MSG_FILE_MODE)?
+        let bad = std.bytes.of_str("{not valid json")
+        af.write_all(bad.view_of()) catch {
+            err => { af.abort(); fail err }
+        }
+        af.commit()?
+        let failed = try {
+            let _ = chat_msg_read_all(path)?
+            false
+        } catch {
+            err => err.message == "chat_file_corrupt"
+        }
+        assert failed
+    }
+}
+
+test "chat message routes require authentication" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-chat-401-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let get_req = HttpRequest { method: "GET", raw_target: "/api/v1/chat/threads/thr-1/messages", path: "/api/v1/chat/threads/thr-1/messages", query: "", headers: [], body: "" }
+                        let get_reply = handle_chat_messages_list(tmp.path(), get_req, db.clone(), "thr-1")
+                        assert get_reply.status == 401u16
+                        let post_req = HttpRequest { method: "POST", raw_target: "/api/v1/chat/threads/thr-1/messages", path: "/api/v1/chat/threads/thr-1/messages", query: "", headers: [], body: "{\"role\":\"user\",\"content\":\"hi\"}" }
+                        let post_reply = handle_chat_messages_append(tmp.path(), post_req, db, "thr-1")
+                        assert post_reply.status == 401u16
+                    }
+                }
+            }
+        }
+    }
+}

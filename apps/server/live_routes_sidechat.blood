@@ -1,0 +1,101 @@
+namespace cosmos.server
+
+pub const SIDECHAT_QUESTION_MAX: u64 = 65536u64
+pub const SIDECHAT_RECENT_LIMIT: u64 = 3u64
+pub const SIDECHAT_SNIPPET_CHARS: u64 = 1200u64
+
+@derive(Eq, Show, std.Json)
+pub struct SideChatInput {
+    pub question: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SideChatSnippet {
+    pub role: str
+    pub content: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SideChatContextSnapshot {
+    pub message_count: u64
+    pub context_chars: u64
+    pub approx_tokens: u64
+    pub recent: Vec<SideChatSnippet>
+}
+
+@derive(Eq, Show, std.Json)
+pub struct SideChatBtwResult {
+    pub ok: bool
+    pub thread_id: str
+    pub isolation: str
+    pub question: str
+    pub context: SideChatContextSnapshot
+    pub reply: str
+}
+
+/// Truncate at a UTF-8 char boundary so snapshots never split a codepoint.
+fn sb_truncate(move s: str, max: u64) -> str {
+    if (s.len() <= max) { return s }
+    let adjusted = max
+    let done = 0i64
+    let c = max
+    while c > 0u64 {
+        if (done == 0i64) {
+            if (s.is_char_boundary(c)) { adjusted = c; done = 1i64 } else { c = c - 1u64 }
+        }
+    }
+    s[0..adjusted].clone()
+}
+
+/// POST /api/v1/chat/threads/:id/btw — stateless isolated side-chat Q&A.
+/// Reads thread context read-only; NEVER mutates the main thread and never invokes tools.
+pub fn handle_sidechat_btw(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let (err, ctx_opt) = ctx_load_thread(state_root, req, db, thread_id)
+    if (err is .Some(reply)) { return reply }
+    let ctx = match ctx_opt { .Some(c) => c, .None => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "context_load_failed"), set_cookie: .None } }
+    let input = std.json.decode<SideChatInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_sidechat_json"), set_cookie: .None },
+    }
+    let question = input.question.trim()
+    if (question.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "question_required"), set_cookie: .None }
+    }
+    if (question.len() > SIDECHAT_QUESTION_MAX) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "question_too_long"), set_cookie: .None }
+    }
+    let chars = 0u64
+    for m in ctx.msgs { chars = chars + m.content.len() }
+    let approx = ctx_approx_tokens(ctx.msgs.clone())
+    let all = ctx.msgs.clone()
+    let recent: Vec<SideChatSnippet> = []
+    let idx = all.len()
+    let shown = 0u64
+    let i = idx
+    while i > 0u64 {
+        if (shown < SIDECHAT_RECENT_LIMIT) {
+            let j = i - 1u64
+            let m = all[j].clone()
+            recent.push(SideChatSnippet { role: m.role.clone(), content: sb_truncate(m.content, SIDECHAT_SNIPPET_CHARS) })
+            shown = shown + 1u64
+        }
+        i = i - 1u64
+    }
+    let snapshot = SideChatContextSnapshot { message_count: ctx.msgs.len(), context_chars: chars, approx_tokens: approx, recent }
+    let reply = "Side-chat context captured (${ctx.msgs.len()} messages, ~${approx} tokens). The main thread is untouched. Send this snapshot with your question to the agent CLI for an isolated answer."
+    let result = SideChatBtwResult {
+        ok: true,
+        thread_id: thread_id.trim(),
+        isolation: "sidechat",
+        question,
+        context: snapshot,
+        reply,
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: std.json.encode<SideChatBtwResult>(result), set_cookie: .None }
+}

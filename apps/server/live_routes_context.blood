@@ -1,0 +1,172 @@
+namespace cosmos.server
+
+pub const CONTEXT_DEFAULT_MAX_TOKENS: u64 = 24000u64
+pub const CONTEXT_TOKEN_DIVISOR: u64 = 4u64
+
+@derive(Eq, Show, std.Json)
+pub struct ContextUsageResult {
+    pub ok: bool
+    pub thread_id: str
+    pub message_count: u64
+    pub context_chars: u64
+    pub approx_tokens: u64
+    pub thread_bytes: u64
+    pub world_epoch: i64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ContextCompactInput {
+    pub max_tokens: u64 = 24000u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ContextCompactPlan {
+    pub ok: bool
+    pub thread_id: str
+    pub mode: str
+    pub max_tokens: u64
+    pub total_tokens: u64
+    pub kept_messages: u64
+    pub summarized_messages: u64
+    pub cutoff_message_id: Option<str>
+}
+
+pub struct CtxThreadContext {
+    pub msgs: Vec<ChatThreadMessage>
+    pub path: str
+    pub world_epoch: i64
+}
+
+fn ctx_approx_tokens(msgs: Vec<ChatThreadMessage>) -> u64 {
+    let total = 0u64
+    for m in msgs {
+        let t = m.content.len() / CONTEXT_TOKEN_DIVISOR
+        if (t == 0u64) { t = 1u64 }
+        total = total + t
+    }
+    total
+}
+
+fn ctx_thread_bytes(path: str) -> u64 needs { std.sys.Fs } {
+    let st = std.sys.Fs.lstat(path) catch { std.sys.IoError { .. } => return 0u64 }
+    st.len
+}
+
+/// Shared preamble: auth + thread visibility + message read (read-only, fail-closed).
+fn ctx_load_thread(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> (Option<HttpReply>, Option<CtxThreadContext>)
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return (.Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None }), .None),
+    }
+    let clean_tid = thread_id.trim()
+    if (!chat_msg_safe_segment(clean_tid)) {
+        return (.Some(HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "thread_id_invalid"), set_cookie: .None }), .None)
+    }
+    let node = try {
+        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), clean_tid.clone())?
+    } catch {
+        err => return (.Some(app_error_reply(err)), .None),
+    }
+    let _view = try {
+        cosmos.identity.resolve_node_view(resolved.auth.clone(), resolved.scope.clone(), node)?
+    } catch {
+        err => return (.Some(app_error_reply(err)), .None),
+    }
+    let path = try {
+        chat_msg_file_path(state_root, resolved.auth.tenant_id.clone(), clean_tid)?
+    } catch {
+        err => return (.Some(app_error_reply(err)), .None),
+    }
+    let msgs = try {
+        chat_msg_read_all(path.clone())?
+    } catch {
+        err => return (.Some(app_error_reply(err)), .None),
+    }
+    (.None, .Some(CtxThreadContext { msgs, path, world_epoch: resolved.lookup.session.world_epoch }))
+}
+
+/// GET /api/v1/chat/threads/:id/usage — token estimate, message count, epoch, thread size.
+pub fn handle_context_usage(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let (err, ctx_opt) = ctx_load_thread(state_root, req, db, thread_id)
+    if (err is .Some(reply)) { return reply }
+    let ctx = match ctx_opt { .Some(c) => c, .None => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "context_load_failed"), set_cookie: .None } }
+    let chars = 0u64
+    for m in ctx.msgs { chars = chars + m.content.len() }
+    let tokens = ctx_approx_tokens(ctx.msgs.clone())
+    let bytes = ctx_thread_bytes(ctx.path.clone())
+    let result = ContextUsageResult {
+        ok: true,
+        thread_id: thread_id.trim(),
+        message_count: ctx.msgs.len(),
+        context_chars: chars,
+        approx_tokens: tokens,
+        thread_bytes: bytes,
+        world_epoch: ctx.world_epoch,
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: std.json.encode<ContextUsageResult>(result), set_cookie: .None }
+}
+
+/// POST /api/v1/chat/threads/:id/compact — stateless compaction plan (never mutates the thread).
+/// Computes how many newest messages fit inside `max_tokens`; older ones are the summarize target.
+pub fn handle_context_compact(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let (err, ctx_opt) = ctx_load_thread(state_root, req, db, thread_id)
+    if (err is .Some(reply)) { return reply }
+    let ctx = match ctx_opt { .Some(c) => c, .None => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "context_load_failed"), set_cookie: .None } }
+    let input = std.json.decode<ContextCompactInput>(req.body.clone()) catch {
+        _ => ContextCompactInput { max_tokens: CONTEXT_DEFAULT_MAX_TOKENS },
+    }
+    let max_tokens = if (input.max_tokens == 0u64) { CONTEXT_DEFAULT_MAX_TOKENS } else { input.max_tokens }
+    let msgs = ctx.msgs.clone()
+    let total = ctx_approx_tokens(msgs.clone())
+    let kept = 0u64
+    let used = 0u64
+    let stopped = 0i64
+    let idx = msgs.len()
+    let i = idx
+    while i > 0u64 {
+        if (stopped == 0i64) {
+            let j = i - 1u64
+            let m = msgs[j]
+            let t = m.content.len() / CONTEXT_TOKEN_DIVISOR
+            if (t == 0u64) { t = 1u64 }
+            if (used + t <= max_tokens) { used = used + t; kept = kept + 1u64 } else { stopped = 1i64 }
+        }
+        i = i - 1u64
+    }
+    let cutoff: Option<str> = if (kept < msgs.len() && kept > 0u64) {
+        .Some(msgs[(idx - kept - 1u64)].id.clone())
+    } else { .None }
+    let summarized = if (kept < msgs.len()) { msgs.len() - kept } else { 0u64 }
+    let plan = ContextCompactPlan {
+        ok: true,
+        thread_id: thread_id.trim(),
+        mode: "plan",
+        max_tokens,
+        total_tokens: total,
+        kept_messages: kept,
+        summarized_messages: summarized,
+        cutoff_message_id: cutoff,
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: std.json.encode<ContextCompactPlan>(plan), set_cookie: .None }
+}

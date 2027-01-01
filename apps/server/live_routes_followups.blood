@@ -1,0 +1,227 @@
+namespace cosmos.server
+
+fn fu_unauthorized() -> HttpReply {
+    HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None }
+}
+
+fn fu_limit_reached() -> HttpReply {
+    HttpReply { status: 413u16, content_type: "application/json", body: json_error("resource_limit_exceeded", "followup_limit_reached"), set_cookie: .None }
+}
+
+fn fu_csrf_guard(req: HttpRequest, raw_token: str) -> Option<HttpReply>
+    needs { std.sys.Env, cosmos.security.CryptoNative }
+{
+    if (!is_auth_required()) { return .None }
+    guard_csrf_for_raw(req, raw_token)
+}
+
+/// GET /api/v1/followups — list tenant-isolated follow-ups (optional ?thread_id= filter).
+pub fn handle_followups_list(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return fu_unauthorized(),
+    }
+    let path = try { fu_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { fu_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let tid = query_param(req.query, "thread_id") ?? ""
+    let out: Vec<FollowupItem> = []
+    for it in items {
+        let keep = if (tid.is_empty()) {
+            true
+        } else {
+            match it.thread_id { .Some(v) => v == tid, .None => false }
+        }
+        if (keep) { out.push(it.clone()) }
+    }
+    let body = "{\"ok\":true,\"followups\":${std.json.encode<Vec<FollowupItem>>(out)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// POST /api/v1/followups — create a follow-up item (auth + CSRF required).
+pub fn handle_followups_create(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return fu_unauthorized(),
+    }
+    let raw_token = resolved.lookup.raw_token.clone()
+    if (fu_csrf_guard(req, raw_token) is .Some(reply)) { return reply }
+    let input = std.json.decode<FollowupCreateInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_followup_json"), set_cookie: .None },
+    }
+    let text = input.text.trim()
+    if (text.is_empty()) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "text_required"), set_cookie: .None }
+    }
+    if (text.len() > MAX_FOLLOWUP_TEXT) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "text_too_long"), set_cookie: .None }
+    }
+    let thread_id: Option<str> = match input.thread_id {
+        .Some(v) => {
+            let t = v.trim()
+            if (!chat_msg_safe_segment(t)) {
+                return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "thread_id_invalid"), set_cookie: .None }
+            }
+            .Some(t)
+        },
+        .None => .None,
+    }
+    let path = try { fu_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { fu_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    if (items.len() >= MAX_FOLLOWUPS_PER_TENANT) {
+        return fu_limit_reached()
+    }
+    let now = fu_now_ms()
+    let item_id = match input.id {
+        .Some(v) => {
+            let t = v.trim()
+            if (!chat_msg_safe_segment(t)) {
+                return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "id_invalid"), set_cookie: .None }
+            }
+            t
+        },
+        .None => {
+            let rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+            "fu-${now}-${rand}"
+        },
+    }
+    if (fu_find_index(items, item_id) >= 0i64) {
+        return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "followup_exists"), set_cookie: .None }
+    }
+    let done = match input.done { .Some(v) => v, .None => false }
+    let pinned = match input.pinned { .Some(v) => v, .None => false }
+    let item = FollowupItem { id: item_id, thread_id, text, done, pinned, created_at_ms: now, updated_at_ms: now }
+    items.push(item.clone())
+    let dir = try { fu_dir(state_root)? } catch {
+        err => return app_error_reply(err),
+    }
+    try { fu_ensure_dir(dir)? } catch {
+        err => return app_error_reply(err),
+    }
+    try { fu_write_all(path, items)? } catch {
+        err => return app_error_reply(err),
+    }
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"item\":${std.json.encode<FollowupItem>(item)}}", set_cookie: .None }
+}
+
+/// PATCH /api/v1/followups/:id — update text/done/pinned (auth + CSRF required).
+pub fn handle_followups_patch(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    item_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return fu_unauthorized(),
+    }
+    let clean_id = item_id.trim()
+    if (!chat_msg_safe_segment(clean_id)) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "id_invalid"), set_cookie: .None }
+    }
+    let raw_token = resolved.lookup.raw_token.clone()
+    if (fu_csrf_guard(req, raw_token) is .Some(reply)) { return reply }
+    let patch = std.json.decode<FollowupPatchInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_patch_json"), set_cookie: .None },
+    }
+    let path = try { fu_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { fu_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let idx = fu_find_index(items, clean_id)
+    if (idx < 0i64) {
+        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "followup_not_found"), set_cookie: .None }
+    }
+    if (patch.text is .Some(_)) {
+        let t = match patch.text { .Some(v) => v.trim(), .None => "".clone() }
+        if (t.is_empty()) {
+            return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "text_required"), set_cookie: .None }
+        }
+        if (t.len() > MAX_FOLLOWUP_TEXT) {
+            return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "text_too_long"), set_cookie: .None }
+        }
+    }
+    let now = fu_now_ms()
+    let updated: Vec<FollowupItem> = []
+    let i = 0u64
+    for it in items {
+        if (i.to_i64() == idx) {
+            let new_text = match patch.text { .Some(v) => v.trim(), .None => it.text.clone() }
+            let new_done = match patch.done { .Some(v) => v, .None => it.done }
+            let new_pinned = match patch.pinned { .Some(v) => v, .None => it.pinned }
+            updated.push(FollowupItem { id: it.id.clone(), thread_id: it.thread_id.clone(), text: new_text, done: new_done, pinned: new_pinned, created_at_ms: it.created_at_ms, updated_at_ms: now })
+        } else {
+            updated.push(it.clone())
+        }
+        i = i + 1u64
+    }
+    try { fu_write_all(path, updated.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let saved = updated[idx.to_u64()].clone()
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"item\":${std.json.encode<FollowupItem>(saved)}}", set_cookie: .None }
+}
+
+/// DELETE /api/v1/followups/:id — remove a follow-up (auth + CSRF required).
+pub fn handle_followups_delete(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    item_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return fu_unauthorized(),
+    }
+    let clean_id = item_id.trim()
+    if (!chat_msg_safe_segment(clean_id)) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "id_invalid"), set_cookie: .None }
+    }
+    let raw_token = resolved.lookup.raw_token.clone()
+    if (fu_csrf_guard(req, raw_token) is .Some(reply)) { return reply }
+    let path = try { fu_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { fu_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let idx = fu_find_index(items, clean_id)
+    if (idx < 0i64) {
+        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "followup_not_found"), set_cookie: .None }
+    }
+    let kept: Vec<FollowupItem> = []
+    let i = 0u64
+    for it in items {
+        if (i.to_i64() != idx) { kept.push(it.clone()) }
+        i = i + 1u64
+    }
+    try { fu_write_all(path, kept)? } catch {
+        err => return app_error_reply(err),
+    }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"deleted\":true,\"id\":\"${json_escape(clean_id)}\"}", set_cookie: .None }
+}

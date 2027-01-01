@@ -42,3 +42,15 @@ pub fn set_cookie_header(name: str, value: str, max_age_s: u64, secure: bool) ->
 pub fn clear_cookie_header(name: str, secure: bool) -> str {
     set_cookie_header(name, "", 0u64, secure)
 }
+
+pub fn files_create_response(path: str) -> str {
+    "{\"ok\":true,\"path\":\"${json_escape(path)}\",\"action\":\"create\"}"
+}
+
+pub fn files_rename_response(path: str, new_path: str) -> str {
+    "{\"ok\":true,\"path\":\"${json_escape(path)}\",\"new_path\":\"${json_escape(new_path)}\",\"action\":\"rename\"}"
+}
+
+pub fn files_delete_response(path: str) -> str {
+    "{\"ok\":true,\"path\":\"${json_escape(path)}\",\"action\":\"delete\"}"
+}

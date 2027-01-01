@@ -43,6 +43,26 @@ pub fn handle_workspace_git(
     HttpReply { status: 200u16, content_type: "application/json", body: "{\"branch\":\"${json_escape(branch)}\",\"diff_stat\":\"${json_escape(diff_stat)}\",\"status\":\"${json_escape(status.stdout_text)}\"}", set_cookie: .None }
 }
 
+@derive(Eq, Show, std.Json)
+pub struct WorkspaceSearchInput {
+    pub pattern: str
+    pub subpath: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WorkspaceFileReadInput {
+    pub rel_path: str
+}
+
+@derive(Eq, Show, std.Json)
+pub struct WorkspaceFileWriteInput {
+    pub rel_path: str
+    pub contents: str
+    pub expected_revision: Option<str> = .None
+}
+
+pub const WORKSPACE_FILE_MAX_BYTES: u64 = 65536u64
+
 pub fn handle_workspace_search(
     root_dir: str,
     db: cosmos.repo.sqlite.LiveSqliteDb,
@@ -56,12 +76,14 @@ pub fn handle_workspace_search(
         .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
         .Some(_s) => {},
     }
-    let pattern = parse_json_string_field(req.body, "pattern") ?? ""
+    let input = std.json.decode<WorkspaceSearchInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_search_json"), set_cookie: .None },
+    }
+    let pattern = input.pattern.trim()
     if (pattern.is_empty()) {
         return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "pattern_required"), set_cookie: .None }
     }
-    let subpath_opt = parse_json_string_field(req.body, "subpath")
-    let result = cosmos.workspace.run_guarded_rg(root_dir, pattern, subpath_opt, .None) catch {
+    let result = cosmos.workspace.run_guarded_rg(root_dir, pattern, input.subpath, .None) catch {
         cosmos.contracts.AppError { message, .. } => {
             return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
         }
@@ -83,17 +105,21 @@ pub fn handle_workspace_file_read(
         .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
         .Some(_s) => {},
     }
-    let rel_path = parse_json_string_field(req.body, "rel_path") ?? ""
+    let input = std.json.decode<WorkspaceFileReadInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_read_json"), set_cookie: .None },
+    }
+    let rel_path = input.rel_path.trim()
     if (rel_path.is_empty()) {
         return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "rel_path_required"), set_cookie: .None }
     }
-    let content = cosmos.workspace.read_workspace_file(root_dir, rel_path, 65536u64) catch {
+    let content = cosmos.workspace.read_workspace_file(root_dir, rel_path, WORKSPACE_FILE_MAX_BYTES) catch {
         cosmos.contracts.AppError { code, message, .. } => {
             let status = if (code == .Forbidden) { 403u16 } else if (code == .ResourceLimitExceeded) { 413u16 } else { 500u16 }
             return HttpReply { status, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
         }
     }
-    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"content\":\"${json_escape(content)}\"}", set_cookie: .None }
+    let revision = try { cosmos.security.sha256_hex_live(content.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"content\":\"${json_escape(content)}\",\"revision\":\"${json_escape(revision)}\"}", set_cookie: .None }
 }
 
 pub fn handle_workspace_file_write(
@@ -109,16 +135,37 @@ pub fn handle_workspace_file_write(
         .None => return clear_session_reply(401u16, "unauthorized", "sign_in_required", secure_cookie),
         .Some(_s) => {},
     }
-    let rel_path = parse_json_string_field(req.body, "rel_path") ?? ""
-    let contents = parse_json_string_field(req.body, "contents") ?? ""
+    let input = std.json.decode<WorkspaceFileWriteInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_write_json"), set_cookie: .None },
+    }
+    let rel_path = input.rel_path.trim()
     if (rel_path.is_empty()) {
         return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "rel_path_required"), set_cookie: .None }
     }
-    cosmos.workspace.write_workspace_file(root_dir, rel_path, contents) catch {
+    if (input.expected_revision is .Some(expected)) {
+        let current = cosmos.workspace.read_workspace_file(root_dir, rel_path, WORKSPACE_FILE_MAX_BYTES) catch {
+            cosmos.contracts.AppError { .. } => {
+                return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "revision_stale_file_missing"), set_cookie: .None }
+            }
+        }
+        let actual = try { cosmos.security.sha256_hex_live(current)? } catch {
+            cosmos.contracts.AppError { .. } => {
+                return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "revision_hash_failed"), set_cookie: .None }
+            }
+        }
+        if (actual != expected.trim()) {
+            return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "revision_mismatch"), set_cookie: .None }
+        }
+    }
+    cosmos.workspace.write_workspace_file(root_dir, rel_path, input.contents) catch {
         cosmos.contracts.AppError { code, message, .. } => {
             let status = if (code == .Forbidden) { 403u16 } else { 500u16 }
             return HttpReply { status, content_type: "application/json", body: json_error("forbidden", message), set_cookie: .None }
         }
     }
-    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"ok\":true}", set_cookie: .None }
+    let written = cosmos.workspace.read_workspace_file(root_dir, rel_path, WORKSPACE_FILE_MAX_BYTES) catch {
+        cosmos.contracts.AppError { .. } => "".clone()
+    }
+    let revision = try { cosmos.security.sha256_hex_live(written)? } catch { cosmos.contracts.AppError { .. } => "".clone() }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"rel_path\":\"${json_escape(rel_path)}\",\"ok\":true,\"revision\":\"${json_escape(revision)}\"}", set_cookie: .None }
 }

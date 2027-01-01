@@ -1,0 +1,173 @@
+namespace cosmos.server
+
+pub const FILES_LIST_MAX_ENTRIES: u64 = 1000u64
+
+@derive(Eq, Show, std.Json)
+pub struct FilesListEntry {
+    pub name: str
+    pub path: str
+    pub kind: str
+    pub size: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FilesListInput {
+    pub path: Option<str> = .None
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FilesActionInput {
+    pub action: str
+    pub path: str
+    pub contents: Option<str> = .None
+    pub new_path: Option<str> = .None
+}
+
+pub fn handle_files_list(
+    root_dir: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let _resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let req_body = req.body.trim()
+    let rel = if (req_body.is_empty()) {
+        "".clone()
+    } else {
+        let input = std.json.decode<FilesListInput>(req_body) catch {
+            _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_list_json"), set_cookie: .None },
+        }
+        match input.path { .Some(v) => v.trim(), .None => "".clone() }
+    }
+    if (!rel.is_empty() && !cosmos.workspace.is_safe_relative_path(rel)) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "path_traversal_blocked"), set_cookie: .None }
+    }
+    let full = if (rel.is_empty()) { root_dir.clone() } else { std.path.join(root_dir, rel) }
+    let st = std.sys.Fs.lstat(full) catch {
+        std.sys.IoError { .. } => return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "path_not_found"), set_cookie: .None },
+    }
+    if (st.kind == .Symlink) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "symlink_blocked"), set_cookie: .None }
+    }
+    if (st.kind != .Dir) {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "not_a_directory"), set_cookie: .None }
+    }
+    let entries_list = std.sys.Fs.list(full) catch {
+        std.sys.IoError { .. } => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "read_dir_failed"), set_cookie: .None },
+    }
+    let entries: Vec<FilesListEntry> = []
+    let count = 0u64
+    for e in entries_list {
+        if (count >= FILES_LIST_MAX_ENTRIES) { continue }
+        let name = e.name.clone()
+        let entry_full = std.path.join(full, name)
+        let entry_st = std.sys.Fs.lstat(entry_full) catch {
+            std.sys.IoError { .. } => continue
+        }
+        let kind = match entry_st.kind { .Dir => "dir", .Symlink => "symlink", .File => "file", .Other => "other" }
+        let entry_rel = if (rel.is_empty()) { name.clone() } else { "${rel}/${name}" }
+        entries.push(FilesListEntry { name, path: entry_rel, kind, size: entry_st.len })
+        count = count + 1u64
+    }
+    let body = "{\"ok\":true,\"path\":\"${json_escape(rel)}\",\"entries\":${std.json.encode<Vec<FilesListEntry>>(entries)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+pub fn handle_files_action(
+    root_dir: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if is_auth_required() {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let input = std.json.decode<FilesActionInput>(req.body.clone()) catch {
+        _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_action_json"), set_cookie: .None },
+    }
+    let action = input.action.trim()
+    let path = input.path.trim()
+    if action.is_empty() || path.is_empty() {
+        return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "action_and_path_required"), set_cookie: .None }
+    }
+    if !cosmos.workspace.is_safe_relative_path(path) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "path_traversal_blocked"), set_cookie: .None }
+    }
+    if cosmos.workspace.is_sensitive_filename(path) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "secret_file_blocked"), set_cookie: .None }
+    }
+    let full = std.path.join(root_dir, path)
+    match action {
+        "create" => {
+            let contents = match input.contents { .Some(v) => v, .None => "".clone() }
+            let exists = std.sys.Fs.exists(full) catch {
+                std.sys.IoError { .. } => false
+            }
+            if exists {
+                return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "path_exists"), set_cookie: .None }
+            }
+            let parent = {
+                let p = 0u64;
+                let i = 0u64;
+                for _ in 0u64..full.len() {
+                    if full[i..(i + 1u64)] == "/" {
+                        p = i + 1u64;
+                    }
+                    i = i + 1u64;
+                }
+                if p > 0u64 { full[0u64..(p - 1u64)].clone() } else { "".clone() }
+            };
+            let _ = try { std.sys.Fs.make_dir_all(parent)? } catch { _ => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "make_dir_failed"), set_cookie: .None } }
+            cosmos.workspace.write_workspace_file(root_dir, path, contents) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    let status = if code == .Forbidden { 403u16 } else if code == .ResourceLimitExceeded { 413u16 } else { 500u16 }
+                    let code_str = if code == .Forbidden { "forbidden" } else if code == .ResourceLimitExceeded { "resource_limit_exceeded" } else { "internal" }
+                    return HttpReply { status, content_type: "application/json", body: json_error("internal", code_str), set_cookie: .None }
+                }
+            }
+            HttpReply { status: 201u16, content_type: "application/json", body: files_create_response(path), set_cookie: .None }
+        }
+        "rename" => {
+            let new_path = match input.new_path { .Some(v) => v.trim(), .None => "".clone() }
+            if new_path.is_empty() || !cosmos.workspace.is_safe_relative_path(new_path) {
+                return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "new_path_required"), set_cookie: .None }
+            }
+            if cosmos.workspace.is_sensitive_filename(new_path) {
+                return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "secret_file_blocked"), set_cookie: .None }
+            }
+            let new_full = std.path.join(root_dir, new_path)
+            let _ = std.sys.Fs.rename(full, new_full) catch {
+                std.sys.IoError { .. } => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "rename_failed"), set_cookie: .None }
+            }
+            HttpReply { status: 200u16, content_type: "application/json", body: files_rename_response(path, new_path), set_cookie: .None }
+        }
+        "delete" => {
+            let st = std.sys.Fs.lstat(full) catch {
+                std.sys.IoError { .. } => return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "path_not_found"), set_cookie: .None },
+            }
+            if st.kind == .Dir {
+                let _ = std.sys.Fs.remove_tree(full) catch {
+                    std.sys.IoError { .. } => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "delete_failed"), set_cookie: .None }
+                }
+            } else {
+                let _ = std.sys.Fs.remove(full) catch {
+                    std.sys.IoError { .. } => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "delete_failed"), set_cookie: .None }
+                }
+            }
+            HttpReply { status: 200u16, content_type: "application/json", body: files_delete_response(path), set_cookie: .None }
+        }
+        _ => {
+            HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_action"), set_cookie: .None }
+        }
+    }
+}
