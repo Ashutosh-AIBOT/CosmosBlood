@@ -150,7 +150,10 @@ export function RightContextRail({
               key={tab.id}
               type="button"
               className={`cosmos-right-context-tab ${activeTab === tab.id ? 'active' : ''} collapsed-tab`}
-              onClick={() => onSelectTab(tab.id)}
+              onClick={() => {
+                onSelectTab(tab.id);
+                onToggleCollapse();
+              }}
               title={tab.label}
             >
               {tab.icon}

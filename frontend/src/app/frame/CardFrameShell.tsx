@@ -28,7 +28,7 @@ export function CardFrameShell({
   children,
 }: CardFrameShellProps): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
+  const [rightCollapsed, setRightCollapsed] = useState(true);
   const [activeItem, setActiveItem] = useState<{ group: string; item: string } | null>(null);
   const [activeRightTab, setActiveRightTab] = useState<'overview' | 'agent' | 'logs' | 'security' | 'power'>('overview');
 

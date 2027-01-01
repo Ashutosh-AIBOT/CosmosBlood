@@ -84,16 +84,16 @@ export function LevelSidebar({
       data-testid="level-sidebar"
     >
       <header className="cosmos-level-sidebar-header">
+        {!collapsed && <div className="cosmos-level-sidebar-title">{headerIdentity}</div>}
         <button
           type="button"
           className="cosmos-level-sidebar-toggle"
           onClick={onToggleCollapse}
           aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+          title={collapsed ? 'Expand sidebar (Ctrl+B)' : 'Collapse sidebar (Ctrl+B)'}
         >
-          {collapsed ? '▶' : '◀'}
+          {collapsed ? '◧' : '◧'}
         </button>
-        {collapsed ? null : headerIdentity}
       </header>
 
       <nav className="cosmos-level-sidebar-nav">
