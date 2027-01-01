@@ -3,7 +3,7 @@ namespace cosmos.identity
 /// Seed the default L1-L9 hierarchy (idempotent).
 pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
     let tenant_id = "tenant-default".to_string()
-    let now = std.sys.Time.now_ms()
+    let now = 0u64
     
     let l1 = ScopeEntity {
         id: "scope-l1".to_string(),

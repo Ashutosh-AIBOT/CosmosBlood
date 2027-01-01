@@ -44,11 +44,11 @@ fn scopes_index_write(state_root: str, index: ScopeIndex) -> () needs { std.sys.
 }
 
 fn scope_index_add(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let index = scopes_index_read(state_root)?;
-    let found = false
+    let mut index = scopes_index_read(state_root)?;
+    let mut found = false
     for entry in index.entries.iter_mut() {
         if (entry.tenant_id == tenant_id) {
-            let already = false
+            let mut already = false
             for existing in entry.scope_ids.iter() {
                 if (existing == scope_id) { already = true }
             }
@@ -65,7 +65,7 @@ fn scope_index_add(state_root: str, tenant_id: str, scope_id: str) -> () needs {
 /// List scope nodes under a tenant, optionally filtered by parent_id and/or level.
 pub fn list_scope_nodes(state_root: str, tenant_id: str, parent_id: Option<str>, level: Option<LayerId>) -> Vec<ScopeEntity> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
     let index = scopes_index_read(state_root)?;
-    let scope_ids: Vec<str> = []
+    let mut scope_ids: Vec<str> = []
     for entry in index.entries.iter() {
         if (entry.tenant_id == tenant_id) {
             scope_ids = entry.scope_ids.clone()
@@ -91,11 +91,11 @@ pub fn list_scope_nodes(state_root: str, tenant_id: str, parent_id: Option<str>,
 
 /// Remove a scope_id from the index for a tenant.
 fn scope_index_remove(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let index = scopes_index_read(state_root)?;
-    let new_entries: Vec<ScopeIndexEntry> = []
+    let mut index = scopes_index_read(state_root)?;
+    let mut new_entries: Vec<ScopeIndexEntry> = []
     for entry in index.entries.iter() {
         if (entry.tenant_id == tenant_id) {
-            let filtered: Vec<str> = []
+            let mut filtered: Vec<str> = []
             for sid in entry.scope_ids.iter() {
                 if (sid != scope_id) { filtered.push(sid.clone()) }
             }
