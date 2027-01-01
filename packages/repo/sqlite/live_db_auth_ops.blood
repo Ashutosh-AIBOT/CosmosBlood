@@ -21,6 +21,22 @@ pub fn user_get_by_email(db: LiveSqliteDb, email: str) -> Option<LiveUserRow> ne
     }
 }
 
+pub fn user_get_by_username(db: LiveSqliteDb, username: str) -> Option<LiveUserRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    let buf = [0u8; 65536]
+    let got = SqliteAuthNative.user_get_by_username(db.handle, std.bytes.of_str(username).view_of(), mut buf)
+    let text = row_text(db, got, buf)?
+    match (text) {
+        .None => .None,
+        .Some(t) => .Some(parse_user_row(t)?),
+    }
+}
+
+pub fn set_username(db: LiveSqliteDb, user_id: str, username: str) -> () needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
+    if (username.trim().is_empty()) { return }
+    let rc = SqliteAuthNative.user_set_username(db.handle, std.bytes.of_str(user_id).view_of(), std.bytes.of_str(username.trim()).view_of())
+    if (rc != 0i32) { fail sqlite_err(rc, "user_set_username failed") }
+}
+
 pub fn user_get_by_id(db: LiveSqliteDb, tenant_id: str, id: str) -> Option<LiveUserRow> needs { SqliteAuthNative } fails { cosmos.repo.RepoError } {
     let buf = [0u8; 65536]
     let got = SqliteAuthNative.user_get_by_id(db.handle, std.bytes.of_str(tenant_id).view_of(), std.bytes.of_str(id).view_of(), mut buf)

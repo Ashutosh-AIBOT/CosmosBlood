@@ -57,6 +57,40 @@ int64_t cosmos_sqlite_user_get_by_email(
     return written;
 }
 
+int64_t cosmos_sqlite_user_get_by_username(
+    uint64_t handle,
+    const uint8_t *username_ptr, size_t username_len,
+    uint8_t *out_ptr, size_t out_cap
+) {
+    if (handle == 0) return -1;
+    const char *sql = "SELECT id||char(31)||tenant_id||char(31)||email||char(31)||display_name||char(31)||role||char(31)||password_hash||char(31)||CAST(created_at_ms AS TEXT) FROM users WHERE lower(username)=lower(?1) LIMIT 1";
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2((sqlite3 *)(uintptr_t)handle, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) { if (stmt) sqlite3_finalize(stmt); return -1; }
+    sqlite3_bind_text(stmt, 1, (const char *)username_ptr, (int)username_len, SQLITE_TRANSIENT);
+    int64_t written = -2;
+    if (sqlite3_step(stmt) == SQLITE_ROW) written = copy_text_col(stmt, 0, out_ptr, out_cap);
+    sqlite3_finalize(stmt);
+    return written;
+}
+
+int32_t cosmos_sqlite_user_set_username(
+    uint64_t handle,
+    const uint8_t *id_ptr, size_t id_len,
+    const uint8_t *username_ptr, size_t username_len
+) {
+    if (handle == 0) return SQLITE_MISUSE;
+    const char *sql = "UPDATE users SET username=?2 WHERE id=?1";
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2((sqlite3 *)(uintptr_t)handle, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) return (int32_t)rc;
+    sqlite3_bind_text(stmt, 1, (const char *)id_ptr, (int)id_len, SQLITE_TRANSIENT);
+    sqlite3_bind_text(stmt, 2, (const char *)username_ptr, (int)username_len, SQLITE_TRANSIENT);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return (rc == SQLITE_DONE) ? SQLITE_OK : (int32_t)rc;
+}
+
 int64_t cosmos_sqlite_user_get_by_id(
     uint64_t handle,
     const uint8_t *tenant_ptr, size_t tenant_len,
