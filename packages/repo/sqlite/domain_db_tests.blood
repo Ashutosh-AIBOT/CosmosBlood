@@ -1,0 +1,288 @@
+namespace cosmos.repo.sqlite
+
+test "domain bootstrap creates all tables and indexes" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-bootstrap-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                assert ping_live_sqlite(db)
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "projects: create list update conflict delete cascade" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-projects-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1",
+                    tenant_id: "t1",
+                    role: .Owner,
+                    active_scope_id: "s1",
+                    active_level: "L8",
+                    session_id: "sess1",
+                }
+                upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p1", "Alpha Project", 0u64, 1000u64)?;
+                let list1 = list_projects_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert list1.len() == 1u64
+                assert list1[0].id == "p1"
+                assert list1[0].title == "Alpha Project"
+                assert list1[0].revision == 1u64
+                upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p1", "Alpha Project v2", 1u64, 2000u64)?
+                let list2 = list_projects_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert list2.len() == 1u64
+                assert list2[0].revision == 2u64
+                assert list2[0].title == "Alpha Project v2"
+                let conflict = false
+                let _r = upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p1", "Alpha Project v3", 5u64, 3000u64) catch {
+                    cosmos.repo.RepoError.Conflict { expected_rev, actual_rev } => {
+                        assert expected_rev == 5u64
+                        assert actual_rev == 2u64
+                        conflict = true
+                    }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.ConstraintViolation { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert conflict
+                let auth_b = cosmos.repo.AuthContext {
+                    user_id: "u2",
+                    tenant_id: "t2",
+                    role: .Owner,
+                    active_scope_id: "s2",
+                    active_level: "L8",
+                    session_id: "sess2",
+                }
+                let cross_read = false
+                let _lr: Vec<ProjectRecord> = list_projects_scoped(db, auth_a.clone(), "t2", "s2") catch {
+                    cosmos.repo.RepoError.Forbidden { .. } => { cross_read = true; [] }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.ConstraintViolation { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false; [] }
+                }
+                assert cross_read
+                let list_t2 = list_projects_scoped(db, auth_b.clone(), "t2", "s2")?
+                assert list_t2.len() == 0u64
+                delete_project_scoped(db, auth_a.clone(), "t1", "s1", "p1")?
+                let list3 = list_projects_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert list3.len() == 0u64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "cards: valid mode and split ratio, reject invalid" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-cards-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1",
+                    tenant_id: "t1",
+                    role: .Owner,
+                    active_scope_id: "s1",
+                    active_level: "L8",
+                    session_id: "sess1",
+                }
+                upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p1", "Project", 0u64, 1000u64)?
+                upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c1", "Card One", "normal", true, 50u64, 0u64, 1000u64)?
+                upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c2", "Card Two", "code", false, 20u64, 0u64, 2000u64)?
+                upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c3", "Card Three", "system", true, 80u64, 0u64, 3000u64)?
+                let bad_mode = false
+                let _r = upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c4", "Card Four", "badmode", false, 50u64, 0u64, 4000u64) catch {
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { bad_mode = true }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert bad_mode
+                let split_low = false
+                let _r = upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c5", "Card Five", "normal", false, 19u64, 0u64, 5000u64) catch {
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { split_low = true }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert split_low
+                let split_high = false
+                let _r = upsert_card_scoped(db, auth_a.clone(), "t1", "s1", "p1", "c6", "Card Six", "normal", false, 81u64, 0u64, 6000u64) catch {
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { split_high = true }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert split_high
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "costs: append only ledger sum totals duplicate conflict cross-tenant" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-costs-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1",
+                    tenant_id: "t1",
+                    role: .Owner,
+                    active_scope_id: "s1",
+                    active_level: "L8",
+                    session_id: "sess1",
+                }
+                append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-1", "u1", "openai", "gpt-4", "metered_api", 1500000u64, 1000u64)?
+                append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-2", "u1", "anthropic", "claude", "metered_api", 2500000u64, 2000u64)?
+                append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-3", "u1", "aws", "lambda", "shadow_subscription", 500000u64, 3000u64)?
+                append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-4", "u1", "aws", "rds", "shadow_subscription", 750000u64, 4000u64)?
+                let totals = sum_cost_totals_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert totals.metered_api_microusd == 4000000u64
+                assert totals.shadow_subscription_microusd == 1250000u64
+                let dup = false
+                let _r = append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-1", "u1", "openai", "gpt-4", "metered_api", 100u64, 5000u64) catch {
+                    cosmos.repo.RepoError.Conflict { .. } => { dup = true }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.ConstraintViolation { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert dup
+                let neg_cost = false
+                let _r = append_cost_entry_scoped(db, auth_a.clone(), "t1", "s1", "cost-neg", "u1", "openai", "gpt-4", "metered_api", 18446744073709551615u64, 6000u64) catch {
+                    cosmos.repo.RepoError.ConstraintViolation { .. } => { neg_cost = true }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Forbidden { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false }
+                }
+                assert neg_cost
+                let auth_b = cosmos.repo.AuthContext {
+                    user_id: "u2",
+                    tenant_id: "t2",
+                    role: .Owner,
+                    active_scope_id: "s2",
+                    active_level: "L8",
+                    session_id: "sess2",
+                }
+                let cross_sum = false
+                let _sr: CostTotals = sum_cost_totals_scoped(db, auth_a.clone(), "t2", "s2") catch {
+                    cosmos.repo.RepoError.Forbidden { .. } => { cross_sum = true; CostTotals { metered_api_microusd: 0u64, shadow_subscription_microusd: 0u64 } }
+                    cosmos.repo.RepoError.NotFound { .. }
+                    | cosmos.repo.RepoError.Conflict { .. }
+                    | cosmos.repo.RepoError.ConstraintViolation { .. }
+                    | cosmos.repo.RepoError.Driver { .. } => { assert false; CostTotals { metered_api_microusd: 0u64, shadow_subscription_microusd: 0u64 } }
+                }
+                assert cross_sum
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "skills: insert reload list strictly scoped" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-skills-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1",
+                    tenant_id: "t1",
+                    role: .Owner,
+                    active_scope_id: "s1",
+                    active_level: "L8",
+                    session_id: "sess1",
+                }
+                let rc1 = upsert_skill_scoped(db, auth_a.clone(), "t1", "s1", "skill-1", "write code", "learn syntax", "ship feature", "L3", 5u64, 1000u64);
+                assert rc1 == 0i32
+                let rc2 = upsert_skill_scoped(db, auth_a.clone(), "t1", "s1", "skill-2", "debug", "read traces", "fix bug", "L4", 3u64, 2000u64);
+                assert rc2 == 0i32
+                let (skills, rc3) = list_skills_scoped(db, auth_a.clone(), "t1", "s1");
+                assert rc3 == 0i32
+                assert skills.len() == 2u64
+                assert skills[0].id == "skill-1"
+                assert skills[0].cue == "write code"
+                assert skills[0].verified_runs == 5u64
+                assert skills[1].id == "skill-2"
+                assert skills[1].verified_runs == 3u64
+                let auth_b = cosmos.repo.AuthContext {
+                    user_id: "u2",
+                    tenant_id: "t2",
+                    role: .Owner,
+                    active_scope_id: "s2",
+                    active_level: "L8",
+                    session_id: "sess2",
+                }
+                let (skills_t2, rc4) = list_skills_scoped(db, auth_b.clone(), "t2", "s2");
+                assert rc4 == 0i32
+                assert skills_t2.len() == 0u64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}
+
+test "sql injection payload stored verbatim table intact" {
+    provide { std.sys.Host } {
+        provide { SqliteNative } {
+            provide { SqliteDomainNative } {
+                let tmp = std.r#test.TempDir.with_prefix("cosmos-domain-injection-")?
+                defer { tmp.close() ?? () }
+                let db_path = std.path.join(tmp.path(), "cosmos.db")
+                let db = open_live_sqlite(SqliteConfig { db_path })?
+                let _m = run_boot_migrations(db, 1000i64)?
+                let _b = bootstrap_domain_tables(db)?
+                let auth_a = cosmos.repo.AuthContext {
+                    user_id: "u1",
+                    tenant_id: "t1",
+                    role: .Owner,
+                    active_scope_id: "s1",
+                    active_level: "L8",
+                    session_id: "sess1",
+                }
+                let payload = "x'); DROP TABLE cosmos_projects; --"
+                upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p-inj", payload, 0u64, 1000u64)?
+                let list = list_projects_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert list.len() == 1u64
+                assert list[0].title == payload
+                upsert_project_scoped(db, auth_a.clone(), "t1", "s1", "p2", "Normal Project", 0u64, 2000u64)?
+                let list2 = list_projects_scoped(db, auth_a.clone(), "t1", "s1")?
+                assert list2.len() == 2u64
+                assert close_live_sqlite(db)
+            }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+namespace cosmos.repo.sqlite
+
+extern service SqliteDomainNative {
+    fn domain_bootstrap(handle: u64) -> u64 = "cosmos_sqlite_domain_bootstrap"
+    fn domain_project_current_rev(handle: u64, tenant: [u8], scope: [u8], id: [u8]) -> i64 = "cosmos_sqlite_domain_project_current_rev"
+    fn domain_upsert_project(handle: u64, tenant: [u8], scope: [u8], id: [u8], title: [u8], expected_rev: i64, now_ms: i64) -> i32 = "cosmos_sqlite_domain_upsert_project"
+    fn domain_list_projects(handle: u64, tenant: [u8], scope: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_domain_list_projects"
+    fn domain_card_current_rev(handle: u64, tenant: [u8], scope: [u8], project_id: [u8], id: [u8]) -> i64 = "cosmos_sqlite_domain_card_current_rev"
+    fn domain_upsert_card(handle: u64, tenant: [u8], scope: [u8], project_id: [u8], id: [u8], title: [u8], mode: [u8], split_enabled: i32, split_ratio: i64, now_ms: i64) -> i32 = "cosmos_sqlite_domain_upsert_card"
+    fn domain_delete_project(handle: u64, tenant: [u8], scope: [u8], id: [u8]) -> i32 = "cosmos_sqlite_domain_delete_project"
+    fn domain_append_cost_entry(handle: u64, id: [u8], tenant: [u8], scope: [u8], owner_user_id: [u8], provider: [u8], model_id: [u8], billing: [u8], total_cost_microusd: i64, created_at_ms: i64) -> i32 = "cosmos_sqlite_domain_append_cost_entry"
+    fn domain_sum_costs(handle: u64, tenant: [u8], scope: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_domain_sum_costs"
+    fn domain_skill_current_rev(handle: u64, tenant: [u8], scope: [u8], id: [u8]) -> i64 = "cosmos_sqlite_domain_skill_current_rev"
+    fn domain_upsert_skill(handle: u64, tenant: [u8], scope: [u8], id: [u8], cue: [u8], lesson: [u8], evidence: [u8], promoted_layer: [u8], verified_runs: i64, now_ms: i64) -> i32 = "cosmos_sqlite_domain_upsert_skill"
+    fn domain_list_skills(handle: u64, tenant: [u8], scope: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_domain_list_skills"
+}
+
+pub fn bootstrap_domain_tables(db: LiveSqliteDb) -> () needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    let ok = SqliteDomainNative.domain_bootstrap(db.handle)
+    if (ok == 0u64) {
+        fail cosmos.repo.RepoError.Driver { detail: "domain table bootstrap failed" }
+    }
+}
