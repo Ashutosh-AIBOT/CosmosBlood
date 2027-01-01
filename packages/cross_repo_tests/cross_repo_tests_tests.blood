@@ -51,8 +51,8 @@ test "register_test_case adds case and increments count" {
     let tc = CrossRepoTestCase {
         id: "tc-1".clone(),
         name: "Cross-repo FFI test".clone(),
-        source_repo: "cosmic-browser".clone(),
-        target_repo: "agentworks".clone(),
+        source_repo: "cosmos-shell".clone(),
+        target_repo: "cosmos_agent".clone(),
         test_category: "ffi".clone(),
         preconditions: ["both_repos_loaded".clone()],
         test_steps: ["init_ffi".clone(), "call_function".clone(), "verify_result".clone()],
@@ -90,7 +90,7 @@ test "register_runner adds runner and increments count" {
         id: "runner-1".clone(),
         name: "Native runner".clone(),
         runner_type: "native".clone(),
-        supported_repos: ["cosmic-browser".clone(), "agentworks".clone(), "haarness".clone()],
+        supported_repos: ["cosmos-shell".clone(), "cosmos_agent".clone(), "cosmos_runtime".clone()],
         max_concurrent_tests: 8u64,
         default_timeout_ms: 60000u64,
     }
