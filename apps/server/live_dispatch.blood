@@ -14,17 +14,19 @@ fn setting_json(row: cosmos.repo.sqlite.LiveSettingRow, section: str) -> str {
 }
 
 fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest, secure_cookie: bool) -> (str, bool)
-    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
     let count = try { cosmos.repo.sqlite.user_count(db)? } catch { _ => 0i64 }
     let n = if (count < 0i64) { 0u64 } else { count.to_u64() }
+    let open_reg = std.sys.Env.var("COSMOS_OPEN_REGISTRATION") ?? "false"
+    let open_registration = open_reg.trim().lower() == "true"
     let session = lookup_session(db, req)
     match (session) {
         .Some(s) => {
             let csrf = try { csrf_token_for_raw(s.raw_token.clone())? } catch { cosmos.contracts.AppError { .. } => "".clone() }
-            (auth_status_json_live(n, false, true, .Some(csrf)), true)
+            (auth_status_json_live(n, open_registration, true, .Some(csrf)), true)
         },
-        .None => (auth_status_json_live(n, false, false, .None), false),
+        .None => (auth_status_json_live(n, open_registration, false, .None), false),
     }
 }
 
@@ -40,6 +42,12 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
     let public_origin = std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"
     let trusted = resolve_trusted_origins(public_origin)
     let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    if (m == "OPTIONS") { return .Some(HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None }) }
+    if (m == "GET" && p == "/favicon.ico") {
+        let svg = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' fill='#171412' rx='6'/><circle cx='16' cy='11' r='5' fill='#df7d56'/><path d='M10 22 Q16 14 22 22' stroke='#df7d56' stroke-width='2' fill='none'/></svg>"
+        return .Some(HttpReply { status: 200u16, content_type: "image/svg+xml", body: svg, set_cookie: .None })
+    }
 
     if (m == "OPTIONS") { return .Some(HttpReply { status: 204u16, content_type: "text/plain; charset=utf-8", body: "", set_cookie: .None }) }
     if (m == "GET") {

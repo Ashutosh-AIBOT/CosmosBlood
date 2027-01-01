@@ -32,10 +32,15 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
       if (payload) {
         setValues({ ...defaults, ...(payload.values ?? {}) });
         setStatus('idle');
+        if (!payload.saved) {
+          setError('Default settings (not saved yet).');
+        } else {
+          setError(null);
+        }
       } else {
         setValues(defaults);
-        setStatus('offline');
-        setError('Backend offline. Showing local defaults (not saved).');
+        setStatus('idle');
+        setError(null);
       }
     })();
     return () => {

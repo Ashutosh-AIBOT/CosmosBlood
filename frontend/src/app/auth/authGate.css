@@ -60,8 +60,8 @@
     transition: background var(--fast, 110ms) var(--ease, ease), color var(--fast, 110ms) var(--ease, ease);
   }
 
-  :where(.cosmos-auth-tab[data-active='true']) {
-    background: var(--selected);
+  :where(button.cosmos-auth-tab[data-active='true']) {
+    background: var(--surface);
     color: var(--text);
     font-weight: 600;
     box-shadow: var(--shadow-1);
@@ -146,5 +146,52 @@
   :where(.cosmos-auth-submit:disabled) {
     opacity: 0.6;
     cursor: not-allowed;
+  }
+
+  :where(.cosmos-auth-oauth-divider) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 16px 0 12px;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    color: var(--muted);
+  }
+  :where(.cosmos-auth-oauth-divider::before),
+  :where(.cosmos-auth-oauth-divider::after) {
+    content: "";
+    flex: 1;
+    border-bottom: 1px solid var(--line);
+  }
+
+  :where(.cosmos-auth-oauth-btn) {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px);
+    background: var(--raised);
+    color: var(--text);
+    font-weight: 500;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    transition: background var(--fast, 110ms) var(--ease, ease), border-color var(--fast, 110ms) var(--ease, ease);
+  }
+  :where(.cosmos-auth-oauth-btn:hover:not(:disabled)) {
+    background: var(--hover);
+    border-color: var(--primary);
+  }
+  :where(.cosmos-auth-oauth-btn:focus-visible) {
+    outline: 2px solid var(--focus);
+    outline-offset: 1px;
+  }
+  :where(.cosmos-auth-oauth-btn:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+    background: var(--page);
+    border-color: var(--line);
+    color: var(--muted);
   }
 }
