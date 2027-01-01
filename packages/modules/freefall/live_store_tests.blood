@@ -1,0 +1,64 @@
+namespace cosmos.modules.freefall
+
+test "freefall live store saves and loads scoped project" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-freefall-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let p = FreefallProject {
+            id: "proj-1",
+            slug: "live-demo",
+            mode: .SandboxedLive,
+            consent_granted: true,
+            running: false,
+        }
+        save_freefall_project(root, "scope-a", p)?
+        let got = load_freefall_project(root, "scope-a", "proj-1")?
+        assert got is .Some(_)
+        let g = match got { .Some(x) => x, .None => { assert false } }
+        assert g.id == "proj-1"
+        assert g.slug == "live-demo"
+        assert g.mode == .SandboxedLive
+        assert g.consent_granted
+
+        // cross-scope load returns None
+        let other = load_freefall_project(root, "scope-b", "proj-1")?
+        assert other is .None
+        // absent project returns None
+        let none = load_freefall_project(root, "scope-a", "proj-missing")?
+        assert none is .None
+
+        let ids = list_freefall_projects(root, "scope-a")?
+        assert ids.len() == 1u64
+        assert ids[0] == "proj-1"
+        let empty = list_freefall_projects(root, "scope-b")?
+        assert empty.len() == 0u64
+    }
+}
+
+test "freefall live store records and lists runs with scope isolation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-freefall-runs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let r1 = FreefallRunRecord {
+            id: "run-1", scope_id: "scope-a", project_id: "proj-1",
+            mode: .SandboxedLive, outcome: .Started, started_at_ms: now,
+        }
+        let r2 = FreefallRunRecord {
+            id: "run-2", scope_id: "scope-a", project_id: "proj-1",
+            mode: .OfflineDemo, outcome: .InvalidSlug, started_at_ms: now + 1000u64,
+        }
+        record_freefall_run(root, "scope-a", r1)?
+        record_freefall_run(root, "scope-a", r2)?
+
+        let runs = list_freefall_runs(root, "scope-a")?
+        assert runs.len() == 2u64
+        assert runs[0].id == "run-1"
+        assert runs[1].outcome == .InvalidSlug
+
+        let other = list_freefall_runs(root, "scope-b")?
+        assert other.len() == 0u64
+    }
+}

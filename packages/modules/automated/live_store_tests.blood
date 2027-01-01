@@ -1,0 +1,58 @@
+namespace cosmos.modules.automated
+
+test "automated live store saves and loads scoped state" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-automated-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let state = AutomatedState {
+            project_id: "proj-1",
+            agent_mode: .Single,
+            worker_limit: 2u64,
+            circuit_state: .Closed,
+            consecutive_failures: 0u64,
+            revision: 1u64,
+        }
+        save_automated_state(root, "scope-a", state)?
+        let got = load_automated_state(root, "scope-a")?
+        assert got is .Some(_)
+        let g = match got { .Some(s) => s, .None => { assert false } }
+        assert g.project_id == "proj-1"
+        assert g.agent_mode == .Single
+        assert g.worker_limit == 2u64
+        assert g.circuit_state == .Closed
+
+        // cross-scope load returns None
+        let other = load_automated_state(root, "scope-b")?
+        assert other is .None
+    }
+}
+
+test "automated live store records and lists runs with scope isolation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-automated-runs-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let r1 = AutomatedRunRecord {
+            id: "run-1", scope_id: "scope-a", agent_mode: .Orchestrator,
+            status: .Allowed, started_at_ms: now, ended_at_ms: .Some(now + 1000u64),
+        }
+        let r2 = AutomatedRunRecord {
+            id: "run-2", scope_id: "scope-a", agent_mode: .Single,
+            status: .SingleModeRefusal, started_at_ms: now + 2000u64, ended_at_ms: .None,
+        }
+        record_automated_run(root, "scope-a", r1)?
+        record_automated_run(root, "scope-a", r2)?
+
+        let runs = list_automated_runs(root, "scope-a")?
+        assert runs.len() == 2u64
+        assert runs[0].id == "run-1"
+        assert runs[1].id == "run-2"
+        assert runs[1].status == .SingleModeRefusal
+
+        // cross-scope returns empty
+        let other = list_automated_runs(root, "scope-b")?
+        assert other.len() == 0u64
+    }
+}

@@ -1,0 +1,86 @@
+namespace cosmos.modules.connectors
+
+test "connectors live store saves and loads config with vault key ref only" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-connectors-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let cfg = save_connector_config(
+            root, "scope-a", .GitHub, "vault-key-github-token", true, true, now,
+        )?
+        assert cfg.kind == .GitHub
+        assert cfg.scope_id == "scope-a"
+        assert cfg.connected
+        assert cfg.read_enabled
+        assert cfg.write_enabled
+        assert cfg.vault_key_ref == "vault-key-github-token"
+        assert cfg.updated_at_ms == now
+
+        let got = load_connector_config(root, "scope-a", .GitHub)?
+        assert got is .Some(_)
+        let g = match got { .Some(c) => c, .None => { assert false } }
+        assert g.vault_key_ref == "vault-key-github-token"
+        // No raw OAuth access/refresh token field is stored (only vault key ref).
+        assert g.vault_key_ref != ""
+    }
+}
+
+test "connectors live store requires vault key ref and read-before-write" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-connectors-guard-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let no_ref = match (try { save_connector_config(root, "scope-a", .Slack, "", true, false, now)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert no_ref
+
+        let write_without_read = match (try { save_connector_config(
+            root, "scope-a", .Slack, "vault-key", false, true, now,
+        )? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert write_without_read
+    }
+}
+
+test "connectors live store OAuth state consume enforces match expiry and single-use" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-oauth-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        issue_oauth_state(root, "scope-a", .GoogleGmail, "state-nonce-1", now + 86400000u64, now)?
+
+        // valid consume
+        assert consume_oauth_state(root, "scope-a", .GoogleGmail, "state-nonce-1", now + 1000u64) ?? false
+        // single-use: second consume rejected
+        assert ! (consume_oauth_state(root, "scope-a", .GoogleGmail, "state-nonce-1", now + 2000u64) ?? false)
+        // state mismatch (unknown state) rejected
+        assert ! (consume_oauth_state(root, "scope-a", .GoogleGmail, "wrong-state", now + 1000u64) ?? false)
+        // expired state rejected
+        issue_oauth_state(root, "scope-a", .GoogleGmail, "state-nonce-2", now + 86400000u64, now)?
+        assert ! (consume_oauth_state(root, "scope-a", .GoogleGmail, "state-nonce-2", now + 90000000u64) ?? false)
+    }
+}
+
+test "connectors live store enforces cross-scope isolation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-connectors-xtenant-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = save_connector_config(root, "scope-a", .GitHub, "vault-key-a", true, true, now)?
+        let _ = issue_oauth_state(root, "scope-a", .GitHub, "state-a", now + 86400000u64, now)?
+
+        // load from different scope returns None
+        let other = load_connector_config(root, "scope-b", .GitHub)?
+        assert other is .None
+        // consume state from different scope rejected
+        assert ! (consume_oauth_state(root, "scope-b", .GitHub, "state-a", now + 1000u64) ?? false)
+    }
+}
