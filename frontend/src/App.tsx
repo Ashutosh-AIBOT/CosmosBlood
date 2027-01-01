@@ -27,6 +27,8 @@ import { type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
 import './app/ui-panels.css';
 import './app/topbar/topbar.css';
 import './app/ai/ai-layout.css';
+import './app/workspace/workspace-layout.css';
+import './app/workspace/workspace-card.css';
 import './app/ai/ai-components.css';
 import './app/profile/profile.css';
 

@@ -1,0 +1,210 @@
+@layer components {
+  :where(.cosmos-workspace-body) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :where(.cosmos-workspace-omnibox) {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-omnibox-path) {
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  :where(.cosmos-omnibox-actions) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :where(.cosmos-omnibox-btn) {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-omnibox-btn:hover) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  :where(.cosmos-omnibox-btn-primary) {
+    background: var(--primary);
+    color: var(--page);
+  }
+
+  :where(.cosmos-omnibox-btn-primary:hover) {
+    background: var(--primary-hover);
+  }
+
+  :where(.cosmos-card-pane) {
+    flex: 1;
+    display: flex;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  :where(.cosmos-card-pane-host) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    border-right: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    overflow: hidden;
+    min-height: 0;
+  }
+
+  :where(.cosmos-card-pane-host:last-child) {
+    border-right: 0;
+  }
+
+  :where(.cosmos-card-today-strip) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-card-badge) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-card-title) {
+    flex: 1;
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :where(.cosmos-card-breadcrumb) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :where(.cosmos-card-passport) {
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--raised);
+    color: var(--text);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-passport-label) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-passport-value) {
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-card-mode-switcher) {
+    display: flex;
+    gap: 4px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-mode-pill) {
+    padding: 6px 12px;
+    border: 0;
+    border-radius: var(--r-pill, 9999px);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    font-weight: 500;
+    cursor: pointer;
+  }
+
+  :where(.cosmos-mode-pill:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-mode-pill-active) {
+    background: var(--primary);
+    color: var(--page);
+  }
+
+  :where(.cosmos-card-body) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    padding: 16px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  :where(.cosmos-card-select) {
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-card-select:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-card-content) {
+    margin-top: 8px;
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    color: var(--text);
+    line-height: var(--lh-body);
+  }
+
+  :where(.cosmos-card-content .cosmos-muted) {
+    color: var(--muted);
+  }
+}

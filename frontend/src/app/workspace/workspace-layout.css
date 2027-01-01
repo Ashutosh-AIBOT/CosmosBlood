@@ -1,0 +1,186 @@
+@layer components {
+  :where(.cosmos-workspace-mode) {
+    display: flex;
+    flex-direction: row;
+    min-height: calc(100vh - 48px);
+    height: 100%;
+    background: var(--page);
+    color: var(--text);
+    overflow: hidden;
+  }
+
+  :where(.cosmos-left-rail) {
+    width: var(--w-sidebar, 248px);
+    min-width: 48px;
+    max-width: var(--w-sidebar, 248px);
+    border-right: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    transition: width var(--fast, 110ms) var(--ease, ease);
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow: hidden;
+  }
+
+  :where(.cosmos-left-rail-collapsed) {
+    width: 48px;
+  }
+
+  :where(.cosmos-rail-toggle) {
+    width: 100%;
+    padding: 8px;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 16px;
+  }
+
+  :where(.cosmos-rail-nav) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 8px;
+    overflow-y: auto;
+  }
+
+  :where(.cosmos-rail-section) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  :where(.cosmos-rail-label) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 4px;
+  }
+
+  :where(.cosmos-rail-node) {
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-rail-node:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-rail-btn) {
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-rail-btn-primary) {
+    background: var(--primary);
+    color: var(--page);
+  }
+
+  :where(.cosmos-rail-btn-primary:hover) {
+    background: var(--primary-hover);
+  }
+
+  :where(.cosmos-rail-btn-disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  :where(.cosmos-rail-create-form) {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 8px;
+  }
+
+  :where(.cosmos-rail-input) {
+    flex: 1;
+    padding: 6px 10px;
+    border-radius: var(--r-md, 8px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    outline: none;
+  }
+
+  :where(.cosmos-rail-input:focus-visible) {
+    border-color: var(--focus);
+    outline: 2px solid var(--primary-soft, transparent);
+    outline-offset: 1px;
+  }
+
+  :where(.cosmos-rail-card-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  :where(.cosmos-rail-card-item) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+
+  :where(.cosmos-rail-card-btn) {
+    flex: 1;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-rail-card-btn:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-rail-card-btn.cosmos-rail-card-active) {
+    background: var(--selected);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-rail-card-delete) {
+    padding: 4px;
+    border: 0;
+    border-radius: var(--r-sm, 6px);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    font-size: 12px;
+  }
+
+  :where(.cosmos-rail-card-delete:hover) {
+    background: var(--danger);
+    color: var(--page);
+  }
+
+  :where(.cosmos-rail-empty) {
+    padding: 8px 10px;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    color: var(--muted);
+  }
+}
