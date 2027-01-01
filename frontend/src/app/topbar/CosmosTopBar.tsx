@@ -1,5 +1,6 @@
 import React, { useState, type ReactNode } from 'react';
 import { ScopeSwitcher } from './ScopeSwitcher.tsx';
+import { WorkspaceViewPopover } from './WorkspaceViewPopover.tsx';
 import { type ScopeTarget } from '../../shared/contracts/accessScope.ts';
 
 interface CosmosTopBarProps {
@@ -38,23 +39,32 @@ export function CosmosTopBar({
   onSignOut,
   children,
 }: CosmosTopBarProps): JSX.Element {
+  const [modeOpen, setModeOpen] = useState(false);
   const [scopeOpen, setScopeOpen] = useState(false);
 
   return (
     <header className="cosmos-topbar" role="banner" data-testid="cosmos-topbar">
       <nav className="cosmos-nav" aria-label="Cosmos modes">
-        {MODES.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="cosmos-nav-btn"
-            aria-current={mode === item.id ? 'page' : undefined}
-            onClick={() => setMode(item.id)}
-            data-testid={`topbar-mode-${item.id}`}
-          >
-            {item.label}
-          </button>
-        ))}
+        <button
+          type="button"
+          className="cosmos-nav-btn cosmos-mode-btn"
+          aria-expanded={modeOpen}
+          aria-haspopup="listbox"
+          onClick={() => setModeOpen(!modeOpen)}
+          data-testid="topbar-mode-btn"
+        >
+          <span className="cosmos-mode-icon">⊞</span>
+          {MODES.find((m) => m.id === mode)?.label ?? 'Workspace'}
+          <span className="cosmos-mode-caret">▾</span>
+        </button>
+        {modeOpen && (
+          <WorkspaceViewPopover
+            open={modeOpen}
+            onClose={() => setModeOpen(false)}
+            onSelectMode={(next) => setMode(next)}
+            onSignOut={onSignOut}
+          />
+        )}
       </nav>
 
       <ScopeSwitcher
