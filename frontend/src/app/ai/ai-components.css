@@ -99,10 +99,11 @@
 
   :where(.cosmos-ai-picker-row) {
     display: flex;
-    gap: 10px;
+    gap: 8px;
     align-items: center;
     margin-bottom: 12px;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    overflow-x: auto;
   }
 
   :where(.cosmos-ai-picker-row span) {
