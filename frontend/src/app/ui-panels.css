@@ -167,4 +167,24 @@
     background: var(--selected);
     border-color: var(--line);
   }
+
+  :where(.cosmos-accent-chip) {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-accent-chip-active) {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+
+  :where(.cosmos-accent-chip-neutral) { background: var(--muted); }
+  :where(.cosmos-accent-chip-clay) { background: var(--primary); }
+  :where(.cosmos-accent-chip-blue) { background: var(--accent); }
+  :where(.cosmos-accent-chip-moss) { background: var(--green); }
+  :where(.cosmos-accent-chip-amber) { background: var(--accent-soft); }
+  :where(.cosmos-accent-chip-coral) { background: var(--danger-soft); }
 }

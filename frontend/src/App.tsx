@@ -192,7 +192,15 @@ export function App(): React.JSX.Element {
 
         <main className="cosmos-main">
           {mode === 'settings' ? (
-            <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" csrfToken={csrfToken} />
+            <SettingsPanel
+              section={section}
+              onSelectSection={setSection}
+              baseUrl=""
+              csrfToken={csrfToken}
+              clis={clis}
+              mcp={mcp}
+              health={health}
+            />
           ) : mode === 'workspace' ? (
             <WorkspaceModeView
               state={workspace}
