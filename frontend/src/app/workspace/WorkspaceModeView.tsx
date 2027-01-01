@@ -63,6 +63,8 @@ export function WorkspaceModeView({
               creatorUnlocked={creatorUnlocked}
               onSelect={() => onSelectCard(card.id)}
               onSetMode={(mode) => onSetMode(card.id, mode)}
+              onSelectScope={onSelectScope}
+              onCreateCard={() => onCreateCard('New card')}
             />
           ))}
         </div>
