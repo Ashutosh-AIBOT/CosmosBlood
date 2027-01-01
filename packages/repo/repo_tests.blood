@@ -78,16 +78,16 @@ test "RepoError.to_app_error maps all variants cleanly" {
     assert RepoError.to_app_error(.Driver { detail: "err" }).http_status == 500u16
 }
 
-test "migrations V001-V004 pass SQL dialect guard and contain expected tables" {
+test "migrations pass SQL dialect guard and contain expected tables" {
     let ms = migrations()
-    assert ms.len() == 5
+    assert ms.len() == 7
     let prev_ver: u32 = 0u32
     for m in ms {
         assert m.version > prev_ver
         prev_ver = m.version
         validate_migration_sql(m)?
     }
-    let all_sql = "${ms[0].sql}\n${ms[1].sql}\n${ms[2].sql}\n${ms[3].sql}\n${ms[4].sql}"
+    let all_sql = "${ms[0].sql}\n${ms[1].sql}\n${ms[2].sql}\n${ms[3].sql}\n${ms[4].sql}\n${ms[5].sql}\n${ms[6].sql}"
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS tenants")
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS scope_nodes")
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS cards")
@@ -98,6 +98,9 @@ test "migrations V001-V004 pass SQL dialect guard and contain expected tables" {
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS cost_ledger")
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS system_logs")
     assert all_sql.contains("CREATE TABLE IF NOT EXISTS card_run_logs")
+    assert all_sql.contains("CREATE TABLE IF NOT EXISTS input_admissions")
+    assert all_sql.contains("ALTER TABLE users ADD COLUMN username")
+    assert all_sql.contains("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username")
 }
 
 test "validate_migration_sql rejects forbidden SQL dialect tokens" {
