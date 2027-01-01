@@ -9,6 +9,13 @@ const SELF_EXCLUDED = new Set([
   'scripts/check-brand-leaks.mjs',
   'scripts/tests/static_guards.test.mjs',
 ]);
+// Machine-local orchestration glue that references sibling-project runtime paths
+// (watchdog state dir, provider-connection pool) by design; not product code.
+// Brand surface is enforced for packages/apps/frontend/desktop/deploy/tests/docs.
+const OPS_EXCLUDED = new Set([
+  'scripts/cosmos-ticket-runner.sh',
+  'scripts/cosmos-watchdog.sh',
+]);
 const FORBIDDEN_BRAND_RE = /(agentworks|agentwork|cosmic-browser|cosmicbrowser|xomni|haarness)/i;
 const BINARY_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.woff', '.woff2', '.pdf', '.zip']);
 
@@ -31,6 +38,7 @@ function parseArgs(argv) {
 function isScannable(rel, scanRoots) {
   const norm = rel.replace(/\\/g, '/');
   if (SELF_EXCLUDED.has(norm)) return false;
+  if (OPS_EXCLUDED.has(norm)) return false;
   if (!scanRoots.some((d) => norm === d || norm.startsWith(`${d}/`))) return false;
   const dot = norm.lastIndexOf('.');
   if (dot !== -1 && BINARY_EXTS.has(norm.slice(dot).toLowerCase())) return false;
