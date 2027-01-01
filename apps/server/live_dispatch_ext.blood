@@ -136,6 +136,13 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         }
         return .None
     }
+    if (m == "DELETE") {
+        if (p.starts_with("/api/v1/cards/")) {
+            let card_id = p["/api/v1/cards/".len()..p.len()]
+            return .Some(handle_cards_delete(state_root, card_id))
+        }
+        return .None
+    }
     .None
 }
 

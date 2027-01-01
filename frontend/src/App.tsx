@@ -3,9 +3,11 @@ import { AuthGate } from './app/auth/AuthGate.tsx';
 import { CommandPalette, type PaletteMode } from './app/palette/CommandPalette.tsx';
 import { createSessionRuntime } from './app/session.ts';
 import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
-import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
 import { AiModeShell } from './app/ai/AiModeShell.tsx';
 import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
+import { WorkspaceModeView } from './app/workspace/WorkspaceModeView.tsx';
+import { CreateCardModal } from './app/workspace/CreateCardModal.tsx';
+import { DeleteCardModal } from './app/workspace/DeleteCardModal.tsx';
 import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
 import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
 import { type ScopeTarget } from '../../shared/contracts/accessScope.ts';
@@ -55,6 +57,9 @@ export function App(): React.JSX.Element {
     { id: 'apr-1', toolName: 'dangerous_write', target: '/tmp/demo.txt', status: 'pending' },
   ]);
   const [draft, setDraft] = useState('');
+  const [createCardOpen, setCreateCardOpen] = useState(false);
+  const [deleteCardOpen, setDeleteCardOpen] = useState(false);
+  const [deleteCardTitle, setDeleteCardTitle] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
   const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
     { key: 'user', label: 'User (Earthly Identity) · L8', level: 'L8' },
@@ -139,6 +144,23 @@ export function App(): React.JSX.Element {
     setSection(nextSection);
   };
 
+  const handleCreateCard = (title: string) => {
+    setWorkspace((s) => addCard(s, { id: `card-${Date.now()}`, title, mode: 'Normal' }));
+    setCreateCardOpen(false);
+  };
+
+  const handleDeleteCard = (id: string) => {
+    const card = workspace.cards.find((c) => c.id === id);
+    setDeleteCardTitle(card?.title ?? '');
+    setDeleteCardOpen(true);
+  };
+
+  const handleConfirmDelete = () => {
+    setWorkspace((s) => deleteCard(s, deleteCardTitle ? workspace.cards.find((c) => c.title === deleteCardTitle)?.id ?? '' : ''));
+    setDeleteCardOpen(false);
+    setDeleteCardTitle('');
+  };
+
   const handleScopeSelect = (key: string) => {
     const nextEpoch = purgeRegistry.getWorldEpoch() + 1;
     purgeRegistry.purgeAndAdvance(nextEpoch);
@@ -169,33 +191,14 @@ export function App(): React.JSX.Element {
           {mode === 'settings' ? (
             <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" csrfToken={csrfToken} />
           ) : mode === 'workspace' ? (
-            <>
-              <WorkspacePanel
-                state={workspace}
-                onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
-                onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
-                onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
-                onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
-              />
-              <McpApprovalPanel items={approvals} onDecide={decide} />
-              <section className="cosmos-card cosmos-stack" aria-label="Registered CLIs">
-                <div className="cosmos-row">
-                  <h2>AI CLI Registry</h2>
-                  <span className="cosmos-badge">{clis.length} detected entries</span>
-                </div>
-                <div className="cosmos-list">
-                  {clis.length === 0 ? <p className="cosmos-muted">No CLI detection data (backend offline).</p> : clis.map((cli) => (
-                    <div key={cli.id} className="cosmos-row cosmos-card">
-                      <div>
-                        <strong>{cli.id}</strong>
-                        <div className="cosmos-muted">{cli.binary} &gt;= {cli.min_version}</div>
-                      </div>
-                      <span className="cosmos-badge">{cli.installed ? 'Installed' : 'Missing'}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </>
+            <WorkspaceModeView
+              state={workspace}
+              onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
+              onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
+              onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
+              onCreateCard={handleCreateCard}
+              onDeleteCard={handleDeleteCard}
+            />
           ) : mode === 'ai' ? (
             <AiModeShell
               clis={clis}
@@ -209,6 +212,18 @@ export function App(): React.JSX.Element {
             <ProfileModeView />
           )}
         </main>
+
+        <CreateCardModal
+          open={createCardOpen}
+          onClose={() => setCreateCardOpen(false)}
+          onCreate={handleCreateCard}
+        />
+        <DeleteCardModal
+          open={deleteCardOpen}
+          cardTitle={deleteCardTitle}
+          onClose={() => setDeleteCardOpen(false)}
+          onDelete={handleConfirmDelete}
+        />
 
         <CommandPalette
           open={workspace.paletteOpen}
