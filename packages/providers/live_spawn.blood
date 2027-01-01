@@ -16,7 +16,7 @@ pub fn scrubbed_env_for_child(entries: Vec<(str, str)>) -> std.Vec<str> {
     for (k, v) in entries {
         let key = k.trim()
         if (key.is_empty() || key.contains("=") || key.contains("\0")) { continue }
-        if (is_stripped_parent_env(key.clone())) { continue }
+        if (is_stripped_parent_env(key)) { continue }
         if (v.contains("\0")) { continue }
         if (key == "PATH") { has_path = true }
         out.push("${key}=${v}")

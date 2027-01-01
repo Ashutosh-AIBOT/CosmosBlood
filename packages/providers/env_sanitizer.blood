@@ -23,7 +23,7 @@ pub fn is_stripped_parent_env(key: str) -> bool {
 pub fn filter_child_env(entries: Vec<(str, str)>) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     for (k, v) in entries {
-        if (!is_stripped_parent_env(k.clone())) {
+        if (!is_stripped_parent_env(k)) {
             out.push((k.clone(), v.clone()))
         }
     }

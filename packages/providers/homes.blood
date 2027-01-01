@@ -28,7 +28,7 @@ pub fn build_isolated_home_dir(
     if (root.is_empty() || root.contains("..")) {
         fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
     }
-    if (!is_safe_account_segment(cli_slug.clone()) || !is_safe_account_segment(account_id.clone())) {
+    if (!is_safe_account_segment(cli_slug) || !is_safe_account_segment(account_id)) {
         fail cosmos.contracts.AppError.new(.Forbidden, "account_segment_invalid", "use_safe_account_id")
     }
     let clean_root = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }

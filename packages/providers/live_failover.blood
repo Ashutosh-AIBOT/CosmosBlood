@@ -31,7 +31,7 @@ pub fn select_next_failover_account(
             continue
         }
         attempts = attempts + 1u32
-        if (!account_is_usable(acct.clone())) {
+        if (!account_is_usable(acct)) {
             skipped_unusable = skipped_unusable + 1u32
             continue
         }
@@ -70,7 +70,7 @@ pub fn failover_after_failure(
     if (should_trip_breaker(failure.kind)) {
         breaker.trip(key, now_ms, cooldown_ms, failure.kind)
     }
-    select_next_failover_account(accounts, mode, pinned_id, current.id.clone(), breaker, now_ms)
+    select_next_failover_account(accounts, mode, pinned_id, current.id, breaker, now_ms)
 }
 
 fn should_trip_breaker(kind: FailureKind) -> bool {

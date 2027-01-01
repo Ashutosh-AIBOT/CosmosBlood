@@ -1,0 +1,100 @@
+namespace cosmos.providers
+
+/// Combined inventory entry for one CLI: detection + version probe result.
+@derive(Eq, Show, std.Json)
+pub struct CliInventoryEntry {
+    pub id: str
+    pub binary: str
+    pub min_version: str
+    pub installed: bool
+    pub resolved_path: Option<str>
+    pub version_status: VersionProbeStatus
+    pub installed_version: Option<str>
+    pub remediation: Option<str>
+}
+
+/// Build an inventory entry from a detected status and optional probe result.
+pub fn inventory_entry(
+    detected: DetectedCliStatus,
+    probe: Option<VersionProbeResult>,
+) -> CliInventoryEntry {
+    match probe {
+        .Some(p) => CliInventoryEntry {
+            id: detected.id.clone(),
+            binary: detected.binary.clone(),
+            min_version: detected.min_version.clone(),
+            installed: detected.installed,
+            resolved_path: detected.resolved_path.clone(),
+            version_status: p.status,
+            installed_version: p.installed_version.clone(),
+            remediation: p.remediation.clone(),
+        },
+        .None => CliInventoryEntry {
+            id: detected.id.clone(),
+            binary: detected.binary.clone(),
+            min_version: detected.min_version.clone(),
+            installed: detected.installed,
+            resolved_path: detected.resolved_path.clone(),
+            version_status: if (detected.installed) { .SpawnFailed } else { .SpawnFailed },
+            installed_version: .None,
+            remediation: .None,
+        },
+    }
+}
+
+/// Probe all 8 canonical CLIs against an explicit PATH value, including version.
+/// Returns entries in canonical CLI order.
+pub fn inventory_all_clis_in_path(
+    path_env: str,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+    max_output_bytes: u64,
+) -> Vec<CliInventoryEntry> needs { std.sys.Fs, std.sys.Process } {
+    let detected = detect_all_clis_in_path(path_env)
+    let out: Vec<CliInventoryEntry> = []
+    let i: u64 = 0u64
+    while (i < detected.len()) {
+        let d = detected[i].clone()
+        let probe: Option<VersionProbeResult> = if (d.installed) {
+            match d.resolved_path {
+                .Some(path) => {
+                    let r = probe_cli_version(
+                        cli_from_canonical_id(d.id.clone()) ?? .Kilo,
+                        path,
+                        env_entries.clone(),
+                        timeout_ns,
+                        max_output_bytes,
+                    )
+                    .Some(r)
+                },
+                .None => .None,
+            }
+        } else {
+            .None
+        };
+        let entry = inventory_entry(d, probe)
+        let _ = out.push(entry)
+        i = i + 1u64
+    }
+    out
+}
+
+/// Probe all 8 canonical CLIs against the live process PATH, including version.
+pub fn inventory_all_clis_live(
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+    max_output_bytes: u64,
+) -> Vec<CliInventoryEntry> needs { std.sys.Fs, std.sys.Env, std.sys.Process } {
+    let path_env = std.sys.Env.var("PATH") ?? ""
+    inventory_all_clis_in_path(path_env, env_entries, timeout_ns, max_output_bytes)
+}
+
+/// Returns the remediation string for an outdated CLI, or .None if installed/ok.
+pub fn inventory_remediation(entry: CliInventoryEntry) -> Option<str> {
+    entry.remediation.clone()
+}
+
+/// Returns true if the CLI is installed and meets its minimum version.
+pub fn inventory_is_healthy(entry: CliInventoryEntry) -> bool {
+    entry.installed && entry.version_status == .Ok
+}
