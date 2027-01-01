@@ -1,6 +1,6 @@
 namespace cosmos.skills_blood
 
-/// Skill definition — Haarness skill definition.
+/// Skill definition — CosmosRuntime skill definition.
 @derive(Eq, Show, std.Json)
 pub struct SkillDefinition {
     pub id: str
@@ -23,5 +23,5 @@ pub fn skill_definition() -> SkillDefinition {
 }
 
 pub fn skill_definition_description() -> str {
-    "Skill definition: Haarness skill definition."
+    "Skill definition: CosmosRuntime skill definition."
 }

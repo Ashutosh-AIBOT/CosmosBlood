@@ -64,7 +64,7 @@ test "register_envelope adds envelope and increments count" {
     let reg = shared_contracts_registry()
     let envelope = Envelope {
         id: "env-1".clone(),
-        source_repo: "cosmic-browser".clone(),
+        source_repo: "cosmos-shell".clone(),
         message_type: "request".clone(),
         payload: "{}".clone(),
         timestamp_ms: 1000u64,
@@ -73,7 +73,7 @@ test "register_envelope adds envelope and increments count" {
     let reg2 = register_envelope(reg, envelope)
     assert reg2.envelopes.len() == 1u64
     assert reg2.total_items == 1u64
-    assert reg2.envelopes[0].source_repo == "cosmic-browser"
+    assert reg2.envelopes[0].source_repo == "cosmos-shell"
 }
 
 test "register_error adds error and increments count" {
@@ -96,7 +96,7 @@ test "register_session adds session and increments count" {
     let session = Session {
         id: "sess-1".clone(),
         user_id: "user-1".clone(),
-        repo_source: "agentworks".clone(),
+        repo_source: "cosmos_agent".clone(),
         created_at_ms: 1000u64,
         expires_at_ms: 5000u64,
         is_active: true,

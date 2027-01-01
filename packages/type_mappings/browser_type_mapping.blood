@@ -1,6 +1,6 @@
 namespace cosmos.type_mappings
 
-/// Browser type mapping — Cosmic-Browser type mappings.
+/// Browser type mapping — CosmosShell type mappings.
 @derive(Eq, Show, std.Json)
 pub struct BrowserTypeMapping {
     pub id: str
@@ -21,5 +21,5 @@ pub fn browser_type_mapping() -> BrowserTypeMapping {
 }
 
 pub fn browser_type_mapping_description() -> str {
-    "Browser type mapping: Cosmic-Browser type mappings to unified types."
+    "Browser type mapping: CosmosShell type mappings to unified types."
 }

@@ -1,0 +1,25 @@
+namespace cosmos.type_mappings
+
+/// CosmosRuntime type mapping — cosmos_runtime type mappings.
+@derive(Eq, Show, std.Json)
+pub struct CosmosRuntimeTypeMapping {
+    pub id: str
+    pub cosmos_runtime_type: str
+    pub unified_type: str
+    pub crate: str
+    pub confidence: u64
+}
+
+pub fn cosmos_runtime_type_mapping() -> CosmosRuntimeTypeMapping {
+    CosmosRuntimeTypeMapping {
+        id: "".clone(),
+        cosmos_runtime_type: "".clone(),
+        unified_type: "".clone(),
+        crate: "".clone(),
+        confidence: 0u64,
+    }
+}
+
+pub fn cosmos_runtime_type_mapping_description() -> str {
+    "CosmosRuntime type mapping: cosmos_runtime type mappings to unified types."
+}

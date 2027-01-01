@@ -75,8 +75,8 @@ test "register_summary adds summary and increments count" {
 test "register_repo_result adds result and increments count" {
     let reg = final_audit_registry()
     let r = RepoAuditResult {
-        repo_name: "cosmic-browser".clone(),
-        repo_path: "/repos/cosmic-browser".clone(),
+        repo_name: "cosmos-shell".clone(),
+        repo_path: "/repos/cosmos-shell".clone(),
         total_modules: 20u64,
         audited_modules: 18u64,
         contract_score: 85u64,
@@ -89,7 +89,7 @@ test "register_repo_result adds result and increments count" {
     let reg2 = register_repo_result(reg, r)
     assert reg2.repo_results.len() == 1u64
     assert reg2.total_audits == 1u64
-    assert reg2.repo_results[0].repo_name == "cosmic-browser"
+    assert reg2.repo_results[0].repo_name == "cosmos-shell"
     assert reg2.repo_results[0].grade == "B"
 }
 
@@ -97,8 +97,8 @@ test "register_cross_repo_result adds result and increments count" {
     let reg = final_audit_registry()
     let r = CrossRepoAuditResult {
         id: "xra-1".clone(),
-        source_repo: "cosmic-browser".clone(),
-        target_repo: "agentworks".clone(),
+        source_repo: "cosmos-shell".clone(),
+        target_repo: "cosmos_agent".clone(),
         integration_score: 80u64,
         ffi_bindings_score: 75u64,
         type_mapping_score: 85u64,
@@ -109,7 +109,7 @@ test "register_cross_repo_result adds result and increments count" {
     let reg2 = register_cross_repo_result(reg, r)
     assert reg2.cross_repo_results.len() == 1u64
     assert reg2.total_audits == 1u64
-    assert reg2.cross_repo_results[0].source_repo == "cosmic-browser"
-    assert reg2.cross_repo_results[0].target_repo == "agentworks"
+    assert reg2.cross_repo_results[0].source_repo == "cosmos-shell"
+    assert reg2.cross_repo_results[0].target_repo == "cosmos_agent"
     assert reg2.cross_repo_results[0].combined_integration_score == 80u64
 }

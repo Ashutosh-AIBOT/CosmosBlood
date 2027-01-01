@@ -3,7 +3,7 @@ namespace cosmos.workspace
 /// Allowed read-only git subcommands for live workspace inspection.
 pub fn is_allowed_git_subcommand(cmd: str) -> bool {
     let c = cmd.trim().lower()
-    c == "status" || c == "diff" || c == "rev-parse"
+    c == "status" || c == "diff" || c == "rev-parse" || c == "branch"
 }
 
 fn has_parent_segment(path: str) -> bool {

@@ -2,7 +2,7 @@ namespace cosmos.agent_blood
 
 /// Agent workspace — Isolated workspace for an agent.
 @derive(Eq, Show, std.Json)
-pub struct AgentWorkspace {
+pub struct CosmosAgentpace {
     pub id: str
     pub agent_id: str
     pub name: str
@@ -10,8 +10,8 @@ pub struct AgentWorkspace {
     pub is_readonly: bool
 }
 
-pub fn agent_workspace() -> AgentWorkspace {
-    AgentWorkspace {
+pub fn agent_workspace() -> CosmosAgentpace {
+    CosmosAgentpace {
         id: "".clone(),
         agent_id: "".clone(),
         name: "default".clone(),

@@ -5,8 +5,8 @@ namespace cosmos.type_mappings
 pub struct TypeMappingsRegistry {
     pub mappings: Vec<TypeMapping>
     pub browser_mappings: Vec<BrowserTypeMapping>
-    pub agentworks_mappings: Vec<AgentworksTypeMapping>
-    pub haarness_mappings: Vec<HaarnessTypeMapping>
+    pub cosmos_agent_mappings: Vec<CosmosAgentTypeMapping>
+    pub cosmos_runtime_mappings: Vec<CosmosRuntimeTypeMapping>
     pub total_mappings: u64
 }
 
@@ -14,8 +14,8 @@ pub fn type_mappings_registry() -> TypeMappingsRegistry {
     TypeMappingsRegistry {
         mappings: [],
         browser_mappings: [],
-        agentworks_mappings: [],
-        haarness_mappings: [],
+        cosmos_agent_mappings: [],
+        cosmos_runtime_mappings: [],
         total_mappings: 0u64,
     }
 }
@@ -30,8 +30,8 @@ pub fn register_mapping(move reg: TypeMappingsRegistry, move mapping: TypeMappin
     TypeMappingsRegistry {
         mappings: mappings,
         browser_mappings: reg.browser_mappings,
-        agentworks_mappings: reg.agentworks_mappings,
-        haarness_mappings: reg.haarness_mappings,
+        cosmos_agent_mappings: reg.cosmos_agent_mappings,
+        cosmos_runtime_mappings: reg.cosmos_runtime_mappings,
         total_mappings: reg.total_mappings + 1u64,
     }
 }
@@ -42,32 +42,32 @@ pub fn register_browser_mapping(move reg: TypeMappingsRegistry, move mapping: Br
     TypeMappingsRegistry {
         mappings: reg.mappings,
         browser_mappings: mappings,
-        agentworks_mappings: reg.agentworks_mappings,
-        haarness_mappings: reg.haarness_mappings,
+        cosmos_agent_mappings: reg.cosmos_agent_mappings,
+        cosmos_runtime_mappings: reg.cosmos_runtime_mappings,
         total_mappings: reg.total_mappings + 1u64,
     }
 }
 
-pub fn register_agentworks_mapping(move reg: TypeMappingsRegistry, move mapping: AgentworksTypeMapping) -> TypeMappingsRegistry {
-    let mappings = reg.agentworks_mappings
+pub fn register_cosmos_agent_mapping(move reg: TypeMappingsRegistry, move mapping: CosmosAgentTypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.cosmos_agent_mappings
     mappings.push(mapping)
     TypeMappingsRegistry {
         mappings: reg.mappings,
         browser_mappings: reg.browser_mappings,
-        agentworks_mappings: mappings,
-        haarness_mappings: reg.haarness_mappings,
+        cosmos_agent_mappings: mappings,
+        cosmos_runtime_mappings: reg.cosmos_runtime_mappings,
         total_mappings: reg.total_mappings + 1u64,
     }
 }
 
-pub fn register_haarness_mapping(move reg: TypeMappingsRegistry, move mapping: HaarnessTypeMapping) -> TypeMappingsRegistry {
-    let mappings = reg.haarness_mappings
+pub fn register_cosmos_runtime_mapping(move reg: TypeMappingsRegistry, move mapping: CosmosRuntimeTypeMapping) -> TypeMappingsRegistry {
+    let mappings = reg.cosmos_runtime_mappings
     mappings.push(mapping)
     TypeMappingsRegistry {
         mappings: reg.mappings,
         browser_mappings: reg.browser_mappings,
-        agentworks_mappings: reg.agentworks_mappings,
-        haarness_mappings: mappings,
+        cosmos_agent_mappings: reg.cosmos_agent_mappings,
+        cosmos_runtime_mappings: mappings,
         total_mappings: reg.total_mappings + 1u64,
     }
 }

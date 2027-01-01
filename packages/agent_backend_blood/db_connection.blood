@@ -15,7 +15,7 @@ pub fn db_connection() -> DbConnection {
         driver: "postgres".clone(),
         host: "localhost".clone(),
         port: 5432u16,
-        database: "agentworks".clone(),
+        database: "cosmos_agent".clone(),
         pool_size: 10u64,
     }
 }

@@ -4,7 +4,7 @@ namespace cosmos.agent_blood
 @derive(Eq, Show, std.Json)
 pub struct AgentRegistry {
     pub profiles: Vec<AgentProfile>
-    pub workspaces: Vec<AgentWorkspace>
+    pub workspaces: Vec<CosmosAgentpace>
     pub tools: Vec<AgentTool>
     pub crews: Vec<AgentCrew>
     pub llm_providers: Vec<AgentLlmProvider>

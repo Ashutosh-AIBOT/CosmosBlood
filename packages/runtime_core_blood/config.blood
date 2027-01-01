@@ -1,6 +1,6 @@
-namespace cosmos.haarness_core_blood
+namespace cosmos.cosmos_runtime_core_blood
 
-/// Core config — Haarness core configuration.
+/// Core config — CosmosRuntime core configuration.
 @derive(Eq, Show, std.Json)
 pub struct CoreConfig {
     pub id: str
@@ -19,5 +19,5 @@ pub fn core_config() -> CoreConfig {
 }
 
 pub fn core_config_description() -> str {
-    "Core config: Haarness core configuration."
+    "Core config: CosmosRuntime core configuration."
 }

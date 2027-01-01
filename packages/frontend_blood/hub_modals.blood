@@ -1,6 +1,6 @@
 namespace cosmos.frontend_blood
 
-/// Hub modals — Xomni workspace hub modal components.
+/// Hub modals — Cosmos workspace hub modal components.
 @derive(Eq, Show, std.Json)
 pub struct HubModals {
     pub id: str
@@ -19,5 +19,5 @@ pub fn hub_modals() -> HubModals {
 }
 
 pub fn hub_modals_description() -> str {
-    "Hub modals: Xomni workspace hub modal components."
+    "Hub modals: Cosmos workspace hub modal components."
 }

@@ -15,7 +15,7 @@ test "db_connection has correct defaults" {
     assert c.driver == "postgres"
     assert c.host == "localhost"
     assert c.port == 5432u16
-    assert c.database == "agentworks"
+    assert c.database == "cosmos_agent"
     assert c.pool_size == 10u64
     assert db_connection_description() == "DB connection: Database connection configuration."
 }

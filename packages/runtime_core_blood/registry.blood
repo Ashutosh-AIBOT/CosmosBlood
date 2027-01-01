@@ -1,4 +1,4 @@
-namespace cosmos.haarness_core_blood
+namespace cosmos.cosmos_runtime_core_blood
 
 /// Core registry — Combined modules, configs, and events.
 @derive(Eq, Show, std.Json)

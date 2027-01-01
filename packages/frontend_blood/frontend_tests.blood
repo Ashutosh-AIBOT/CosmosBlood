@@ -61,7 +61,7 @@ test "hub_modals has correct defaults" {
     assert h.modal_type == "none"
     assert h.is_open == false
     assert h.data == .None
-    assert hub_modals_description() == "Hub modals: Xomni workspace hub modal components."
+    assert hub_modals_description() == "Hub modals: Cosmos workspace hub modal components."
 }
 
 test "frontend_registry has correct defaults" {

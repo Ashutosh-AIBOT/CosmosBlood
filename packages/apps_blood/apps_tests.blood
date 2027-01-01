@@ -8,7 +8,7 @@ test "app_definition has correct defaults" {
     assert a.app_type == "desktop"
     assert a.is_installed == false
     assert a.launch_command == ""
-    assert app_definition_description() == "App definition: Haarness app definition."
+    assert app_definition_description() == "App definition: CosmosRuntime app definition."
 }
 
 test "app_instance has correct defaults" {

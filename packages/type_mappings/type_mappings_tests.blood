@@ -19,35 +19,35 @@ test "browser_type_mapping has correct defaults" {
     assert m.unified_type == ""
     assert m.layer == 0u8
     assert m.confidence == 0u64
-    assert browser_type_mapping_description() == "Browser type mapping: Cosmic-Browser type mappings to unified types."
+    assert browser_type_mapping_description() == "Browser type mapping: CosmosShell type mappings to unified types."
 }
 
-test "agentworks_type_mapping has correct defaults" {
-    let m = agentworks_type_mapping()
+test "cosmos_agent_type_mapping has correct defaults" {
+    let m = cosmos_agent_type_mapping()
     assert m.id == ""
-    assert m.agentworks_type == ""
+    assert m.cosmos_agent_type == ""
     assert m.unified_type == ""
     assert m.component == ""
     assert m.confidence == 0u64
-    assert agentworks_type_mapping_description() == "Agentworks type mapping: agentworks type mappings to unified types."
+    assert cosmos_agent_type_mapping_description() == "CosmosAgent type mapping: cosmos_agent type mappings to unified types."
 }
 
-test "haarness_type_mapping has correct defaults" {
-    let m = haarness_type_mapping()
+test "cosmos_runtime_type_mapping has correct defaults" {
+    let m = cosmos_runtime_type_mapping()
     assert m.id == ""
-    assert m.haarness_type == ""
+    assert m.cosmos_runtime_type == ""
     assert m.unified_type == ""
     assert m.crate == ""
     assert m.confidence == 0u64
-    assert haarness_type_mapping_description() == "Haarness type mapping: haarness type mappings to unified types."
+    assert cosmos_runtime_type_mapping_description() == "CosmosRuntime type mapping: cosmos_runtime type mappings to unified types."
 }
 
 test "type_mappings_registry has correct defaults" {
     let reg = type_mappings_registry()
     assert reg.mappings.len() == 0u64
     assert reg.browser_mappings.len() == 0u64
-    assert reg.agentworks_mappings.len() == 0u64
-    assert reg.haarness_mappings.len() == 0u64
+    assert reg.cosmos_agent_mappings.len() == 0u64
+    assert reg.cosmos_runtime_mappings.len() == 0u64
     assert reg.total_mappings == 0u64
     assert type_mappings_registry_description() == "Type mappings registry: Combined type mappings from all repos."
 }
@@ -58,8 +58,8 @@ test "register_mapping adds mapping and increments count" {
         id: "map-1".clone(),
         source_type: "ServerRoute".clone(),
         target_type: "RouteHandler".clone(),
-        source_repo: "cosmic-browser".clone(),
-        target_repo: "agentworks".clone(),
+        source_repo: "cosmos-shell".clone(),
+        target_repo: "cosmos_agent".clone(),
         mapping_strategy: "direct".clone(),
         is_bidirectional: false,
     }
@@ -67,7 +67,7 @@ test "register_mapping adds mapping and increments count" {
     assert reg2.mappings.len() == 1u64
     assert reg2.total_mappings == 1u64
     assert reg2.mappings[0].source_type == "ServerRoute"
-    assert reg2.mappings[0].source_repo == "cosmic-browser"
+    assert reg2.mappings[0].source_repo == "cosmos-shell"
 }
 
 test "register_browser_mapping adds mapping and increments count" {
@@ -86,34 +86,34 @@ test "register_browser_mapping adds mapping and increments count" {
     assert reg2.browser_mappings[0].confidence == 95u64
 }
 
-test "register_agentworks_mapping adds mapping and increments count" {
+test "register_cosmos_agent_mapping adds mapping and increments count" {
     let reg = type_mappings_registry()
-    let mapping = AgentworksTypeMapping {
+    let mapping = CosmosAgentTypeMapping {
         id: "at-1".clone(),
-        agentworks_type: "AgentProfile".clone(),
+        cosmos_agent_type: "AgentProfile".clone(),
         unified_type: "IdentityEntity".clone(),
         component: "agent_go".clone(),
         confidence: 90u64,
     }
-    let reg2 = register_agentworks_mapping(reg, mapping)
-    assert reg2.agentworks_mappings.len() == 1u64
+    let reg2 = register_cosmos_agent_mapping(reg, mapping)
+    assert reg2.cosmos_agent_mappings.len() == 1u64
     assert reg2.total_mappings == 1u64
-    assert reg2.agentworks_mappings[0].component == "agent_go"
-    assert reg2.agentworks_mappings[0].confidence == 90u64
+    assert reg2.cosmos_agent_mappings[0].component == "agent_go"
+    assert reg2.cosmos_agent_mappings[0].confidence == 90u64
 }
 
-test "register_haarness_mapping adds mapping and increments count" {
+test "register_cosmos_runtime_mapping adds mapping and increments count" {
     let reg = type_mappings_registry()
-    let mapping = HaarnessTypeMapping {
+    let mapping = CosmosRuntimeTypeMapping {
         id: "ht-1".clone(),
-        haarness_type: "CoreModule".clone(),
+        cosmos_runtime_type: "CoreModule".clone(),
         unified_type: "CoreEntity".clone(),
-        crate: "haarness-core".clone(),
+        crate: "cosmos_runtime-core".clone(),
         confidence: 85u64,
     }
-    let reg2 = register_haarness_mapping(reg, mapping)
-    assert reg2.haarness_mappings.len() == 1u64
+    let reg2 = register_cosmos_runtime_mapping(reg, mapping)
+    assert reg2.cosmos_runtime_mappings.len() == 1u64
     assert reg2.total_mappings == 1u64
-    assert reg2.haarness_mappings[0].crate == "haarness-core"
-    assert reg2.haarness_mappings[0].confidence == 85u64
+    assert reg2.cosmos_runtime_mappings[0].crate == "cosmos_runtime-core"
+    assert reg2.cosmos_runtime_mappings[0].confidence == 85u64
 }

@@ -1,6 +1,6 @@
-namespace cosmos.haarness_core_blood
+namespace cosmos.cosmos_runtime_core_blood
 
-/// Core module — Core haarness module definition.
+/// Core module — Core cosmos_runtime module definition.
 @derive(Eq, Show, std.Json)
 pub struct CoreModule {
     pub id: str
@@ -12,8 +12,8 @@ pub struct CoreModule {
 
 pub fn core_module() -> CoreModule {
     CoreModule {
-        id: "haarness-core".clone(),
-        name: "Haarness Core".clone(),
+        id: "cosmos_runtime-core".clone(),
+        name: "CosmosRuntime Core".clone(),
         version: "0.2.0".clone(),
         is_enabled: true,
         dependencies: ["cosmos.contracts".clone()],
@@ -21,5 +21,5 @@ pub fn core_module() -> CoreModule {
 }
 
 pub fn core_module_description() -> str {
-    "Core module: Core haarness module definition."
+    "Core module: Core cosmos_runtime module definition."
 }

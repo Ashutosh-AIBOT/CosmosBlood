@@ -8,7 +8,7 @@ test "skill_definition has correct defaults" {
     assert s.category == "general"
     assert s.is_active == false
     assert s.capabilities.len() == 0u64
-    assert skill_definition_description() == "Skill definition: Haarness skill definition."
+    assert skill_definition_description() == "Skill definition: CosmosRuntime skill definition."
 }
 
 test "skill_execution has correct defaults" {

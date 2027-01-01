@@ -1,6 +1,6 @@
 namespace cosmos.apps_blood
 
-/// App definition — Haarness app definition.
+/// App definition — CosmosRuntime app definition.
 @derive(Eq, Show, std.Json)
 pub struct AppDefinition {
     pub id: str
@@ -23,5 +23,5 @@ pub fn app_definition() -> AppDefinition {
 }
 
 pub fn app_definition_description() -> str {
-    "App definition: Haarness app definition."
+    "App definition: CosmosRuntime app definition."
 }

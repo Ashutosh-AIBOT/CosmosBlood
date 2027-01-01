@@ -71,7 +71,7 @@ test "register_lib adds lib and increments count" {
         id: "lib-1".clone(),
         lib_name: "libcosmos.so".clone(),
         lib_path: "/usr/lib/libcosmos.so".clone(),
-        repo_source: "agentworks".clone(),
+        repo_source: "cosmos_agent".clone(),
         is_loaded: true,
         load_error: .None,
     }
@@ -79,7 +79,7 @@ test "register_lib adds lib and increments count" {
     assert reg2.libs.len() == 1u64
     assert reg2.total_bindings == 1u64
     assert reg2.libs[0].lib_name == "libcosmos.so"
-    assert reg2.libs[0].repo_source == "agentworks"
+    assert reg2.libs[0].repo_source == "cosmos_agent"
 }
 
 test "register_symbol adds symbol and increments count" {
@@ -120,8 +120,8 @@ test "register_cross_repo_call adds call and increments count" {
     let reg = ffi_registry()
     let call = CrossRepoCall {
         id: "xcall-1".clone(),
-        source_repo: "cosmic-browser".clone(),
-        target_repo: "agentworks".clone(),
+        source_repo: "cosmos-shell".clone(),
+        target_repo: "cosmos_agent".clone(),
         target_symbol: "cosmos_process".clone(),
         args_json: "{\"input\":42}".clone(),
         result_json: .Some("{\"output\":84}".clone()),
@@ -132,6 +132,6 @@ test "register_cross_repo_call adds call and increments count" {
     let reg2 = register_cross_repo_call(reg, call)
     assert reg2.cross_repo_calls.len() == 1u64
     assert reg2.total_bindings == 1u64
-    assert reg2.cross_repo_calls[0].source_repo == "cosmic-browser"
-    assert reg2.cross_repo_calls[0].target_repo == "agentworks"
+    assert reg2.cross_repo_calls[0].source_repo == "cosmos-shell"
+    assert reg2.cross_repo_calls[0].target_repo == "cosmos_agent"
 }

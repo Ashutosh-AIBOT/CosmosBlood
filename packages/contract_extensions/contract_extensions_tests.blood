@@ -46,7 +46,7 @@ test "register_extension adds extension and increments count" {
         id: "ext-1".clone(),
         base_contract: "ServerRoute".clone(),
         extension_name: "browser_route_extension".clone(),
-        source_repo: "cosmic-browser".clone(),
+        source_repo: "cosmos-shell".clone(),
         extension_data: "{\"extra_field\":\"value\"}".clone(),
         is_active: true,
     }
@@ -54,7 +54,7 @@ test "register_extension adds extension and increments count" {
     assert reg2.extensions.len() == 1u64
     assert reg2.total_extensions == 1u64
     assert reg2.extensions[0].extension_name == "browser_route_extension"
-    assert reg2.extensions[0].source_repo == "cosmic-browser"
+    assert reg2.extensions[0].source_repo == "cosmos-shell"
 }
 
 test "register_extension_point adds point and increments count" {

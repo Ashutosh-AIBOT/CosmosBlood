@@ -1,0 +1,25 @@
+namespace cosmos.type_mappings
+
+/// CosmosAgent type mapping — cosmos_agent type mappings.
+@derive(Eq, Show, std.Json)
+pub struct CosmosAgentTypeMapping {
+    pub id: str
+    pub cosmos_agent_type: str
+    pub unified_type: str
+    pub component: str
+    pub confidence: u64
+}
+
+pub fn cosmos_agent_type_mapping() -> CosmosAgentTypeMapping {
+    CosmosAgentTypeMapping {
+        id: "".clone(),
+        cosmos_agent_type: "".clone(),
+        unified_type: "".clone(),
+        component: "".clone(),
+        confidence: 0u64,
+    }
+}
+
+pub fn cosmos_agent_type_mapping_description() -> str {
+    "CosmosAgent type mapping: cosmos_agent type mappings to unified types."
+}

@@ -1,5 +1,5 @@
 Package {
-    name: "cosmos.haarness_core_blood"
+    name: "cosmos.cosmos_runtime_core_blood"
     version: "0.2.0"
     src: "."
     caps: [.Fs, .Env, .Clock, .Random]
