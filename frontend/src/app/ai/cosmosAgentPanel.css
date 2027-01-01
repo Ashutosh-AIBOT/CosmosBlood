@@ -13,7 +13,7 @@
   :where(.cosmos-aw-thread-list), :where(.cosmos-aw-context-body), :where(.cosmos-aw-cli-list) { display: flex; flex-direction: column; gap: 6px; }
   :where(.cosmos-aw-thread) { width: 100%; padding: 7px 10px; border-radius: var(--r-md, 8px); border: 0; background: transparent; color: var(--muted); text-align: left; cursor: pointer; }
   :where(.cosmos-aw-thread.is-active), :where(.cosmos-aw-thread:hover) { background: var(--selected); color: var(--text); }
-  :where(.cosmos-aw-center) { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 12px 20px; gap: 12px; }
+  :where(.cosmos-aw-center) { flex: 1; min-width: 0; display: flex; flex-direction: column; padding: 10px 20px 14px; gap: 10px; }
   :where(.cosmos-aw-head) { display: flex; align-items: center; justify-content: space-between; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
   :where(.cosmos-aw-scope-pill) { padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font-size: calc(var(--ui-scale, 1) * 12px); font-weight: 600; }
   :where(.cosmos-aw-stream) { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }

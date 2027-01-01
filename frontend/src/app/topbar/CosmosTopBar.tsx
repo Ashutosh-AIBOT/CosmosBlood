@@ -1,5 +1,4 @@
 import React, { useState, type ReactNode } from 'react';
-import { ScopeSwitcher } from './ScopeSwitcher.tsx';
 import { WorkspaceViewPopover } from './WorkspaceViewPopover.tsx';
 import { type Level, type ScopeTarget } from '../../shared/contracts/accessScope.ts';
 
@@ -39,15 +38,10 @@ const USER_ORBS: readonly { level: Level; key: string; icon: string; title: stri
 export function CosmosTopBar({
   mode,
   setMode,
-  dark,
-  setDark,
   activeScope,
   creatorUnlocked = false,
   onScopeSelect,
-  apiStatus = 'offline',
-  onOpenPalette,
   onSignOut,
-  children,
 }: CosmosTopBarProps): React.JSX.Element {
   const [modeOpen, setModeOpen] = useState(false);
   const [pinned, setPinned] = useState(false);
@@ -117,45 +111,6 @@ export function CosmosTopBar({
             );
           })}
         </div>
-      </div>
-
-      <div className="cosmos-nav">
-        <ScopeSwitcher
-          active={activeScope}
-          onScopeSelect={(key) => {
-            setMode('workspace');
-            onScopeSelect(key);
-          }}
-          creatorUnlocked={creatorUnlocked}
-        />
-        <span className="cosmos-badge">API: {apiStatus}</span>
-        <button
-          type="button"
-          className="cosmos-nav-btn"
-          onClick={onOpenPalette}
-          title="Command palette (Ctrl+K)"
-          data-testid="topbar-palette"
-        >
-          ⌘K
-        </button>
-        <button
-          type="button"
-          className="cosmos-nav-btn"
-          onClick={() => setDark((d) => !d)}
-          data-testid="topbar-theme"
-          title={dark ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {dark ? '☀' : '☾'}
-        </button>
-        <button
-          type="button"
-          className="cosmos-nav-btn"
-          onClick={onSignOut}
-          data-testid="topbar-signout"
-        >
-          Sign out
-        </button>
-        {children && <span className="cosmos-topbar-children">{children}</span>}
       </div>
     </header>
   );

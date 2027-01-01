@@ -204,7 +204,7 @@ export function CosmosAgentPanel({
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void handleSend(); } }}
             placeholder="Describe a task for Cosmos Agent…"
-            rows={3}
+            rows={2}
           />
           <div className="cosmos-aw-actions">
             <span className="cosmos-aw-muted">MCP: {mcpMode} ({mcp?.pending_approvals ?? 0} pending)</span>
