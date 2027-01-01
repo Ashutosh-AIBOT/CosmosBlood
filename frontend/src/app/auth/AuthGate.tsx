@@ -1,10 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { safeRelativeAppPath } from './safeNextPath.ts';
-import {
-  validateOwnerRegistration,
-  type AuthController,
-  type AuthSessionSnapshot,
-} from './useAuthStore.ts';
+import { validateOwnerRegistration, type AuthController, type AuthSessionSnapshot } from './useAuthStore.ts';
 import './authGate.css';
 
 export interface AuthGateProps {
@@ -13,6 +9,30 @@ export interface AuthGateProps {
   onAuthenticated?: (safeNext: string) => void;
   children: React.ReactNode;
 }
+
+const OAUTH_ERROR_MAP: Record<string, string> = {
+  invalid_credentials: 'Invalid email/username or password.',
+  check_email_or_password: 'Invalid email/username or password.',
+  email_already_registered: 'An account with this email already exists.',
+  registration_closed: 'Registration is closed. Ask an owner for an invite.',
+  invite_required: 'Registration is closed. Ask an owner for an invite.',
+  email_or_identifier_required: 'Please enter your username or email and password.',
+  email_and_password_required: 'Please enter a valid email address and password.',
+  validation_failed: 'Please check your input and try again.',
+  internal: 'Unexpected error. Please try again.',
+  InternalError: 'Unexpected error. Please try again.',
+};
+
+const humanErrorMessage = (code: string | null, message: string | null): string => {
+  if (message && !OAUTH_ERROR_MAP[message ?? '']) return message;
+  if (code && OAUTH_ERROR_MAP[code]) return OAUTH_ERROR_MAP[code];
+  return message ?? 'Authentication failed. Please try again.';
+};
+
+const goToOAuth = (provider: string) => {
+  const base = typeof window !== 'undefined' ? window.location.origin : '';
+  window.location.href = `${base}/api/v1/auth/oauth/start/${provider}`;
+};
 
 /**
  * Single global authentication boundary across Desktop, Web, and Server modes.
@@ -27,6 +47,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteToken, setInviteToken] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [oauthConfig, setOauthConfig] = useState<{ configured: boolean; providers: Record<string, boolean> } | null>(null);
 
   useEffect(() => {
     const unsub = controller.subscribe(setSnap);
@@ -35,25 +56,35 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   }, [controller]);
 
   useEffect(() => {
+    void (async () => {
+      try {
+        const base = typeof window !== 'undefined' ? window.location.origin : '';
+        const res = await fetch(`${base}/api/v1/auth/oauth/config`, {
+          method: 'GET', credentials: 'same-origin', headers: { Accept: 'application/json' },
+        });
+        if (res.ok) setOauthConfig(await res.json());
+      } catch {
+        setOauthConfig({ configured: false, providers: {} });
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
     if (snap.status === 'uninitialized' || (snap.status === 'unauthenticated' && snap.registrationOpen)) {
       // Offer register when backend is uninitialized or registration is open.
       if (snap.status === 'uninitialized') setMode('register');
     }
   }, [snap.status, snap.registrationOpen]);
-
   useEffect(() => {
     if (snap.retryAfterSeconds === null) return;
     const id = window.setInterval(() => controller.stepCountdown(), 1000);
     return () => window.clearInterval(id);
   }, [snap.retryAfterSeconds, controller]);
-
   if (snap.status === 'authenticated') return <>{children}</>;
-
   const isLocked = snap.retryAfterSeconds !== null && snap.retryAfterSeconds > 0;
   const disabled = snap.busy || isLocked || snap.status === 'loading';
   const canRegister = snap.status === 'uninitialized' || snap.registrationOpen || mode === 'register';
   const showRegister = snap.status === 'uninitialized' || mode === 'register';
-
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (disabled) return;
@@ -88,7 +119,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
     }
   };
 
-  const bannerMessage = localError ?? snap.error?.message ?? null;
+  const bannerMessage = localError ?? humanErrorMessage(snap.error?.code ?? null, snap.error?.message ?? null) ?? null;
   const bannerCode = snap.error?.code ?? null;
 
   return (
@@ -229,6 +260,34 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
                   ? 'Create account'
                   : 'Sign in'}
           </button>
+
+          {oauthConfig && oauthConfig.configured && (
+            <div className="cosmos-auth-oauth-divider">
+              <span>Or continue with</span>
+            </div>
+          )}
+          {oauthConfig?.providers.google && (
+            <button type="button" className="cosmos-auth-oauth-btn" data-testid="auth-oauth-google"
+              onClick={() => goToOAuth('google')}>
+              Continue with Google
+            </button>
+          )}
+          {oauthConfig?.providers.github && (
+            <button type="button" className="cosmos-auth-oauth-btn" data-testid="auth-oauth-github"
+              onClick={() => goToOAuth('github')}>
+              Continue with GitHub
+            </button>
+          )}
+          {!oauthConfig?.configured && oauthConfig !== null && (
+            <button
+              type="button"
+              className="cosmos-auth-oauth-btn cosmos-auth-oauth-btn-disabled"
+              disabled
+              title="Set COSMOS_OAUTH_GOOGLE_CLIENT_ID or COSMOS_OAUTH_GITHUB_CLIENT_ID to enable"
+            >
+              Continue with Google (not configured)
+            </button>
+          )}
 
           {snap.status !== 'uninitialized' && !showRegister && !snap.registrationOpen && !canRegister && (
             <p className="cosmos-auth-subtitle">Registration is closed. Ask an owner for an invite.</p>

@@ -2,7 +2,9 @@ namespace cosmos.repo.sqlite
 
 extern service SqliteAuthNative {
     fn user_insert(handle: u64, id: [u8], tenant: [u8], email: [u8], name: [u8], role: [u8], hash: [u8], created_at_ms: i64) -> i32 = "cosmos_sqlite_user_insert"
+    fn user_set_username(handle: u64, id: [u8], username: [u8]) -> i32 = "cosmos_sqlite_user_set_username"
     fn user_get_by_email(handle: u64, email: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_user_get_by_email"
+    fn user_get_by_username(handle: u64, username: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_user_get_by_username"
     fn user_get_by_id(handle: u64, tenant: [u8], id: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_user_get_by_id"
     fn user_count(handle: u64) -> i64 = "cosmos_sqlite_user_count"
     fn session_insert(handle: u64, id: [u8], tenant: [u8], user: [u8], hash: [u8], expires_at_ms: i64, world_epoch: i64) -> i32 = "cosmos_sqlite_session_insert"

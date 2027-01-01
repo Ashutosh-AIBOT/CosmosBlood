@@ -1,7 +1,7 @@
 namespace cosmos.server
 
 fn seed_user(db: cosmos.repo.sqlite.LiveSqliteDb, email: str, password: str) -> ()
-    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
     let reg = handle_register(db, "{\"email\":\"${json_escape(email)}\",\"password\":\"${json_escape(password)}\",\"display_name\":\"Owner\"}", false)
     assert reg.status == 201u16

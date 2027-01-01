@@ -223,6 +223,20 @@ CREATE TABLE IF NOT EXISTS turns (
 );
 """,
         },
+        Migration {
+            version: 6u32,
+            name: "V006_username_column.sql",
+            sql: """
+ALTER TABLE users ADD COLUMN username TEXT;
+""",
+        },
+        Migration {
+            version: 7u32,
+            name: "V007_username_unique_index.sql",
+            sql: """
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users (lower(username));
+""",
+        },
     ]
 }
 

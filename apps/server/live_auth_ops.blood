@@ -5,10 +5,11 @@ pub fn handle_register(
     body: str,
     secure_cookie: bool,
 ) -> AuthResult
-    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Random, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
     let email = parse_json_string_field(body, "email") ?? ""
     let identifier = parse_json_string_field(body, "identifier") ?? ""
+    let username = parse_json_string_field(body, "username") ?? identifier
     let reg_email = if (!email.trim().is_empty()) { email.trim() } else { identifier.trim() }
     let password = parse_json_string_field(body, "password") ?? ""
     let name = parse_json_string_field(body, "display_name") ?? "Owner"
@@ -33,8 +34,10 @@ pub fn handle_register(
     if (existing is .Some(_)) {
         return AuthResult { status: 409u16, body: json_error("conflict", "email_already_registered"), cookie: .None }
     }
+    let open_reg = std.sys.Env.var("COSMOS_OPEN_REGISTRATION") ?? "false"
+    let open_registration = open_reg.trim().lower() == "true"
     let role = try {
-        cosmos.security.authorize_registration(cosmos.security.RegistrationContext { existing_user_count: if (count < 0i64) { 0u64 } else { count.to_u64() }, open_registration: false, valid_invite: false })?
+        cosmos.security.authorize_registration(cosmos.security.RegistrationContext { existing_user_count: if (count < 0i64) { 0u64 } else { count.to_u64() }, open_registration, valid_invite: false })?
     } catch {
         cosmos.contracts.AppError { .. } => { return AuthResult { status: 403u16, body: json_error("invite_required", "registration_closed"), cookie: .None } }
     }
@@ -52,6 +55,7 @@ pub fn handle_register(
         | cosmos.repo.RepoError.Driver { .. } => false
     }
     if (!inserted) { return AuthResult { status: 500u16, body: json_error("db_error", "user_insert_failed"), cookie: .None } }
+    let _ = try { cosmos.repo.sqlite.set_username(db, uid.clone(), username.clone())? } catch { _ => () };
     let raw_token = try { random_hex_16()? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
     let token_hash = try { cosmos.security.sha256_hex_live(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
     let csrf = try { csrf_token_for_raw(raw_token.clone())? } catch { cosmos.contracts.AppError { message, .. } => { return AuthResult { status: 500u16, body: json_error("internal", message), cookie: .None } } }
