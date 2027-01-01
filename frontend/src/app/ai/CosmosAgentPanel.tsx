@@ -59,11 +59,12 @@ export function CosmosAgentPanel({
   const {
     threads,
     activeThreadId,
-    messages: messagesForThread,
+    messagesByThread,
     selectedCli,
     effort,
     routingMode,
     mcpMode,
+    setThreads,
     setSelectedCli,
     setEffort,
     setRoutingMode,
@@ -100,7 +101,7 @@ export function CosmosAgentPanel({
     [threads, search],
   );
 
-  const messages = messagesForThread(activeThreadId);
+  const messages = activeThreadId ? (messagesByThread[activeThreadId] ?? []) : [];
 
   useEffect(() => {
     abortRef.current?.abort();
@@ -109,14 +110,14 @@ export function CosmosAgentPanel({
     abortRef.current = controller;
     void fetchScopedThreads(cardId, scopeLevel, controller.signal)
       .then((fetchedThreads) => {
-        store.setThreads(fetchedThreads);
-        if (fetchedThreads.length > 0 && !activeThreadId) {
+        if (fetchedThreads.length > 0) {
+          setThreads(fetchedThreads);
           setActiveThread(fetchedThreads[0].id);
         }
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [cardId, scopeLevel, worldEpoch, store, activeThreadId]);
+  }, [cardId, scopeLevel, worldEpoch, setThreads, setActiveThread]);
 
   const handleNewThread = useCallback(() => {
     abortRef.current?.abort();
