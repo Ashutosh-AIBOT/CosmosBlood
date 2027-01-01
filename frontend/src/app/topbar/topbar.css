@@ -1,11 +1,14 @@
 @layer components {
   :where(.cosmos-topbar) {
-    height: var(--control, 32px);
+    min-height: 48px;
+    height: 48px;
+    flex-shrink: 0;
+    overflow: hidden;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 12px;
-    padding: 0 16px;
+    gap: 8px;
+    padding: 0 12px;
     border-bottom: 1px solid var(--line);
     background: var(--surface);
     color: var(--text);
@@ -14,8 +17,32 @@
 
   :where(.cosmos-nav) {
     display: flex;
-    gap: 8px;
+    flex-wrap: nowrap;
+    white-space: nowrap;
     align-items: center;
+    gap: 4px;
+  }
+
+  :where(.cosmos-nav-btn) {
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    padding: 6px 12px;
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    transition: background var(--fast, 110ms) var(--ease, ease), color var(--fast, 110ms) var(--ease, ease);
+  }
+
+  :where(.cosmos-nav-btn[aria-current='page']) {
+    background: var(--selected);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-nav-btn:hover:not(:disabled)) {
+    background: var(--hover);
+    color: var(--text);
   }
 
   :where(.cosmos-nav-btn) {

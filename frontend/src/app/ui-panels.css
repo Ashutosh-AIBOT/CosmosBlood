@@ -6,39 +6,6 @@
     background: var(--page);
     color: var(--text);
   }
-  :where(.cosmos-topbar) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 18px;
-    background: var(--sidebar);
-    border-bottom: 1px solid var(--line);
-  }
-  :where(.cosmos-nav) {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  :where(.cosmos-nav-btn) {
-    padding: 6px 12px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-  }
-  :where(.cosmos-nav-btn[aria-current='page']) {
-    background: var(--selected);
-    border-color: var(--line);
-    color: var(--text);
-  }
-  :where(.cosmos-nav-btn:hover) {
-    background: var(--hover);
-    color: var(--text);
-  }
   :where(.cosmos-badge) {
     padding: 4px 10px;
     border-radius: 999px;

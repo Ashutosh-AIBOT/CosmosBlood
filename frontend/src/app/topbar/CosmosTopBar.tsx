@@ -77,7 +77,7 @@ export function CosmosTopBar({
           title="Command palette (Ctrl+K)"
           data-testid="topbar-palette"
         >
-          Command palette
+          Palette
         </button>
         <button
           type="button"
