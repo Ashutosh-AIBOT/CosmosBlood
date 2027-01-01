@@ -1,0 +1,175 @@
+namespace cosmos.server
+
+test "workspace git route returns 401 without session" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-ws-401-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let req = HttpRequest { method: "GET", raw_target: "/api/v1/workspace/git", path: "/api/v1/workspace/git", query: "", headers: [], body: "" }
+                        let reply = dispatch_live(req, db, true, false)
+                        match (reply) {
+                            .Some(r) => assert r.status == 401u16,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "origin guard rejects untrusted origin on workspace POST" {
+    let trusted: Vec<str> = ["https://cosmos.example.com"]
+    let bad = req("POST", "/api/v1/workspace/search", [
+        HttpHeader { name: "origin", value: "https://evil.example" },
+    ], "{\"pattern\":\"test\"}")
+    let denied = guard_live_origin(bad, trusted.clone())
+    assert denied is .Some(_)
+    let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+    assert r.status == 403u16
+    assert r.body.contains("untrusted_origin")
+}
+
+test "csrf guard rejects missing header on workspace POST" {
+    provide { cosmos.security.CryptoNative } {
+        let raw = "session-token-1"
+        let missing = req("POST", "/api/v1/workspace/search", [
+            HttpHeader { name: "origin", value: "https://cosmos.example.com" },
+            HttpHeader { name: "cookie", value: "cosmos_session=session-token-1" },
+        ], "{\"pattern\":\"test\"}")
+        let denied = guard_csrf_for_raw(missing, raw.clone())
+        assert denied is .Some(_)
+        let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert r.status == 403u16
+        assert r.body.contains("csrf_token_required")
+    }
+}
+
+test "workspace write read search round-trip in TempDir" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ws-rt-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let _ = cosmos.workspace.write_workspace_file(root, "note.txt", "hello safe world")?
+        let content = cosmos.workspace.read_workspace_file(root, "note.txt", 65536u64)?
+        assert content == "hello safe world"
+
+        let result = cosmos.workspace.run_guarded_rg(root, "hello", .None, .None)?
+        assert result.matches.len() >= 1u64
+        assert result.matches[0].path.contains("note.txt")
+    }
+}
+
+test "workspace write blocks .git/config auth.key .env and traversal" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ws-block-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let blocked = [".git/config", "auth.key", ".env", "../escape.txt"]
+        for i in 0..blocked.len() {
+            let rel = blocked[i]
+            let denied = match (try { cosmos.workspace.write_workspace_file(root, rel, "evil")? }) {
+                .Ok(_) => false
+                .Err(e) => e.code == .Forbidden,
+            }
+            assert denied
+        }
+    }
+}
+
+test "workspace search blocks traversal subpath" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ws-search-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+
+        let denied = match (try { cosmos.workspace.run_guarded_rg(root, "test", .Some("../escape"), .None)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden,
+        }
+        assert denied
+    }
+}
+
+test "workspace git route works in real git init TempDir" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-ws-git-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let base = std.sys.command("/usr/bin/git")
+
+        let _init = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "init"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _c1 = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "config", "user.email", "test@test"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _c2 = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "config", "user.name", "Test"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let f1 = std.path.join(root, "readme.txt")
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("initial\n"))?
+
+        let _add = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "add", "readme.txt"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _commit = std.sys.Process.run(std.sys.Command {
+            program: "/usr/bin/git",
+            args: ["-C", root.clone(), "commit", "-m", "init"],
+            cwd: root.clone(),
+            env: .Some(["PATH=/usr/bin:/bin"]),
+            stdout: base.stdout.clone(),
+            stderr: base.stderr.clone(),
+            timeout_ns: 10000000000u64,
+            raw_win_args: .None,
+        })?
+
+        let _ = std.sys.Fs.write(f1, std.bytes.of_str("modified\n"))?
+
+        let branch = cosmos.workspace.git_current_branch(root)?
+        assert branch.len() > 0u64
+
+        let diff_stat = cosmos.workspace.git_diff_stat(root)?
+        assert diff_stat.contains("readme.txt")
+    }
+}

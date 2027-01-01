@@ -19,6 +19,7 @@
 | :--- | ---: | :--- | ---: | :--- |
 | `packages/api` | 100% | `blood check packages/api --offline` PASS; `blood test packages/api --engine native` PASS (`ok listed=0 picked=36 executed=36 passed=36 failed=0 skipped=0 refused=0`); `check-lines`/`check-secrets`/`check-blood-safety`/`check-brand-leaks` PASS for owned paths. | 100% (smoke slice) | Real booted `/tmp/cosmos-server-e2e` (fresh `mktemp` `COSMOS_DATA_DIR`, `COSMOS_WEB_DIST=frontend/dist`, `COSMOS_PORT=0`) + Playwright `--workers=1`: 6/6 passed (health+db_ok, auth status, 8-CLI detect, 17 settings sections, auth register/me/logout/me-401, UI 4 modes + 17 settings + dark/light toggle + zero console/page errors). |
 | `tests/e2e` smoke gate | 100% | Playwright spec compiles/runs against live server; no mocks. | 100% | See exact output below. |
+| `tests/e2e` full-stack live gate | 100% | `check-secrets`/`check-brand-leaks` PASS for `tests/e2e` and `docs`; `full_stack.spec.ts` compiles with zero route mocks. | 100% | Real booted `cosmos-server` (fresh `mktemp` `COSMOS_DATA_DIR`, `COSMOS_WEB_DIST=frontend/dist`, `COSMOS_PORT=34567`, `COSMOS_PUBLIC_ORIGIN=http://127.0.0.1:34567`) + Playwright `--workers=1`: 16/16 passed (7 API: health, register, login via `identifier`, CSRF/origin 403 guards, settings PUT/GET, logout; 3 UI: dark/light toggle, `Ctrl+K` palette → Appearance + Escape, 4 modes + 17 settings sections + 8 CLIs + zero console/page errors; plus 6 smoke). |
 
 ## RAM-Safe Rules (7.6 GB Host)
 
@@ -33,6 +34,7 @@
 | Ticket | Gate / Suite | Command | Result |
 | :---: | :--- | :--- | :---: |
 | `102` (smoke slice) | Live E2E smoke — health/auth/CLI/settings/UI | `/tmp/run-e2e.sh` (fresh temp DB, real server, Playwright workers=1) | PASS (6/6) |
+| full-stack live gate | Live E2E full-stack — API + UI + CLI binaries | fresh server + `npx playwright test --workers=1` + `cosmos-cli` version/status/health/migrate/backup | PASS (16/16) |
 | API lint burn-down | `needless_clone` in `packages/api` | `blood lint packages/api` (serialized) | `102 -> 0` (`total_lint 125 -> 23`, remaining are non-needless style advisories) |
 | `098` (contract) | `packages/api` contract gate | `blood check packages/api --offline && blood test packages/api --engine native` | PASS (36/36) |
 | `108` (owned paths) | Clean-room static audit (owned slice) | `check-lines.mjs packages/api`, `check-secrets.mjs packages/api tests/e2e docs`, `check-blood-safety.mjs`, `check-brand-leaks.mjs packages/api tests/e2e docs` | PASS |
@@ -40,20 +42,50 @@
 ## Exact Live E2E Pass Output (2026-12-31)
 
 ```text
-BASE_URL=http://127.0.0.1:33427
+BASE_URL=http://127.0.0.1:34567
 
-Running 6 tests using 1 worker
+Running 16 tests using 1 worker
 
-  ✓  1 smoke.spec.ts:60:3 › Cosmos live smoke › health endpoint returns ok status and db_ok true (77ms)
-  ✓  2 smoke.spec.ts:68:3 › Cosmos live smoke › auth status reports uninitialized unauthenticated state (14ms)
-  ✓  3 smoke.spec.ts:77:3 › Cosmos live smoke › cli registry detects all canonical CLIs with installed boolean (27ms)
-  ✓  4 smoke.spec.ts:94:3 › Cosmos live smoke › settings sections endpoint returns 17 sections (12ms)
-  ✓  5 smoke.spec.ts:103:3 › Cosmos live smoke › auth flow smoke: register, me, logout, me unauthorized (205ms)
-  ✓  6 smoke.spec.ts:135:3 › Cosmos live smoke › UI loads, navigates modes/settings, toggles theme with zero errors (1.4s)
+  ✓   1 full_stack.spec.ts:79:3 › full stack live API (zero route mocks) › GET /health -> 200, db_ok: true (36ms)
+  ✓   2 full_stack.spec.ts:87:3 › full stack live API (zero route mocks) › POST /api/v1/auth/register -> 201, cookie + csrf_token (200ms)
+  ✓   3 full_stack.spec.ts:101:3 › full stack live API (zero route mocks) › POST /api/v1/auth/login using "identifier" -> 200, cookie + csrf_token (189ms)
+  ✓   4 full_stack.spec.ts:116:3 › full stack live API (zero route mocks) › PUT /api/v1/settings/appearance WITHOUT X-Cosmos-CSRF -> 403 (11ms)
+  ✓   5 full_stack.spec.ts:124:3 › full stack live API (zero route mocks) › PUT /api/v1/settings/appearance WITH untrusted Origin -> 403 (9ms)
+  ✓   6 full_stack.spec.ts:132:3 › full stack live API (zero route mocks) › PUT /api/v1/settings/appearance WITH valid cookie + X-Cosmos-CSRF -> 200, GET persists (19ms)
+  ✓   7 full_stack.spec.ts:147:3 › full stack live API (zero route mocks) › POST /api/v1/auth/logout with valid CSRF -> me -> 401 (31ms)
+  ✓   8 full_stack.spec.ts:164:3 › full stack live UI (real Chromium, zero route mocks) › toggles Dark/Light theme, data-theme flips cleanly (1.2s)
+  ✓   9 full_stack.spec.ts:183:3 › full stack live UI (real Chromium, zero route mocks) › Command Palette: Control+k opens, filter Appearance, Enter navigates, Escape closes (1.1s)
+  ✓  10 full_stack.spec.ts:213:3 › full stack live UI (real Chromium, zero route mocks) › renders 4 modes, CLI registry (8 CLIs), 17 settings sections, zero errors (1.6s)
+  ✓  11 smoke.spec.ts:67:3 › Cosmos live smoke › health endpoint returns ok status and db_ok true (23ms)
+  ✓  12 smoke.spec.ts:75:3 › Cosmos live smoke › auth status reports unauthenticated state (36ms)
+  ✓  13 smoke.spec.ts:86:3 › Cosmos live smoke › cli registry detects all canonical CLIs with installed boolean (99ms)
+  ✓  14 smoke.spec.ts:94:3 › Cosmos live smoke › settings sections endpoint returns 17 sections (39ms)
+  ✓  15 smoke.spec.ts:103:3 › Cosmos live smoke › auth flow smoke: register/login, me, logout, me unauthorized (308ms)
+  ✓  16 smoke.spec.ts:158:3 › Cosmos live smoke › UI loads, navigates modes/settings, toggles theme with zero errors (1.5s)
 
-  6 passed (2.9s)
+  16 passed (8.9s)
 EXIT:0
 ```
+
+## Exact CLI Binary Verification Output (2026-12-31)
+
+Built `apps/server` and `apps/cli` under the serialized Blood lock, then ran the CLI binary against a fresh temp `COSMOS_DATA_DIR`:
+
+```text
+$ /tmp/cosmos-cli-e2e-full version
+cosmos 0.1.0 (blood 0.0.27)
+$ /tmp/cosmos-cli-e2e-full migrate --data-dir "$TMPDATA"
+{"migrated":true,"applied":5,"schema_version":5}
+$ /tmp/cosmos-cli-e2e-full status --data-dir "$TMPDATA"
+{"db_exists":true,"schema_version":5,"data_dir":"$TMPDATA"}
+$ /tmp/cosmos-cli-e2e-full health --data-dir "$TMPDATA"
+{"status":"ok","engine":"blood","db_ok":true}
+$ /tmp/cosmos-cli-e2e-full backup --data-dir "$TMPDATA"
+{"backup":true,"source":"$TMPDATA/cosmos.db","dest":"$TMPDATA/backups/cosmos.db.bak"}
+# $TMPDATA/backups/cosmos.db.bak created cleanly
+```
+
+Timings above are from a single observed run; pass/fail is the gate invariant.
 
 ## Live Runtime Checklist (Still Requires Broader Matrix)
 

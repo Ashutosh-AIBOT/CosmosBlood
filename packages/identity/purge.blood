@@ -181,5 +181,64 @@ pub fn ScopePurgeLive.new() -> ScopePurgeLive {
     ScopePurgeLive { ledger: ScopePurgeLedger.new() }
 }
 
+/// Live scope-switch purge: run the bounded teardown plan and append a
+/// purge-audit JSONL record under state_root. The audit record carries only
+/// scope ids, cache counts, and a wall-clock timestamp — never tokens or secrets.
+pub fn execute_scoped_purge(
+    state_root: str,
+    scope_id: str,
+    target: PurgeTarget,
+    sse: PurgeReaperResult,
+    browser: PurgeReaperResult,
+    cache: PurgeReaperResult,
+) -> PurgeReport needs { std.sys.Fs, std.sys.Clock } fails { cosmos.contracts.AppError } {
+    let report = execute_purge_plan(target, sse, browser, cache)?
+    let ns = std.time.wall_ns()
+    let ts = if (ns < 0i64) { 0u64 } else { ns.to_u64() / 1_000_000u64 }
+    let from = match target.prior_scope_id {
+        .Some(sid) => sid.clone()
+        .None => "*"
+    }
+    let entry = PurgeAuditEntry {
+        from_scope_id: from,
+        to_scope_id: scope_id.clone(),
+        purged_caches: report.caches_cleared,
+        timestamp_ms: ts,
+    }
+    if (!purge_audit_entry_safe(entry)) {
+        fail cosmos.contracts.AppError.new(
+            .ValidationFailed,
+            "audit_entry_unsafe",
+            "remove_sensitive_fields",
+        )
+    }
+    let _n = append_purge_audit(state_root, scope_id, entry)?
+    report
+}
+
+/// Live coordinator: idempotent per (session, scope, epoch) purge with audit trail.
+pub fn ScopePurgeLive.execute_with_audit(
+    mut live: ScopePurgeLive,
+    state_root: str,
+    scope_id: str,
+    target: PurgeTarget,
+    sse: PurgeReaperResult,
+    browser: PurgeReaperResult,
+    cache: PurgeReaperResult,
+) -> (ScopePurgeLive, PurgeReport) needs { std.sys.Fs, std.sys.Clock } fails { cosmos.contracts.AppError } {
+    let key = purge_target_key(target)
+    let (ledger2, began) = ScopePurgeLedger.begin(mut live.ledger, key)
+    if (!began) {
+        fail cosmos.contracts.AppError.new(
+            .Conflict,
+            "purge_in_progress",
+            "retry_scope_switch",
+        )
+    }
+    let report = execute_scoped_purge(state_root, scope_id, target, sse, browser, cache)?
+    let ledger3 = ScopePurgeLedger.finish(mut ledger2, key)
+    (ScopePurgeLive { ledger: ledger3 }, report)
+}
+
 
 

@@ -2,7 +2,7 @@ Package {
     name: "cosmos.voice"
     version: "0.1.0"
     src: "."
-    caps: [.Process]
+    caps: [.Fs, .Process]
     test_caps: [.Fs, .Env, .Process]
     ffi: Ffi {
         symbols: ["cosmos_tts_synthesize", "cosmos_tts_available"]

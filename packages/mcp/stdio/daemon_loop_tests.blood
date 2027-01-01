@@ -1,0 +1,175 @@
+namespace cosmos.mcp.stdio
+
+/// Catalog used by list/discover tests: 4 tools (discover_tools hot + 3 cold).
+priv fn list_catalog() -> cosmos.mcp.catalog.ProgressiveCatalog {
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+    let hot = cosmos.mcp.catalog.ToolSpec { name: "discover_tools", category: "core", description: "Discover MCP tools", input_schema_json: "{\"type\":\"object\"}", hot: true }
+    let _ = cat.register_tool(hot)
+    let a = cosmos.mcp.catalog.ToolSpec { name: "fs_read", category: "fs", description: "Read a file from the workspace", input_schema_json: "{\"type\":\"object\"}", hot: false }
+    let _ = cat.register_tool(a)
+    let b = cosmos.mcp.catalog.ToolSpec { name: "fs_write", category: "fs", description: "Write a file to the workspace", input_schema_json: "{\"type\":\"object\"}", hot: false }
+    let _ = cat.register_tool(b)
+    let c = cosmos.mcp.catalog.ToolSpec { name: "browser_navigate", category: "browser", description: "Open a URL in the headless browser", input_schema_json: "{\"type\":\"object\"}", hot: false }
+    let _ = cat.register_tool(c)
+    cat
+}
+
+priv fn base_state(move root: str) -> DaemonState {
+    DaemonState {
+        config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" },
+        catalog: list_catalog(),
+        approvals: cosmos.mcp.new_approval_mode_store(),
+        queue: cosmos.mcp.approval.new_approval_queue(),
+    }
+}
+
+/// Catalog with discover_tools + dangerous_write (hot), approval store in Review.
+priv fn call_state(move root: str) -> DaemonState {
+    let cat = list_catalog()
+    let dw = cosmos.mcp.catalog.ToolSpec { name: "dangerous_write", category: "fs", description: "Write file", input_schema_json: "{\"type\":\"object\"}", hot: true }
+    let _ = cat.register_tool(dw)
+    let approvals = cosmos.mcp.new_approval_mode_store()
+    approvals.upsert("thread-1", .None, .Review)
+    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals, queue: cosmos.mcp.approval.new_approval_queue() }
+}
+
+/// Catalog with a 40 KiB cold-tool schema to force the 32 KiB evidence spill.
+priv fn spill_state(move root: str) -> DaemonState {
+    let cat = list_catalog()
+    let schema = ""
+    for _ in 0..2000 { schema.push("aaaaaaaaaaaaaaaaaaaa") }
+    let big = cosmos.mcp.catalog.ToolSpec { name: "big_tool", category: "fs", description: "big", input_schema_json: schema, hot: false }
+    let _ = cat.register_tool(big)
+    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals: cosmos.mcp.new_approval_mode_store(), queue: cosmos.mcp.approval.new_approval_queue() }
+}
+
+test "initialize returns cosmos-mcp-bridge and capabilities" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-init")
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("cosmos-mcp-bridge")
+            assert out.contains("\"result\"")
+            assert out.contains("\"jsonrpc\":\"2.0\"")
+        }
+    }
+}
+
+test "ping returns empty result object" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-ping")
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"ping\"}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"result\":{}")
+        }
+    }
+}
+
+test "tools/list paginates with limit and offset" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-list")
+            let line1 = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\",\"params\":{\"session_id\":\"sess-1\",\"limit\":2,\"offset\":0}}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line1), move state)
+            let out1 = std.sys.Stdio.Capture.stdout_text()?
+            assert out1.contains("\"total_matching\":4")
+            assert out1.contains("\"discover_tools\"")
+            assert out1.contains("\"fs_read\"")
+
+            let state2 = base_state("/tmp/cosmos-daemon-list2")
+            let line2 = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/list\",\"params\":{\"session_id\":\"sess-1\",\"limit\":2,\"offset\":2}}")
+            let _s3 = process_line(std.bytes.Bytes.from_vec(move line2), move state2)
+            let out2 = std.sys.Stdio.Capture.stdout_text()?
+            assert out2.contains("\"fs_write\"")
+            assert out2.contains("\"browser_navigate\"")
+        }
+    }
+}
+
+test "discover_tools filtering via tools/call" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-discover")
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"discover_tools\",\"arguments\":{\"query\":\"fs\",\"limit\":20}}}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("fs_read")
+            assert out.contains("fs_write")
+            assert !out.contains("browser_navigate")
+        }
+    }
+}
+
+test "destructive tools/call is blocked without human approval" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = call_state("/tmp/cosmos-daemon-destructive")
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/call\",\"params\":{\"name\":\"dangerous_write\",\"session_id\":\"sess-1\",\"target\":\"rm -rf /tmp/x\",\"human_verified\":false,\"destructive\":true}}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"code\":-32010")
+            assert out.contains("approval_required")
+        }
+    }
+}
+
+test "malformed JSON emits -32700" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-malformed")
+            let line = std.bytes.of_str("{not json")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"code\":-32700")
+            assert out.contains("parse error")
+        }
+    }
+}
+
+test "unknown method emits -32601" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-unknown")
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":9,\"method\":\"does/not/exist\"}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"code\":-32601")
+            assert out.contains("method not found")
+        }
+    }
+}
+
+test "oversized request line emits -32600 and continues" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let state = base_state("/tmp/cosmos-daemon-oversize")
+            let big = ""
+            for _ in 0..15000 { big.push("aaaaaaaaaaaaaaaaaaaa") }
+            std.sys.Stdio.Capture.feed_text(big)
+            let _rc = run_loop(mut state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"code\":-32600")
+            assert out.contains("request line too large")
+        }
+    }
+}
+
+test "discover_tools spills oversized output to evidence dir" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let tmp = std.r#test.TempDir.with_prefix("cosmos-daemon-spill-")?
+            defer { tmp.close() ?? () }
+            let root = tmp.path()
+            let state = spill_state(root)
+            let line = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"tools/call\",\"params\":{\"name\":\"discover_tools\",\"arguments\":{\"load\":true}}}")
+            let _s2 = process_line(std.bytes.Bytes.from_vec(move line), move state)
+            let out = std.sys.Stdio.Capture.stdout_text()?
+            assert out.contains("\"spilled\":true")
+            assert out.contains("\"evidence_ref\"")
+        }
+    }
+}
