@@ -1,6 +1,6 @@
 namespace cosmos.api.query
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum TurnStatus {
     Queued,
     Running,
@@ -9,7 +9,7 @@ pub enum TurnStatus {
     Failed,
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct AdmissionRecord {
     pub request_id: str
     pub tenant_id: str
@@ -20,7 +20,7 @@ pub struct AdmissionRecord {
     pub created_at_ms: u64
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct TurnRecord {
     pub id: str
     pub tenant_id: str

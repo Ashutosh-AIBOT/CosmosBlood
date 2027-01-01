@@ -10,6 +10,7 @@ Package {
         common: Link { c_sources: ["cosmos_server_shim.c"] }
     }
     deps: [
+        Dep { name: "cosmos.api", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Env] }
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.identity", caps: [.Clock, .Fs] }
         Dep { name: "cosmos.modules", caps: [.Clock, .Random, .Fs, .Env] }

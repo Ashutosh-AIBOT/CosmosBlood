@@ -1,0 +1,193 @@
+namespace cosmos.server
+
+// Live mounts for the packages/api query single-entry + SSE hub (ticket 118).
+// The server's synchronous buffered HTTP layer drains hub replay frames per
+// request; EventSource reconnects resume via Last-Event-ID. P1 adds response
+// streaming + agent-loop turn execution on top of these mounts.
+
+fn q_live_unauthorized() -> HttpReply {
+    HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None }
+}
+
+fn q_live_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+fn q_live_hub_from(st: QueryPersistState) -> cosmos.api.sse.SseHubState
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let subs: std.SecureMap<str, cosmos.api.sse.Subscriber> = std.SecureMap.new() catch {
+        std.sys.IoError { .. } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "sse_hub_init_failed", "retry_request")
+        }
+    }
+    cosmos.api.sse.SseHubState { next_cursor: st.hub_next_cursor, replay: st.hub_replay.clone(), subscribers: subs }
+}
+
+// Drain the persisted hub replay ring into SSE frames for one subscriber.
+// `after` = None means "no backlog"; callers pass Some(0) for first connects.
+pub fn q_live_drain_frames(
+    state_root: str,
+    auth: cosmos.repo.AuthContext,
+    root_thread_id: Option<str>,
+    after: Option<u64>,
+) -> str
+    needs { std.sys.Fs, std.sys.Random, ServerNative }
+    fails { cosmos.contracts.AppError }
+{
+    let st = qry_load(state_root, auth.tenant_id.clone())?
+    let hub = q_live_hub_from(st)?
+    let now = now_ms().to_u64()
+    let rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+    let sub_id = "sub-${now}-${rand}"
+    let sub = hub.subscribe(sub_id, auth, root_thread_id, after)?
+    let body = cosmos.api.sse.sse_initial_frame()
+    let evs = sub.queue.items
+    for ev in evs {
+        body.push(cosmos.api.sse.format_sse_frame(ev))
+    }
+    body
+}
+
+fn q_live_parse_cursor(req: HttpRequest) -> Option<u64> fails { cosmos.contracts.AppError } {
+    let last_hdr = header_value(req, "last-event-id")
+    let q_cur = query_param(req.query, "after_cursor")
+    cosmos.api.sse.parse_after_cursor(last_hdr, q_cur)?
+}
+
+fn q_live_after_or_zero(parsed: Option<u64>) -> Option<u64> {
+    match parsed { .Some(v) => .Some(v), .None => .Some(0u64) }
+}
+
+/// POST /api/v1/query — single-entry admission with Idempotency-Key dedupe,
+/// steer-vs-queue by delivery mode, and TurnStarted/TaskUpdated hub frames.
+pub fn handle_query_submit_live(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return q_live_unauthorized(),
+    }
+    let policy = cosmos.api.query.query_route_policy(req.method, req.path)
+    let required_role = match policy {
+        .Some(p) => p.required_role,
+        .None => return q_live_bad("route_not_found"),
+    }
+    cosmos.security.check_rbac(resolved.auth.clone(), required_role) catch {
+        e => { return app_error_reply(e) }
+    }
+    let idem = (header_value(req, "idempotency-key") ?? "").trim()
+    let body_req = std.json.decode<cosmos.contracts.QuerySubmitRequest>(req.body.clone()) catch {
+        _ => return q_live_bad("invalid_query_json"),
+    }
+    let st = try { qry_load(state_root, resolved.auth.tenant_id.clone())? } catch {
+        e => { return app_error_reply(e) }
+    }
+    let now = now_ms().to_u64()
+    let turn_rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+    let turn_seed = "turn-${now}-${turn_rand}"
+    let queue_rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+    let queue_seed = "queue-${now}-${queue_rand}"
+    let (adm2, turns2, queues2, active2, resp) = try {
+        cosmos.api.query.submit_admission(
+            st.admissions.clone(), st.turns.clone(), st.queues.clone(), st.active.clone(),
+            resolved.auth.clone(), idem, body_req, turn_seed, queue_seed, now,
+        )?
+    } catch {
+        e => { return app_error_reply(e) }
+    }
+    let hub = q_live_hub_from(st) catch {
+        e => { return app_error_reply(e) }
+    }
+    match resp.outcome {
+        .StartedTurn => {
+            let tid = match resp.turn_id { .Some(v) => v, .None => "".clone() }
+            let payload = cosmos.api.query.build_turn_started_payload(tid, resp.thread_id.clone())
+            let _cursor = hub.publish(resolved.auth.clone(), resp.thread_id.clone(), resp.thread_id.clone(), cosmos.contracts.StreamEventKind.TurnStarted, payload, now) catch {
+                e => { return app_error_reply(e) }
+            }
+        },
+        .SteeredActiveTurn => {
+            let tid = match resp.turn_id { .Some(v) => v, .None => "".clone() }
+            let payload = "{\"turn_id\":\"${json_escape(tid)}\",\"thread_id\":\"${json_escape(resp.thread_id.clone())}\",\"steered\":true}"
+            let _cursor = hub.publish(resolved.auth.clone(), resp.thread_id.clone(), resp.thread_id.clone(), cosmos.contracts.StreamEventKind.TaskUpdated, payload, now) catch {
+                e => { return app_error_reply(e) }
+            }
+        },
+        .Enqueued => {
+            let qid = match resp.queue_item_id { .Some(v) => v, .None => "".clone() }
+            let payload = "{\"queue_item_id\":\"${json_escape(qid)}\",\"thread_id\":\"${json_escape(resp.thread_id.clone())}\",\"outcome\":\"enqueued\"}"
+            let _cursor = hub.publish(resolved.auth.clone(), resp.thread_id.clone(), resp.thread_id.clone(), cosmos.contracts.StreamEventKind.TaskUpdated, payload, now) catch {
+                e => { return app_error_reply(e) }
+            }
+        },
+        .Deduplicated => { },
+    }
+    let next_state = QueryPersistState {
+        admissions: adm2,
+        turns: turns2,
+        queues: queues2,
+        active: active2,
+        hub_next_cursor: hub.next_cursor,
+        hub_replay: hub.replay,
+    }
+    qry_save(state_root, resolved.auth.tenant_id.clone(), next_state) catch {
+        e => { return app_error_reply(e) }
+    }
+    let admission_json = std.json.encode<cosmos.contracts.QueryAdmissionResponse>(resp)
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"admission\":${admission_json}}", set_cookie: .None }
+}
+
+/// GET /api/v1/chat/threads/:id/queue — list steerable queued inputs for a thread.
+pub fn handle_thread_queue_list_live(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    thread_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return q_live_unauthorized(),
+    }
+    let st = try { qry_load(state_root, resolved.auth.tenant_id.clone())? } catch {
+        e => { return app_error_reply(e) }
+    }
+    let tid = thread_id.trim()
+    let items = try { cosmos.api.query.list_queue_items(st.queues.clone(), resolved.auth.clone(), tid)? } catch {
+        e => { return app_error_reply(e) }
+    }
+    let n = items.len()
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"thread_id\":\"${json_escape(tid)}\",\"count\":${n},\"queue\":${std.json.encode<Vec<cosmos.contracts.QueuedInput>>(items)}}", set_cookie: .None }
+}
+
+/// GET /api/v1/events — hub-backed SSE drain (cursor ordering, replay ring,
+/// tenant+scope filtering). Buffered model: first connect replays the backlog;
+/// reconnects resume from Last-Event-ID.
+pub fn handle_events_live(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return q_live_unauthorized(),
+    }
+    let parsed = try { q_live_parse_cursor(req)? } catch {
+        e => { return app_error_reply(e) }
+    }
+    let after = q_live_after_or_zero(parsed)
+    let root_thread = query_param(req.query, "thread_id")
+    let frames = try { q_live_drain_frames(state_root, resolved.auth, root_thread, after)? } catch {
+        e => { return app_error_reply(e) }
+    }
+    HttpReply { status: 200u16, content_type: "text/event-stream; charset=utf-8", body: frames, set_cookie: .None }
+}

@@ -47,6 +47,16 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
     let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
 
     if (m == "GET") {
+        if (p == "/api/v1/events") {
+            return .Some(handle_events_live(state_root, req, db))
+        }
+        if (p.starts_with("/api/v1/chat/threads/") && p.ends_with("/queue")) {
+            // "/queue" suffix is 6 chars; the thread id must not contain slashes.
+            let thread_id = p["/api/v1/chat/threads/".len()..(p.len() - 6u64)]
+            if (!thread_id.contains("/")) {
+                return .Some(handle_thread_queue_list_live(state_root, req, db, thread_id))
+            }
+        }
         if (p == "/api/v1/projects") {
             return .Some(handle_projects_list(req, db))
         }
@@ -73,7 +83,7 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         }
         if (p.starts_with("/api/v1/chat/sse/")) {
             let thread_id = p["/api/v1/chat/sse/".len()..p.len()]
-            return .Some(handle_sse_chat_delta(req, db, thread_id))
+            return .Some(handle_sse_chat_delta(state_root, req, db, thread_id))
         }
         if (p == "/api/v1/teams") {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
@@ -165,7 +175,11 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         if (p == "/api/v1/projects") { return .Some(handle_projects_create(req, db)) }
         if (p == "/api/v1/cards") { return .Some(handle_cards_create(req, db)) }
         if (p == "/api/v1/chat/threads") { return .Some(handle_chat_threads_create(req, db)) }
-        if (p.starts_with("/api/v1/chat/sse/")) { return .Some(handle_sse_chat_delta(req, db, p["/api/v1/chat/sse/".len()..p.len()])) }
+        if (p.starts_with("/api/v1/chat/sse/")) { return .Some(handle_sse_chat_delta(state_root, req, db, p["/api/v1/chat/sse/".len()..p.len()])) }
+        if (p == "/api/v1/query") {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_query_submit_live(state_root, req, db))
+        }
         if (p == "/api/v1/teams") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_teams_create(state_root, req, db))

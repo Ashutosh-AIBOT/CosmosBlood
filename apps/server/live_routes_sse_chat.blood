@@ -50,16 +50,13 @@ pub fn sse_stream_is_closed(stream: SseStream) -> bool {
 }
 
 pub fn handle_sse_chat_delta(
+    state_root: str,
     req: HttpRequest,
     db: cosmos.repo.sqlite.LiveSqliteDb,
     thread_id: str,
 ) -> HttpReply
-    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let state_root = match state_root_abs() {
-        .Some(r) => r,
-        .None => return HttpReply { status: 500u16, content_type: "application/json", body: json_error("config_error", "state_root_must_be_absolute"), set_cookie: .None },
-    }
     let resolved = match resolve_session_scope(db, req) {
         .Some(r) => r,
         .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
@@ -74,6 +71,15 @@ pub fn handle_sse_chat_delta(
     } catch {
         err => return app_error_reply(err),
     }
+    // Ticket 118: drain real hub frames for this thread before the canned
+    // turn-ready frame (full agent execution lands in P1).
+    let parsed_cursor = try { q_live_parse_cursor(req)? } catch {
+        err => return app_error_reply(err),
+    }
+    let after = q_live_after_or_zero(parsed_cursor)
+    let hub_frames = try { q_live_drain_frames(state_root, resolved.auth.clone(), .Some(thread_id.clone()), after)? } catch {
+        err => return app_error_reply(err),
+    }
     let level_label = cosmos.identity.level_code(view.node.level)
     let turn_id = "turn-${thread_id}"
     let stream = sse_stream_new(thread_id.clone(), turn_id)
@@ -82,7 +88,7 @@ pub fn handle_sse_chat_delta(
     HttpReply {
         status: 200u16,
         content_type: "text/event-stream",
-        body: "${delta}${done_frame}",
+        body: "${hub_frames}${delta}${done_frame}",
         set_cookie: .None,
     }
 }

@@ -45,16 +45,4 @@ fn settings_sections_json() -> str {
     "{\"sections\":[\"profile\",\"services\",\"ai-accounts\",\"browser\",\"mcp-servers\",\"plugins-skills\",\"secrets\",\"users-access\",\"connected-servers\",\"remote-control\",\"costs\",\"notifications\",\"chat\",\"voice\",\"appearance\",\"about\",\"system-maintenance\"],\"count\":17}"
 }
 
-fn validate_sse_cursor(req: HttpRequest) -> bool {
-    let raw_hdr = header_value(req, "last-event-id")
-    let raw_q = query_param(req.query, "after_cursor")
-    let candidate = match raw_hdr {
-        .Some(v) => v.trim(),
-        .None => match raw_q { .Some(v) => v.trim(), .None => return true },
-    }
-    if (candidate.is_empty()) { return true }
-    try { let _ = std.num.parse_u64(candidate)?; true } catch {
-        std.Malformed { .. } => false,
-        std.Overflow {} => false,
-    }
-}
+

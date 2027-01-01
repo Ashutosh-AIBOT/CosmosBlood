@@ -20,12 +20,6 @@ pub fn dispatch_public_get(req: HttpRequest, db_ok: bool, move auth_status: str)
     if (p == "/api/v1/auth/status") {
         return .Some(HttpReply { status: 200u16, content_type: "application/json", body: auth_status, set_cookie: .None })
     }
-    if (p == "/api/v1/events") {
-        if (!validate_sse_cursor(req)) {
-            return .Some(HttpReply { status: 400u16, content_type: "application/json", body: "{\"error\":\"invalid_cursor\"}", set_cookie: .None })
-        }
-        return .Some(HttpReply { status: 200u16, content_type: "text/event-stream; charset=utf-8", body: ":connected\n\n", set_cookie: .None })
-    }
     if (p == "/api/v1/cli-registry/detect") {
         return .Some(HttpReply { status: 200u16, content_type: "application/json", body: cli_registry_json(), set_cookie: .None })
     }

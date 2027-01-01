@@ -1,6 +1,6 @@
 namespace cosmos.api.query
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct ActiveTurnState {
     pub tenant_id: str
     pub thread_id: str

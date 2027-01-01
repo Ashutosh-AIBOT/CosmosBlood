@@ -48,13 +48,13 @@ test "phase 1 http parser query params headers static path guard and sse" {
     assert header_value(req, "last-event-id") == .Some("7")
     assert content_length_or_zero(req) == 0u64
 
+    // Ticket 118: /api/v1/events moved to the authenticated live dispatch
+    // (hub-backed drain); the DB-less test dispatcher no longer serves it.
     let sse = dispatch_http_request_full(req)
-    assert sse.status == 200u16
-    assert sse.content_type.starts_with("text/event-stream")
-    assert sse.body == ":connected\n\n"
+    assert sse.status == 404u16
 
     let bad_sse = dispatch_http_request("GET", "/api/v1/events?after_cursor=notanumber")
-    assert bad_sse.status == 400u16
+    assert bad_sse.status == 404u16
 
     let sections = dispatch_http_request("GET", "/api/v1/settings/sections")
     assert sections.status == 200u16

@@ -1,0 +1,222 @@
+namespace cosmos.server
+
+fn q_tests_vec(raw_token: str, csrf: str, idem: str) -> Vec<HttpHeader> {
+    [
+        HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" },
+        HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() },
+        HttpHeader { name: "idempotency-key", value: idem.clone() },
+    ]
+}
+
+fn q_tests_body(thread_id: str, text: str, mode: cosmos.contracts.DeliveryMode) -> str {
+    let req = cosmos.contracts.QuerySubmitRequest {
+        thread_id: thread_id.clone(),
+        text: text.clone(),
+        delivery_mode: mode,
+        attachment_ids: [],
+        requested_skill_id: .None,
+        plan_mode: false,
+        provider_id: .None,
+        model_id: .None,
+        connection_id: .None,
+        limits: .None,
+    }
+    std.json.encode<cosmos.contracts.QuerySubmitRequest>(req)
+}
+
+fn q_tests_ev_req(cursor: Option<str>, headers: Vec<HttpHeader>) -> HttpRequest {
+    let query = match cursor { .Some(c) => "after_cursor=${c}", .None => "" }
+    let target = if (query.is_empty()) { "/api/v1/events".clone() } else { "/api/v1/events?${query}".clone() }
+    HttpRequest { method: "GET", raw_target: target, path: "/api/v1/events", query, headers: headers.clone(), body: "" }
+}
+
+test "query submit starts turn publishes frame and events drain by cursor" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-query-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = q_tests_vec(raw_token.clone(), csrf, "k1")
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let sub = handle_query_submit_live(state_root, req("POST", "/api/v1/query", auth, q_tests_body("thr-1", "hello cosmos", cosmos.contracts.DeliveryMode.Auto)), db.clone())
+                        assert sub.status == 200u16
+                        assert sub.body.contains("\"ok\":true")
+                        assert sub.body.contains("\"turn_id\":\"")
+                        assert sub.body.contains("thr-1")
+                        assert sub.body.contains("\"request_id\":\"k1\"")
+
+                        // First connect replays the backlog (buffered drain model).
+                        let ev1 = handle_events_live(state_root, q_tests_ev_req(.None, cookie_only), db.clone())
+                        assert ev1.status == 200u16
+                        assert ev1.content_type.starts_with("text/event-stream")
+                        assert ev1.body.starts_with(":connected\n\n")
+                        assert ev1.body.contains("id: 1")
+                        assert ev1.body.contains("event: turn.started")
+                        assert ev1.body.contains("thr-1")
+
+                        // Idempotent replay of k1: deduplicated, no new frame.
+                        let sub2 = handle_query_submit_live(state_root, req("POST", "/api/v1/query", auth, q_tests_body("thr-1", "hello cosmos", cosmos.contracts.DeliveryMode.Auto)), db.clone())
+                        assert sub2.status == 200u16
+                        let ev2 = handle_events_live(state_root, q_tests_ev_req(.None, cookie_only), db.clone())
+                        assert ev2.body == ev1.body
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "query queue mode enqueues and thread queue lists item" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-query-q-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = q_tests_vec(raw_token.clone(), csrf, "k2")
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let sub = handle_query_submit_live(state_root, req("POST", "/api/v1/query", auth, q_tests_body("thr-2", "queued cosmos work", cosmos.contracts.DeliveryMode.Queue)), db.clone())
+                        assert sub.status == 200u16
+                        assert sub.body.contains("\"queue_item_id\":\"")
+
+                        let listed = handle_thread_queue_list_live(state_root, req("GET", "/api/v1/chat/threads/thr-2/queue", cookie_only, ""), db.clone(), "thr-2")
+                        assert listed.status == 200u16
+                        assert listed.body.contains("\"count\":1")
+                        assert listed.body.contains("queued cosmos work")
+
+                        let ev = handle_events_live(state_root, q_tests_ev_req(.Some("0"), cookie_only), db.clone())
+                        assert ev.status == 200u16
+                        assert ev.body.contains("event: task.updated")
+                        assert ev.body.contains("thr-2")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "steer on active turn publishes steered frame" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-query-s-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let first = handle_query_submit_live(state_root, req("POST", "/api/v1/query", q_tests_vec(raw_token.clone(), csrf, "k3"), q_tests_body("thr-3", "first prompt", cosmos.contracts.DeliveryMode.Auto)), db.clone())
+                        assert first.status == 200u16
+                        assert first.body.contains("\"turn_id\":\"")
+
+                        let steered = handle_query_submit_live(state_root, req("POST", "/api/v1/query", q_tests_vec(raw_token.clone(), csrf, "k4"), q_tests_body("thr-3", "steer this", cosmos.contracts.DeliveryMode.Steer)), db.clone())
+                        assert steered.status == 200u16
+                        assert steered.body.contains("thr-3")
+
+                        let ev = handle_events_live(state_root, q_tests_ev_req(.Some("0"), cookie_only), db.clone())
+                        assert ev.status == 200u16
+                        assert ev.body.contains("event: turn.started")
+                        assert ev.body.contains("event: task.updated")
+                        assert ev.body.contains("steered")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "query and events require auth valid idempotency key and cursor" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-query-g-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+
+                        let un_query = dispatch_live_ext(req("POST", "/api/v1/query", [], "{\"thread_id\":\"t\"}"), db.clone(), true, false)
+                        match un_query {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                        let un_events = dispatch_live_ext(req("GET", "/api/v1/events", [], ""), db.clone(), true, false)
+                        match un_events {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let no_idem: Vec<HttpHeader> = [HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" }, HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() }]
+                        let no_key = handle_query_submit_live(state_root, req("POST", "/api/v1/query", no_idem, q_tests_body("thr-9", "x", cosmos.contracts.DeliveryMode.Auto)), db.clone())
+                        assert no_key.status == 400u16
+
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+                        let invalid = HttpRequest { method: "GET", raw_target: "/api/v1/events?after_cursor=abc", path: "/api/v1/events", query: "after_cursor=abc", headers: cookie_only, body: "" }
+                        let bad = handle_events_live(state_root, invalid, db.clone())
+                        assert bad.status == 400u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "chat sse drains hub frames before canned turn ready" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-query-c-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let sl = lookup_session(db.clone(), req("GET", "/api/v1/auth/me", cookie_only, ""))
+                        let tenant = match sl { .Some(s) => s.user.tenant_id.clone(), .None => "".clone() }
+                        let uid = match sl { .Some(s) => s.user.id.clone(), .None => "".clone() }
+                        let node = cosmos.identity.ScopeEntity { id: "thr-5", tenant_id: tenant, owner_user_id: uid, level: .L8, parent_id: .None, path_prefix: "/", kind: .None, title: "Query thread", card_type: .Some("chat_thread"), work_domain: .None, created_at_ms: 0u64 }
+                        let _ = cosmos.identity.save_scope_node(state_root, "thr-5", node)?
+
+                        let sub = handle_query_submit_live(state_root, req("POST", "/api/v1/query", q_tests_vec(raw_token.clone(), csrf, "k5"), q_tests_body("thr-5", "chat turn", cosmos.contracts.DeliveryMode.Auto)), db.clone())
+                        assert sub.status == 200u16
+
+                        let sse = handle_sse_chat_delta(state_root, req("GET", "/api/v1/chat/sse/thr-5", cookie_only, ""), db.clone(), "thr-5")
+                        assert sse.status == 200u16
+                        assert sse.body.contains("event: turn.started")
+                        assert sse.body.contains("turn_ready")
+                        assert sse.body.contains("\"done\":true")
+                    }
+                }
+            }
+        }
+    }
+}
