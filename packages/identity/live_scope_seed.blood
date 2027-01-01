@@ -2,18 +2,18 @@ namespace cosmos.identity
 
 /// Seed the default L1-L9 hierarchy (idempotent).
 pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let tenant_id = "tenant-default".to_string()
+    let tenant_id = "tenant-default".clone()
     let now = 0u64
     
     let l1 = ScopeEntity {
-        id: "scope-l1".to_string(),
+        id: "scope-l1".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L1,
         parent_id: .None,
-        path_prefix: "/L1/void".to_string(),
+        path_prefix: "/L1/void".clone(),
         kind: .None,
-        title: "The Void".to_string(),
+        title: "The Void".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -21,42 +21,42 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l1", l1)?
     
     let l2a = ScopeEntity {
-        id: "scope-l2-v1".to_string(),
+        id: "scope-l2-v1".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L2,
-        parent_id: .Some("scope-l1".to_string()),
-        path_prefix: "/L1/void/v1".to_string(),
+        parent_id: .Some("scope-l1".clone()),
+        path_prefix: "/L1/void/v1".clone(),
         kind: .None,
-        title: "Void 01".to_string(),
+        title: "Void 01".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
     }
     save_scope_node(state_root, "scope-l2-v1", l2a)?
     let l2b = ScopeEntity {
-        id: "scope-l2-v2".to_string(),
+        id: "scope-l2-v2".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L2,
-        parent_id: .Some("scope-l1".to_string()),
-        path_prefix: "/L1/void/v2".to_string(),
+        parent_id: .Some("scope-l1".clone()),
+        path_prefix: "/L1/void/v2".clone(),
         kind: .None,
-        title: "Void 02".to_string(),
+        title: "Void 02".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
     }
     save_scope_node(state_root, "scope-l2-v2", l2b)?
     let l2c = ScopeEntity {
-        id: "scope-l2-v3".to_string(),
+        id: "scope-l2-v3".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L2,
-        parent_id: .Some("scope-l1".to_string()),
-        path_prefix: "/L1/void/v3".to_string(),
+        parent_id: .Some("scope-l1".clone()),
+        path_prefix: "/L1/void/v3".clone(),
         kind: .None,
-        title: "Void 03".to_string(),
+        title: "Void 03".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -64,14 +64,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l2-v3", l2c)?
     
     let l3 = ScopeEntity {
-        id: "scope-l3-galaxy".to_string(),
+        id: "scope-l3-galaxy".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L3,
-        parent_id: .Some("scope-l2-v1".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy".to_string(),
+        parent_id: .Some("scope-l2-v1".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy".clone(),
         kind: .None,
-        title: "Milky Way".to_string(),
+        title: "Milky Way".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -79,14 +79,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l3-galaxy", l3)?
     
     let l4 = ScopeEntity {
-        id: "scope-l4-arm".to_string(),
+        id: "scope-l4-arm".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L4,
-        parent_id: .Some("scope-l3-galaxy".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion".to_string(),
+        parent_id: .Some("scope-l3-galaxy".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion".clone(),
         kind: .None,
-        title: "Orion Spur".to_string(),
+        title: "Orion Spur".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -94,14 +94,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l4-arm", l4)?
     
     let l5 = ScopeEntity {
-        id: "scope-l5-system".to_string(),
+        id: "scope-l5-system".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L5,
-        parent_id: .Some("scope-l4-arm".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol".to_string(),
+        parent_id: .Some("scope-l4-arm".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol".clone(),
         kind: .None,
-        title: "Solar System".to_string(),
+        title: "Solar System".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -109,14 +109,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l5-system", l5)?
     
     let l6 = ScopeEntity {
-        id: "scope-l6-earth".to_string(),
+        id: "scope-l6-earth".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L6,
-        parent_id: .Some("scope-l5-system".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth".to_string(),
+        parent_id: .Some("scope-l5-system".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth".clone(),
         kind: .None,
-        title: "Earth".to_string(),
+        title: "Earth".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -124,14 +124,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l6-earth", l6)?
     
     let l7 = ScopeEntity {
-        id: "scope-l7-obs".to_string(),
+        id: "scope-l7-obs".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L7,
-        parent_id: .Some("scope-l6-earth".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory".to_string(),
+        parent_id: .Some("scope-l6-earth".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory".clone(),
         kind: .None,
-        title: "Observatory".to_string(),
+        title: "Observatory".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -139,14 +139,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l7-obs", l7)?
     
     let l8 = ScopeEntity {
-        id: "scope-l8-identity".to_string(),
+        id: "scope-l8-identity".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L8,
-        parent_id: .Some("scope-l7-obs".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory/L8/identity".to_string(),
+        parent_id: .Some("scope-l7-obs".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory/L8/identity".clone(),
         kind: .None,
-        title: "Earthly Being".to_string(),
+        title: "Earthly Being".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,
@@ -154,14 +154,14 @@ pub fn seed_default_void(state_root: str) -> () needs { std.sys.Fs } fails { cos
     save_scope_node(state_root, "scope-l8-identity", l8)?
     
     let l9 = ScopeEntity {
-        id: "scope-l9-workspace".to_string(),
+        id: "scope-l9-workspace".clone(),
         tenant_id: tenant_id.clone(),
-        owner_user_id: "u-default".to_string(),
+        owner_user_id: "u-default".clone(),
         level: .L9,
-        parent_id: .Some("scope-l8-identity".to_string()),
-        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory/L8/identity/L9/main-space".to_string(),
+        parent_id: .Some("scope-l8-identity".clone()),
+        path_prefix: "/L1/void/v1/L3/galaxy/L4/orion/L5/sol/L6/earth/L7/observatory/L8/identity/L9/main-space".clone(),
         kind: .None,
-        title: "main-space".to_string(),
+        title: "main-space".clone(),
         card_type: .None,
         work_domain: .None,
         created_at_ms: now,

@@ -44,35 +44,41 @@ fn scopes_index_write(state_root: str, index: ScopeIndex) -> () needs { std.sys.
 }
 
 fn scope_index_add(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let mut index = scopes_index_read(state_root)?;
-    let mut found = false
-    for entry in index.entries.iter_mut() {
+    let index = scopes_index_read(state_root)?;
+    let found = false
+    let new_entries: Vec<ScopeIndexEntry> = []
+    for entry in index.entries {
         if (entry.tenant_id == tenant_id) {
-            let mut already = false
-            for existing in entry.scope_ids.iter() {
+            let already = false
+            let next_ids: Vec<str> = []
+            for existing in entry.scope_ids {
                 if (existing == scope_id) { already = true }
+                next_ids.push(existing.clone())
             }
-            if (!already) { entry.scope_ids.push(scope_id.clone()) }
+            if (!already) { next_ids.push(scope_id.clone()) }
+            new_entries.push(ScopeIndexEntry { tenant_id: entry.tenant_id.clone(), scope_ids: next_ids })
             found = true
+        } else {
+            new_entries.push(ScopeIndexEntry { tenant_id: entry.tenant_id.clone(), scope_ids: entry.scope_ids.clone() })
         }
     }
     if (!found) {
-        index.entries.push(ScopeIndexEntry { tenant_id: tenant_id.clone(), scope_ids: [scope_id.clone()] })
+        new_entries.push(ScopeIndexEntry { tenant_id: tenant_id.clone(), scope_ids: [scope_id.clone()] })
     }
-    scopes_index_write(state_root, index)?;
+    scopes_index_write(state_root, ScopeIndex { entries: new_entries })?;
 }
 
 /// List scope nodes under a tenant, optionally filtered by parent_id and/or level.
 pub fn list_scope_nodes(state_root: str, tenant_id: str, parent_id: Option<str>, level: Option<LayerId>) -> Vec<ScopeEntity> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
     let index = scopes_index_read(state_root)?;
-    let mut scope_ids: Vec<str> = []
-    for entry in index.entries.iter() {
+    let scope_ids: Vec<str> = []
+    for entry in index.entries {
         if (entry.tenant_id == tenant_id) {
             scope_ids = entry.scope_ids.clone()
         }
     }
     let out: Vec<ScopeEntity> = []
-    for id in scope_ids.iter() {
+    for id in scope_ids {
         let node = load_scope_node(state_root, tenant_id, id.clone())?
         if (parent_id is .Some(pid)) {
             match node.parent_id {
@@ -91,12 +97,12 @@ pub fn list_scope_nodes(state_root: str, tenant_id: str, parent_id: Option<str>,
 
 /// Remove a scope_id from the index for a tenant.
 fn scope_index_remove(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
-    let mut index = scopes_index_read(state_root)?;
-    let mut new_entries: Vec<ScopeIndexEntry> = []
-    for entry in index.entries.iter() {
+    let index = scopes_index_read(state_root)?;
+    let new_entries: Vec<ScopeIndexEntry> = []
+    for entry in index.entries {
         if (entry.tenant_id == tenant_id) {
-            let mut filtered: Vec<str> = []
-            for sid in entry.scope_ids.iter() {
+            let filtered: Vec<str> = []
+            for sid in entry.scope_ids {
                 if (sid != scope_id) { filtered.push(sid.clone()) }
             }
             if (filtered.len() > 0u64) {

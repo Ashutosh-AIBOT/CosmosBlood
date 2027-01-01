@@ -30,7 +30,7 @@ pub fn local_owner_lookup() -> SessionLookup {
 }
 
 pub fn lookup_session_active(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest) -> Option<SessionLookup>
-    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
     match lookup_session(db, req) {
         .Some(s) => .Some(s),
@@ -48,14 +48,25 @@ pub fn resolve_session_scope(
     db: cosmos.repo.sqlite.LiveSqliteDb,
     req: HttpRequest,
 ) -> Option<ResolvedSession>
-    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
     let lookup = match lookup_session_active(db, req) {
         .Some(s) => s,
         .None => return .None,
     }
     let scope_key = "session_scope:${lookup.session.id}"
-    let raw_scope = cosmos.repo.sqlite.SqliteNative.kv_get(db.conn, scope_key) catch { _ => "" }
+    let t_b = std.bytes.of_str(lookup.user.tenant_id.clone())
+    let k_b = std.bytes.of_str(scope_key)
+    let buf = [0u8; 4096]
+    let got = cosmos.repo.sqlite.SqliteNative.kv_get(db.handle, t_b.view_of(), k_b.view_of(), mut buf)
+    let raw_scope = if (got > 0i64) {
+        let n = got.to_u64()
+        let out = std.bytes.Bytes.with_capacity(n)
+        for i in 0..n { out.push_byte(buf[i]) }
+        std.text.from_utf8_lossy(out.view_of())
+    } else {
+        "".clone()
+    }
     let scope = if (raw_scope.is_empty()) {
         cosmos.identity.default_access_scope(.Some(lookup.user.id.clone()))
     } else {
@@ -63,7 +74,7 @@ pub fn resolve_session_scope(
             _ => cosmos.identity.default_access_scope(.Some(lookup.user.id.clone()))
         }
     }
-    let mut auth = auth_ctx_from_row(lookup.user.clone(), lookup.session.id.clone())
+    let auth = auth_ctx_from_row(lookup.user.clone(), lookup.session.id.clone())
     match scope {
         .Absolute => {
             auth.active_level = "Absolute".clone()

@@ -15,14 +15,14 @@ pub fn handle_chat_threads_list(
         .Some(r) => r,
         .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
     }
-    let parent_opt = if (scope_id.trim().is_empty()) { .None } else { .Some(scope_id.trim()) }
+    let parent_opt: Option<str> = if (scope_id.trim().is_empty()) { .None } else { .Some(scope_id.trim()) }
     let all_nodes = try {
-        cosmos.identity.list_scope_nodes(state_root, resolved.auth.tenant_id.clone(), parent_opt.clone(), .None)
+        cosmos.identity.list_scope_nodes(state_root, resolved.auth.tenant_id.clone(), parent_opt.clone(), .None)?
     } catch {
         err => return app_error_reply(err),
     }
-    let mut threads: Vec<cosmos.identity.ScopeEntity> = []
-    for n in all_nodes.iter() {
+    let threads: Vec<cosmos.identity.ScopeEntity> = []
+    for n in all_nodes {
         let is_thread = match n.card_type {
             .Some(ct) => ct == "chat_thread"
             .None => false
@@ -53,12 +53,12 @@ pub fn handle_chat_threads_get(
         .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
     }
     let node = try {
-        cosmos.identity.load_scope_node(state_root, resolved.auth.tenant_id.clone(), thread_id.clone())
+        cosmos.identity.load_scope_node(state_root, resolved.auth.tenant_id.clone(), thread_id.clone())?
     } catch {
         err => return app_error_reply(err),
     }
     let view = try {
-        cosmos.identity.resolve_node_view(resolved.auth, resolved.scope, node)
+        cosmos.identity.resolve_node_view(resolved.auth, resolved.scope, node)?
     } catch {
         err => return app_error_reply(err),
     }
@@ -83,13 +83,14 @@ pub fn handle_chat_threads_create(
     let thread = std.json.decode<cosmos.identity.CreateScopeNode>(req.body.clone()) catch {
         _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None },
     }
+    let thread_id = parse_json_string_field(req.body, "id") ?? thread.title.trim().replace(" ", "-")
     try {
-        cosmos.identity.authorize_create_node(resolved.auth.clone(), thread.clone())
+        cosmos.identity.authorize_create_node(resolved.auth.clone(), thread.clone())?
     } catch {
         err => return app_error_reply(err),
     }
     let entity = cosmos.identity.ScopeEntity {
-        id: thread.id.clone(),
+        id: thread_id.clone(),
         tenant_id: resolved.auth.tenant_id.clone(),
         owner_user_id: resolved.auth.user_id.clone(),
         level: thread.level,
@@ -97,16 +98,29 @@ pub fn handle_chat_threads_create(
         path_prefix: thread.path_prefix.clone(),
         kind: thread.kind.clone(),
         title: thread.title.clone(),
-        card_type: .Some("chat_thread".to_string()),
+        card_type: .Some("chat_thread".clone()),
         work_domain: thread.work_domain.clone(),
         created_at_ms: 0u64,
     }
+    let saved = cosmos.identity.ScopeEntity {
+        id: entity.id.clone(),
+        tenant_id: entity.tenant_id.clone(),
+        owner_user_id: entity.owner_user_id.clone(),
+        level: entity.level,
+        parent_id: entity.parent_id.clone(),
+        path_prefix: entity.path_prefix.clone(),
+        kind: entity.kind.clone(),
+        title: entity.title.clone(),
+        card_type: .Some("chat_thread".clone()),
+        work_domain: entity.work_domain.clone(),
+        created_at_ms: entity.created_at_ms,
+    }
     try {
-        cosmos.identity.save_scope_node(state_root, thread.id.clone(), entity)
+        cosmos.identity.save_scope_node(state_root, saved.id.clone(), saved.clone())?
     } catch {
         err => return app_error_reply(err),
     }
-    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"id\":\"${json_escape(thread.id)}\",\"thread_id\":\"${json_escape(thread.id)}\"}", set_cookie: .None }
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"id\":\"${json_escape(saved.id)}\",\"thread_id\":\"${json_escape(saved.id)}\"}", set_cookie: .None }
 }
 
 pub fn handle_chat_threads_update(
@@ -125,7 +139,7 @@ pub fn handle_chat_threads_update(
         .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
     }
     let existing = try {
-        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), thread_id.clone())
+        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), thread_id.clone())?
     } catch {
         err => return app_error_reply(err),
     }
@@ -134,9 +148,6 @@ pub fn handle_chat_threads_update(
     }
     let thread = std.json.decode<cosmos.identity.CreateScopeNode>(req.body.clone()) catch {
         _ => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None },
-    }
-    if (thread.id.trim() != thread_id.trim()) {
-        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "thread_id_mismatch"), set_cookie: .None }
     }
     let updated = cosmos.identity.ScopeEntity {
         id: existing.id.clone(),
@@ -147,12 +158,12 @@ pub fn handle_chat_threads_update(
         path_prefix: thread.path_prefix.clone(),
         kind: thread.kind.clone(),
         title: thread.title.clone(),
-        card_type: .Some("chat_thread".to_string()),
+        card_type: .Some("chat_thread".clone()),
         work_domain: thread.work_domain.clone(),
         created_at_ms: existing.created_at_ms,
     }
     try {
-        cosmos.identity.save_scope_node(state_root, thread_id.clone(), updated)
+        cosmos.identity.save_scope_node(state_root, thread_id.clone(), updated)?
     } catch {
         err => return app_error_reply(err),
     }
@@ -175,7 +186,7 @@ pub fn handle_chat_threads_delete(
         .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
     }
     let node = try {
-        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), thread_id.clone())
+        cosmos.identity.load_scope_node(state_root.clone(), resolved.auth.tenant_id.clone(), thread_id.clone())?
     } catch {
         err => return app_error_reply(err),
     }
@@ -183,7 +194,7 @@ pub fn handle_chat_threads_delete(
         return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "thread_scope_forbidden"), set_cookie: .None }
     }
     try {
-        cosmos.identity.delete_scope_node(state_root, resolved.auth.tenant_id.clone(), thread_id.clone())
+        cosmos.identity.delete_scope_node(state_root, resolved.auth.tenant_id.clone(), thread_id.clone())?
     } catch {
         err => return app_error_reply(err),
     }
