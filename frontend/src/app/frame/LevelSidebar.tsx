@@ -49,15 +49,15 @@ export function LevelSidebar({
   onSelectItem,
   activeItem,
   scopeChildren,
-}: LevelSidebarProps): JSX.Element {
-  const [sectionsOpen, setSectionsOpen] = useState({
+}: LevelSidebarProps): React.JSX.Element {
+  const [sectionsOpen, setSectionsOpen] = useState<Record<'start' | 'smartAi' | 'ourScope' | 'logs', boolean>>({
     start: true,
     smartAi: true,
     ourScope: true,
     logs: true,
   });
 
-  const toggleSection = (section: string) => {
+  const toggleSection = (section: 'start' | 'smartAi' | 'ourScope' | 'logs') => {
     setSectionsOpen((prev) => ({ ...prev, [section]: !prev[section] }));
   };
 

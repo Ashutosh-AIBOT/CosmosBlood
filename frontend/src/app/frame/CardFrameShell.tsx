@@ -26,7 +26,7 @@ export function CardFrameShell({
   mcpStatus,
   onSelectScope,
   children,
-}: CardFrameShellProps): JSX.Element {
+}: CardFrameShellProps): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
   const [activeItem, setActiveItem] = useState<{ group: string; item: string } | null>(null);
@@ -59,7 +59,7 @@ export function CardFrameShell({
             onSelectScope(item);
           }
         }}
-        activeItem={activeItem}
+        activeItem={activeItem ?? undefined}
         scopeChildren={scopeChildren}
       />
 
