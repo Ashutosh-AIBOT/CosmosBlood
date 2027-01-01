@@ -1,0 +1,39 @@
+namespace cosmos.server
+
+/// Read `COSMOS_REQUIRE_AUTH` (default: `true`).
+/// When set to `false` or `0`, authentication is bypassed with full local Owner access.
+pub fn is_auth_required() -> bool needs { std.sys.Env } {
+    let raw = (std.sys.Env.var("COSMOS_REQUIRE_AUTH") ?? "true").trim().lower()
+    raw != "false" && raw != "0"
+}
+
+pub fn local_owner_lookup() -> SessionLookup {
+    let user = cosmos.repo.sqlite.LiveUserRow {
+        id: "local-owner".clone(),
+        tenant_id: "tenant-local".clone(),
+        email: "local@cosmos.local".clone(),
+        display_name: "Local Owner".clone(),
+        role: "Owner".clone(),
+        password_hash: "".clone(),
+        created_at_ms: 0i64,
+    }
+    let session = cosmos.repo.sqlite.LiveSessionRow {
+        id: "local-session".clone(),
+        tenant_id: "tenant-local".clone(),
+        user_id: "local-owner".clone(),
+        token_hash: "".clone(),
+        expires_at_ms: 4102444800000i64,
+        revoked_at_ms: .None,
+        world_epoch: 0i64,
+    }
+    SessionLookup { raw_token: "local-noauth".clone(), session, user }
+}
+
+pub fn lookup_session_active(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest) -> Option<SessionLookup>
+    needs { cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    match lookup_session(db, req) {
+        .Some(s) => .Some(s),
+        .None => if (!is_auth_required()) { .Some(local_owner_lookup()) } else { .None },
+    }
+}

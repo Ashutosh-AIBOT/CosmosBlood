@@ -23,7 +23,11 @@ pub fn auth_status_json_live(existing_user_count: u64, open_registration: bool, 
     }
     let initialized = existing_user_count > 0u64
     let reg_open = !initialized || open_registration
-    "{\"initialized\":${initialized},\"registration_open\":${reg_open},\"authenticated\":${authenticated},\"csrf_token\":${csrf_json}}"
+    "{\"initialized\":${initialized},\"registration_open\":${reg_open},\"auth_required\":true,\"authenticated\":${authenticated},\"csrf_token\":${csrf_json}}"
+}
+
+pub fn auth_status_json_noauth() -> str {
+    "{\"initialized\":true,\"registration_open\":false,\"auth_required\":false,\"authenticated\":true,\"csrf_token\":\"local-noauth\",\"user\":{\"id\":\"local-owner\",\"tenant_id\":\"tenant-local\",\"email\":\"local@cosmos.local\",\"display_name\":\"Local Owner\",\"role\":\"Owner\"}}"
 }
 
 pub fn cookie_secure_for_origin(public_origin: str) -> bool {
