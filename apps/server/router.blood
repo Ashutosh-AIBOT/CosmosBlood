@@ -6,6 +6,7 @@ pub struct HttpReply {
     pub content_type: str
     pub body: str
     pub set_cookie: Option<str> = .None
+    pub extra_headers: Vec<HttpHeader> = []
 }
 
 fn json_escape(raw: str) -> str {

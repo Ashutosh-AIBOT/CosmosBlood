@@ -1,0 +1,138 @@
+namespace cosmos.server
+
+fn hg_put_vec(raw_token: str, csrf: str, idem: str) -> Vec<HttpHeader> {
+    let h: Vec<HttpHeader> = [
+        HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" },
+        HttpHeader { name: "x-cosmos-csrf", value: csrf.clone() },
+        HttpHeader { name: "origin", value: "http://127.0.0.1" },
+        HttpHeader { name: "idempotency-key", value: idem.clone() },
+    ]
+    h
+}
+
+test "scope epoch and idempotency pure helpers" {
+    assert scope_header_verdict("") == "ok"
+    assert scope_header_verdict("/L8/default") == "ok"
+    assert scope_header_verdict("/L8/other") == "not_provisioned"
+    assert scope_header_verdict("garbage") == "invalid"
+    assert scope_header_verdict("/L8/") == "invalid"
+    assert scope_header_verdict("/L") == "invalid"
+
+    assert !epoch_stale(0u64, 0i64)
+    assert !epoch_stale(5u64, 0i64)
+    assert epoch_stale(0u64, 5i64)
+    assert !epoch_stale(5u64, 5i64)
+    assert epoch_stale(4u64, 5i64)
+
+    let now: u64 = 200_000_000u64
+    let e_old = IdempotencyEntry { key: "old", method: "POST", path: "/a", status: 200u16, content_type: "application/json", body: "{}", created_at_ms: now - 100_000_000u64 }
+    let e1 = IdempotencyEntry { key: "k1", method: "PUT", path: "/api/v1/settings/appearance", status: 200u16, content_type: "application/json", body: "{\"rev\":1}", created_at_ms: now - 1_000u64 }
+    let e2 = IdempotencyEntry { key: "k2", method: "PUT", path: "/api/v1/settings/appearance", status: 200u16, content_type: "application/json", body: "{\"rev\":2}", created_at_ms: now - 500u64 }
+    let entries: Vec<IdempotencyEntry> = [e_old, e1.clone(), e2.clone()]
+    let pruned = idem_prune(entries, now, IDEMPOTENCY_CAP)
+    assert pruned.len() == 2u64
+    assert idem_find(pruned, "k1", now) is .Some(_)
+    assert idem_find(pruned, "old", now) is .None
+    assert idem_find(pruned, "k1", now + IDEMPOTENCY_TTL_MS + 1u64) is .None
+
+    let e3 = IdempotencyEntry { key: "k3", method: "PUT", path: "/api/v1/settings/appearance", status: 200u16, content_type: "application/json", body: "{\"rev\":3}", created_at_ms: now }
+    let three: Vec<IdempotencyEntry> = [e1, e2, e3]
+    let capped = idem_prune(three, now, 2u64)
+    assert capped.len() == 2u64
+    assert idem_find(capped, "k1", now) is .None
+    assert idem_find(capped, "k3", now) is .Some(_)
+}
+
+test "guarded dispatch enforces scope and epoch headers" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-hg-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, _csrf) = tools_seed_and_login(db.clone())
+
+                        let bad_scope: Vec<HttpHeader> = [HttpHeader { name: "x-cosmos-scope-id", value: "/L9/other" }]
+                        let r1 = dispatch_live_guarded(state_root, req("GET", "/api/v1/health", bad_scope, ""), db.clone(), true, false, "/api/v1/health")
+                        assert r1.status == 403u16
+                        assert r1.body.contains("scope_not_provisioned")
+
+                        let malformed: Vec<HttpHeader> = [HttpHeader { name: "x-cosmos-scope-id", value: "garbage" }]
+                        let r2 = dispatch_live_guarded(state_root, req("GET", "/api/v1/health", malformed, ""), db.clone(), true, false, "/api/v1/health")
+                        assert r2.status == 400u16
+                        assert r2.body.contains("scope_header_invalid")
+
+                        let good_scope: Vec<HttpHeader> = [HttpHeader { name: "x-cosmos-scope-id", value: "/L8/default" }]
+                        let r3 = dispatch_live_guarded(state_root, req("GET", "/api/v1/health", good_scope, ""), db.clone(), true, false, "/api/v1/health")
+                        assert r3.status == 200u16
+
+                        let epoch_bad: Vec<HttpHeader> = [HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" }, HttpHeader { name: "x-cosmos-epoch", value: "abc" }]
+                        let r4 = dispatch_live_guarded(state_root, req("GET", "/api/v1/health", epoch_bad, ""), db.clone(), true, false, "/api/v1/health")
+                        assert r4.status == 400u16
+                        assert r4.body.contains("epoch_invalid")
+
+                        let epoch_ok: Vec<HttpHeader> = [HttpHeader { name: "cookie", value: "cosmos_session=${raw_token}" }, HttpHeader { name: "x-cosmos-epoch", value: "0" }]
+                        let r5 = dispatch_live_guarded(state_root, req("GET", "/api/v1/health", epoch_ok, ""), db.clone(), true, false, "/api/v1/health")
+                        assert r5.status == 200u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "guarded dispatch replays keyed mutations and rejects key reuse" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-hg-idem-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let put_path = "/api/v1/settings/appearance"
+
+                        let first = dispatch_live_guarded(state_root, req("PUT", put_path, hg_put_vec(raw_token.clone(), csrf, "k1"), "{\"expected_revision\":0}"), db.clone(), true, false, put_path)
+                        assert first.status == 200u16
+
+                        // Same key with a body that would CONFLICT if executed
+                        // (expected_revision 999): the replay must return the
+                        // stored 200 instead.
+                        let replay = dispatch_live_guarded(state_root, req("PUT", put_path, hg_put_vec(raw_token.clone(), csrf, "k1"), "{\"expected_revision\":999}"), db.clone(), true, false, put_path)
+                        assert replay.status == 200u16
+                        assert replay.body == first.body
+
+                        // Key reuse on a different method/path → 409 before the chain.
+                        let mismatch = dispatch_live_guarded(state_root, req("POST", "/api/v1/followups", hg_put_vec(raw_token.clone(), csrf, "k1"), "{\"text\":\"x\"}"), db.clone(), true, false, "/api/v1/followups")
+                        assert mismatch.status == 409u16
+                        assert mismatch.body.contains("idempotency_key_mismatch")
+
+                        // Fresh key executes normally (revision sent as a
+                        // JSON string — the settings wire format).
+                        let fresh = dispatch_live_guarded(state_root, req("PUT", put_path, hg_put_vec(raw_token.clone(), csrf, "k2"), "{\"expected_revision\":\"1\"}"), db.clone(), true, false, put_path)
+                        assert fresh.status == 200u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "clear session reply carries auth reason header" {
+    let r = clear_session_reply(401u16, "unauthorized", "sign_in_required", false)
+    assert r.extra_headers.len() == 1u64
+    assert r.extra_headers[0].name == "x-cosmos-auth-reason"
+    assert r.extra_headers[0].value == "session_invalid"
+    let raw = http_response(r)
+    assert raw.starts_with("HTTP/1.1 401 Unauthorized")
+    assert raw.contains("x-cosmos-auth-reason: session_invalid")
+}

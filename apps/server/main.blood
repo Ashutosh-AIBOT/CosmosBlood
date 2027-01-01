@@ -56,7 +56,13 @@ fn http_response(reply: HttpReply) -> str {
         else { "OK" }
     let extra = if (reply.content_type.starts_with("text/event-stream")) { "X-Accel-Buffering: no\r\nX-Content-Type-Options: nosniff\r\n" } else { "X-Content-Type-Options: nosniff\r\n" }
     let cookie_line = match (reply.set_cookie) { .Some(c) => "Set-Cookie: ${c}\r\n", .None => "" }
-    "HTTP/1.1 ${reply.status} ${reason}\r\nContent-Type: ${reply.content_type}\r\nContent-Length: ${reply.body.len()}\r\n${extra}${cookie_line}Connection: close\r\nCache-Control: no-store\r\n\r\n${reply.body}"
+    let custom_lines = "".clone()
+    for h in reply.extra_headers.clone() {
+        let name_ok = !h.name.is_empty() && !h.name.contains(":") && !h.name.contains("\r") && !h.name.contains("\n")
+        let value_ok = !h.value.contains("\r") && !h.value.contains("\n")
+        if (name_ok && value_ok) { custom_lines.push("${h.name}: ${h.value}\r\n") }
+    }
+    "HTTP/1.1 ${reply.status} ${reason}\r\nContent-Type: ${reply.content_type}\r\nContent-Length: ${reply.body.len()}\r\n${extra}${custom_lines}${cookie_line}Connection: close\r\nCache-Control: no-store\r\n\r\n${reply.body}"
 }
 
 fn try_serve_static(web_dist: Option<str>, raw_path: str) -> Option<HttpReply> needs { std.sys.Fs } {

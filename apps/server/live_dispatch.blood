@@ -30,7 +30,10 @@ fn auth_status_for_db(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest, sec
     }
 }
 fn clear_session_reply(status: u16, code: str, message: str, secure_cookie: bool) -> HttpReply {
-    HttpReply { status, content_type: "application/json", body: json_error(code, message), set_cookie: .Some(cosmos.security.build_clear_session_cookie(secure_cookie)) }
+    // Ticket 119: the client clears its in-memory session only when this header
+    // says session_expired/session_invalid (frontend shared/api/client.ts).
+    let reason_headers: Vec<HttpHeader> = [HttpHeader { name: "x-cosmos-auth-reason", value: "session_invalid" }]
+    HttpReply { status, content_type: "application/json", body: json_error(code, message), set_cookie: .Some(cosmos.security.build_clear_session_cookie(secure_cookie)), extra_headers: reason_headers }
 }
 pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> Option<HttpReply>
     needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }

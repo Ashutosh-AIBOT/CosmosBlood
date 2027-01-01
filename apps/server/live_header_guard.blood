@@ -1,0 +1,252 @@
+namespace cosmos.server
+
+// Ticket 119: server-side enforcement of the client's scope-fencing and
+// idempotency contract (X-Cosmos-Scope-Id, X-Cosmos-Epoch, Idempotency-Key).
+// The client (frontend/src/shared/api/client.ts) sends these on every call;
+// enforcement keeps stale-scope/stale-epoch requests from mutating state and
+// replays completed mutations for retried keys.
+
+pub const IDEMPOTENCY_FILE_MODE: u32 = 384u32 // 0600
+pub const IDEMPOTENCY_TTL_MS: u64 = 86400000u64 // 24h
+pub const IDEMPOTENCY_CAP: u64 = 1000u64
+pub const IDEMPOTENCY_MAX_BYTES: u64 = 2097152u64 // 2 MiB
+pub const SCOPE_PROVISIONED_SEGMENT: str = "default"
+
+@derive(Eq, Show, std.Json)
+pub struct IdempotencyEntry {
+    pub key: str
+    pub method: str
+    pub path: str
+    pub status: u16
+    pub content_type: str
+    pub body: str
+    pub created_at_ms: u64
+}
+
+// Scope fencing: well-formed scope paths look like /L<level>/<segment>. The
+// server provisions only the default scope today (auth_ctx_from_row pins
+// active_scope_id "default"; no server-side scope switch exists yet), so any
+// other provisioned segment is rejected until scope switching is wired (P1+).
+pub fn scope_header_verdict(raw: str) -> str {
+    let s = raw.trim()
+    if (s.is_empty()) { return "ok" }
+    if (!s.starts_with("/L") || s.len() <= 3u64) { return "invalid" }
+    let tail = s[2u64..s.len()]
+    let slash = try { std.text.find(tail, "/")? } catch {
+        std.NotFound {} => { return "invalid" },
+    }
+    let seg = s[(2u64 + slash + 1u64)..s.len()]
+    if (seg.is_empty()) { return "invalid" }
+    if (seg == SCOPE_PROVISIONED_SEGMENT) { return "ok" }
+    "not_provisioned"
+}
+
+pub fn epoch_stale(client_epoch: u64, session_epoch: i64) -> bool {
+    let srv = if (session_epoch > 0i64) { session_epoch.to_u64() } else { 0u64 }
+    client_epoch < srv
+}
+
+fn idem_dir(state_root: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/idempotency"
+}
+
+fn idem_path(state_root: str, tenant_id: str) -> str fails { cosmos.contracts.AppError } {
+    if (!chat_msg_safe_segment(tenant_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tenant_id_invalid", "use_safe_tenant_id")
+    }
+    let dir = idem_dir(state_root)?
+    "${dir}/${tenant_id.trim()}.json"
+}
+
+fn idem_ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "idem_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "idem_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn idem_read(path: str) -> Vec<IdempotencyEntry> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "idem_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, IDEMPOTENCY_MAX_BYTES) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let text = std.text.from_utf8_lossy(raw.view_of())
+    if (text.trim().is_empty()) { return [] }
+    std.json.decode<Vec<IdempotencyEntry>>(text) catch {
+        _ => fail cosmos.contracts.AppError.new(.InternalError, "idem_file_corrupt", "inspect_or_restore_idempotency_file"),
+    }
+}
+
+fn idem_write(path: str, entries: Vec<IdempotencyEntry>) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    // Ensure the parent directory exists (AtomicFile.create needs it).
+    let slash = -1i64
+    let i = 0u64
+    while (i < path.len()) {
+        if (path[i..(i + 1u64)] == "/") { slash = i.to_i64() }
+        i = i + 1u64
+    }
+    if (slash >= 0i64) {
+        idem_ensure_dir(path[0..slash.to_u64()])?
+    }
+    let encoded = std.json.encode<Vec<IdempotencyEntry>>(entries)
+    if (encoded.len() > IDEMPOTENCY_MAX_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "idempotency_too_large", "prune_idempotency")
+    }
+    let af = std.sys.AtomicFile.create(path, IDEMPOTENCY_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    let payload = std.bytes.of_str(encoded)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "idem_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+// Drop expired entries; when over cap keep the newest `cap` entries.
+pub fn idem_prune(entries: Vec<IdempotencyEntry>, now: u64, cap: u64) -> Vec<IdempotencyEntry> {
+    let fresh: Vec<IdempotencyEntry> = []
+    for e in entries {
+        if (now >= e.created_at_ms && (now - e.created_at_ms) <= IDEMPOTENCY_TTL_MS) { fresh.push(e.clone()) }
+    }
+    if (fresh.len() <= cap) { return fresh }
+    let start = fresh.len() - cap
+    let out: Vec<IdempotencyEntry> = []
+    let i = start
+    while (i < fresh.len()) {
+        out.push(fresh[i].clone())
+        i = i + 1u64
+    }
+    out
+}
+
+pub fn idem_find(entries: Vec<IdempotencyEntry>, key: str, now: u64) -> Option<IdempotencyEntry> {
+    for e in entries {
+        if (e.key == key && now >= e.created_at_ms && (now - e.created_at_ms) <= IDEMPOTENCY_TTL_MS) {
+            return .Some(e.clone())
+        }
+    }
+    .None
+}
+
+// Guarded dispatch wrapper: scope fencing → epoch fencing → idempotency
+// replay/record around the full live chain. Best-effort idempotency store:
+// a store failure never misreports a completed mutation.
+pub fn dispatch_live_guarded(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    db_ok: bool,
+    secure_cookie: bool,
+    p: str,
+) -> HttpReply
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Net, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    match header_value(req, "x-cosmos-scope-id") {
+        .Some(raw) => {
+            let verdict = scope_header_verdict(raw)
+            if (verdict == "invalid") {
+                return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "scope_header_invalid"), set_cookie: .None }
+            }
+            if (verdict == "not_provisioned") {
+                return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "scope_not_provisioned"), set_cookie: .None }
+            }
+        },
+        .None => { },
+    }
+    let session = lookup_session_active(db, req)
+    match header_value(req, "x-cosmos-epoch") {
+        .Some(raw) => {
+            let parsed = try { std.num.parse_u64(raw.trim())? } catch {
+                std.Malformed { .. } | std.Overflow { .. } => {
+                    return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "epoch_invalid"), set_cookie: .None }
+                }
+            }
+            let srv_epoch = match session { .Some(s) => s.session.world_epoch, .None => 0i64 }
+            if (epoch_stale(parsed, srv_epoch)) {
+                return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "epoch_stale"), set_cookie: .None }
+            }
+        },
+        .None => { },
+    }
+    let m = req.method.trim().upper()
+    let is_mutation = (m == "POST" || m == "PUT" || m == "PATCH" || m == "DELETE")
+    let idem_key = (header_value(req, "idempotency-key") ?? "").trim()
+    let tenant = match session { .Some(s) => s.session.tenant_id.clone(), .None => "".clone() }
+    if (!is_mutation || idem_key.is_empty() || tenant.is_empty() || !chat_msg_safe_segment(idem_key) || !chat_msg_safe_segment(tenant)) {
+        return dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
+    }
+    let path_r = try { idem_path(state_root, tenant)? } catch {
+        cosmos.contracts.AppError { .. } => { return dispatch_chain_tools(req, db, db_ok, secure_cookie, p) },
+    }
+    let read_r = try { idem_read(path_r)? } catch {
+        cosmos.contracts.AppError { .. } => [],
+    }
+    let now = now_ms().to_u64()
+    let entries = idem_prune(read_r, now, IDEMPOTENCY_CAP)
+    match idem_find(entries.clone(), idem_key, now) {
+        .Some(e) => {
+            if (e.method != m || e.path != req.path.trim()) {
+                return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "idempotency_key_mismatch"), set_cookie: .None }
+            }
+            return HttpReply { status: e.status, content_type: e.content_type, body: e.body, set_cookie: .None }
+        },
+        .None => { },
+    }
+    let reply = dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
+    if (reply.status >= 200u16 && reply.status < 300u16) {
+        let entry = IdempotencyEntry {
+            key: idem_key,
+            method: m,
+            path: req.path.trim(),
+            status: reply.status,
+            content_type: reply.content_type.clone(),
+            body: reply.body.clone(),
+            created_at_ms: now,
+        }
+        let updated = entries
+        updated.push(entry)
+        idem_write(path_r, updated) catch {
+            cosmos.contracts.AppError { .. } => {
+                // Best-effort: the mutation itself already succeeded.
+            },
+        }
+    }
+    reply
+}

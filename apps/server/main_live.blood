@@ -40,16 +40,19 @@ fn serve_once_live(
         .None => false,
         .Some(client) => {
             let raw = read_stream(client)
+            let state_root_env = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
             let _handled = match (parse_http_request(raw)) {
                 .Some(req) => {
                     let p = req.path.clone()
+                    // Ticket 119: scope/epoch fencing + idempotency replay wrap
+                    // the whole live chain for every non-static request.
                     let reply = if (req.method == "GET") {
                         match try_serve_static(web_dist, p) {
                             .Some(static_reply) => static_reply,
-                            .None => dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
+                            .None => dispatch_live_guarded(state_root_env.clone(), req, db, db_ok, secure_cookie, p)
                         }
                     } else {
-                        dispatch_chain_tools(req, db, db_ok, secure_cookie, p)
+                        dispatch_live_guarded(state_root_env.clone(), req, db, db_ok, secure_cookie, p)
                     }
                     send_all(client, http_response(reply))
                 },

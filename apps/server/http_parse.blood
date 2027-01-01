@@ -3,7 +3,7 @@ namespace cosmos.server
 pub const MAX_HTTP_HEAD_BYTES: u64 = 16384u64
 pub const MAX_HTTP_BODY_BYTES: u64 = 10485760u64
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct HttpHeader {
     pub name: str
     pub value: str
