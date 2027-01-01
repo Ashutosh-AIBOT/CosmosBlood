@@ -1,16 +1,23 @@
 import React from 'react';
+import { ProfileSubNav } from './ProfileSubNav.tsx';
+import { ProfilePersonalSidebar } from './ProfilePersonalSidebar.tsx';
+import { ProfileHeroCard } from './ProfileHeroCard.tsx';
+import { ProfileDirectoryPanel } from './ProfileDirectoryPanel.tsx';
+import { ProfileAlertsPanel } from './ProfileAlertsPanel.tsx';
 
 export function ProfileModeView(): JSX.Element {
   return (
-    <section className="cosmos-card cosmos-stack" aria-label="Profile Mode">
-      <h1>Profile</h1>
-      <p className="cosmos-muted">
-        Personal identity, companies, feed, and messaging &mdash; linked through Settings &gt; Profile.
-      </p>
-      <div className="cosmos-row">
-        <button type="button" className="cosmos-btn-secondary">Edit Profile</button>
-        <button type="button" className="cosmos-btn-secondary">My Companies</button>
-        <button type="button" className="cosmos-btn-secondary">Messages</button>
+    <section className="cosmos-profile-mode" aria-label="Profile mode">
+      <ProfileSubNav />
+      <div className="cosmos-profile-body">
+        <aside className="cosmos-profile-sidebar">
+          <ProfilePersonalSidebar />
+        </aside>
+        <main className="cosmos-profile-main">
+          <ProfileHeroCard />
+          <ProfileDirectoryPanel />
+          <ProfileAlertsPanel />
+        </main>
       </div>
     </section>
   );
