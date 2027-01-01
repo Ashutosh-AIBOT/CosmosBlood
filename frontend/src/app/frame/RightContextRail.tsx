@@ -26,14 +26,8 @@ export function RightContextRail({
   scopeLevel,
   cardTitle,
   mcpStatus,
-}: RightContextRailProps): JSX.Element {
-  const [resizing, setResizing] = useState(false);
-  const [width, setWidth] = useState(320);
-
-  const startResize = (e: React.MouseEvent) => {
-    e.preventDefault();
-    setResizing(true);
-  };
+}: RightContextRailProps): React.JSX.Element {
+  const [width] = useState(320);
 
   return (
     <aside
@@ -93,7 +87,7 @@ export function RightContextRail({
                 </div>
                 <div className="cosmos-right-context-field">
                   <span className="cosmos-right-context-field-label">Related Project Card</span>
-                  <span className="cosmos-right-context-field-value">Profile Home / none</span>
+                  <span className="cosmos-right-context-field-value">{scopeLevel === 'L10' ? (cardTitle ?? 'Project Card') : 'Select from L9 Workspace'}</span>
                 </div>
               </>
             )}

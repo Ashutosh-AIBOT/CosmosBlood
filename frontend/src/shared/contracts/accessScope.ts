@@ -1,4 +1,4 @@
-// Pure zero-I/O contract for the L1–L12 Universal Identity Hierarchy.
+// Pure zero-I/O contract for the L1–L10 Universal Identity Hierarchy.
 // Zero imports from legacy repos. Zero secrets, zero brand leaks (cosmos-* only).
 export type Level =
   | 'Absolute'
@@ -11,9 +11,7 @@ export type Level =
   | 'L7'
   | 'L8'
   | 'L9'
-  | 'L10'
-  | 'L11'
-  | 'L12';
+  | 'L10';
 
 export const LEVEL_RANK: Record<Level, number> = {
   Absolute: 0,
@@ -27,8 +25,6 @@ export const LEVEL_RANK: Record<Level, number> = {
   L8: 8,
   L9: 9,
   L10: 10,
-  L11: 11,
-  L12: 12,
 };
 
 export const LEVEL_NAMES: Record<Level, string> = {
@@ -42,9 +38,7 @@ export const LEVEL_NAMES: Record<Level, string> = {
   L7: 'Place / Observatory',
   L8: 'User (Earthly Identity)',
   L9: 'Company / Workspace',
-  L10: 'Profile / Connected Account',
-  L11: 'Profile Home Card',
-  L12: 'Project Card',
+  L10: 'Project Card',
 };
 
 export const LEVEL_GROUPS: Record<string, Level[]> = {
@@ -53,8 +47,7 @@ export const LEVEL_GROUPS: Record<string, Level[]> = {
   Cosmos: ['L3', 'L4', 'L5', 'L6', 'L7'],
   Personal: ['L8'],
   Organizations: ['L9'],
-  Profiles: ['L10', 'L11'],
-  Projects: ['L12'],
+  Projects: ['L10'],
 };
 
 export interface ScopeTarget {

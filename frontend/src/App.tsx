@@ -73,8 +73,8 @@ export function App(): React.JSX.Element {
   const [authRequired, setAuthRequired] = useState(true);
   const creatorUnlocked = !authRequired;
   const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
-    { key: 'user', label: 'User (Earthly Identity) · L8', level: 'L8' },
-    { key: 'scope:L9', label: 'Company (L9)', level: 'L9' },
+    { key: 'person:owner', label: 'User (Earthly Identity) · L8', level: 'L8' },
+    { key: 'scope:L9', label: 'Company / Workspace (L9)', level: 'L9' },
   ]);
   const purgeRegistry = useMemo(() => createScopePurgeRegistry(1), []);
 
@@ -83,7 +83,7 @@ export function App(): React.JSX.Element {
     scopeId: 'owner',
     entityId: null,
     label: 'User (Earthly Identity)',
-    personName: 'Ashutosh',
+    personName: 'Owner',
     creatorUnlocked,
   });
 

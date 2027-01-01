@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import './CardAgentHost.css';
 
-type Level = 'Absolute' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10' | 'L11' | 'L12';
+type Level = 'Absolute' | 'L1' | 'L2' | 'L3' | 'L4' | 'L5' | 'L6' | 'L7' | 'L8' | 'L9' | 'L10';
 
 interface CardAgentHostProps {
   cardId: string;
@@ -32,7 +32,7 @@ export function CardAgentHost({
   displayTitle,
   mode,
   compact = false,
-}: CardAgentHostProps): JSX.Element {
+}: CardAgentHostProps): React.JSX.Element {
   const [threads, setThreads] = useState<ThreadEntry[]>([]);
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
