@@ -1,45 +1,47 @@
 @layer components {
-  :where(.cosmos-mode-btn) {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 6px 12px;
+  :where(.cosmos-mode-rect-btn) {
+    height: 32px;
+    padding: 0 12px;
     border: 1px solid var(--line);
     border-radius: var(--r-md, 8px);
-    background: var(--surface);
+    background: var(--page);
     color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
     font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 600;
+    line-height: 1;
+    white-space: nowrap;
     cursor: pointer;
-    transition: background var(--fast, 110ms) var(--ease, ease), border-color var(--fast, 110ms) var(--ease, ease);
+    flex-shrink: 0;
+    margin-right: 4px;
+    transition: background var(--fast, 110ms) var(--ease, ease), border-color var(--fast, 110ms) var(--ease, ease), box-shadow var(--fast, 110ms) var(--ease, ease);
   }
 
-  :where(.cosmos-mode-btn:hover:not(:disabled)) {
-    background: var(--hover);
-    color: var(--text);
-    border-color: var(--primary);
-  }
-
-  :where(.cosmos-mode-btn[aria-expanded='true']) {
+  :where(.cosmos-mode-rect-btn:hover:not(:disabled)),
+  :where(.cosmos-mode-rect-btn.is-open) {
     background: var(--selected);
     border-color: var(--primary);
     color: var(--text);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent);
   }
 
-  :where(.cosmos-mode-icon) {
-    font-size: 14px;
-  }
-
-  :where(.cosmos-mode-caret) {
-    font-size: 10px;
-    opacity: 0.6;
+  :where(.cosmos-mode-rect-icon) { display: inline-flex; align-items: center; color: var(--primary); }
+  :where(.cosmos-mode-rect-label) { letter-spacing: 0.01em; }
+  :where(.cosmos-mode-rect-caret) { display: inline-flex; align-items: center; color: var(--muted); }
+  :where(.cosmos-level-orb.is-open) {
+    border-color: var(--primary);
+    background: var(--selected);
+    color: var(--primary);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
   }
 
   :where(.cosmos-workspace-popover) {
     position: fixed;
     z-index: var(--z-popover, 100);
-    top: 48px;
-    left: 0;
-    min-width: 220px;
+    min-width: 224px;
     max-width: 260px;
     background: var(--surface);
     border: 1px solid var(--line);
@@ -61,47 +63,38 @@
 
   :where(.cosmos-workspace-popover-header h2) {
     margin: 0;
-    font-size: calc(var(--ui-scale, 1) * 14px);
-    font-weight: 600;
-    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
   }
 
   :where(.cosmos-workspace-popover-close) {
-    width: 24px;
-    height: 24px;
-    padding: 4px;
+    width: 22px;
+    height: 22px;
     border: 1px solid var(--line);
     border-radius: var(--r-md, 8px);
-    background: var(--page);
+    background: var(--surface);
     color: var(--muted);
     cursor: pointer;
-    font-size: 14px;
-    line-height: 1;
+    font-size: 11px;
     display: flex;
     align-items: center;
     justify-content: center;
   }
 
-  :where(.cosmos-workspace-popover-close:hover) {
-    background: var(--hover);
-    color: var(--text);
-  }
-
-  :where(.cosmos-workspace-popover-list) {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 6px 0;
-  }
+  :where(.cosmos-workspace-popover-close:hover) { background: var(--hover); color: var(--text); }
+  :where(.cosmos-workspace-popover-list) { display: flex; flex-direction: column; gap: 2px; padding: 6px; }
 
   :where(.cosmos-workspace-popover-item) {
     display: flex;
     align-items: center;
     gap: 10px;
     width: 100%;
-    padding: 8px 14px;
+    padding: 8px 10px;
     border: 0;
-    border-radius: 0;
+    border-radius: var(--r-md, 8px);
     background: transparent;
     color: var(--text);
     font-size: calc(var(--ui-scale, 1) * 13px);
@@ -109,42 +102,169 @@
     text-align: left;
   }
 
-  :where(.cosmos-workspace-popover-item:hover) {
-    background: var(--hover);
+  :where(.cosmos-workspace-popover-item:hover) { background: var(--hover); }
+  :where(.cosmos-workspace-popover-item.is-active) { background: var(--selected); color: var(--primary); font-weight: 600; }
+  :where(.cosmos-workspace-popover-check) { margin-left: auto; color: var(--primary); font-size: 12px; font-weight: 700; }
+  :where(.cosmos-workspace-popover-divider) { height: 1px; background: var(--line); margin: 4px 0; }
+  :where(.cosmos-workspace-popover-signout) { color: var(--danger); border-radius: 0; padding: 9px 14px; }
+  :where(.cosmos-workspace-popover-signout:hover) { background: var(--danger-soft); }
+  :where(.cosmos-workspace-popover-icon) { font-size: 14px; width: 18px; text-align: center; }
+  :where(.cosmos-workspace-popover-label) { font-weight: 500; }
+
+  :where(.cosmos-orb-dropdown) {
+    position: fixed;
+    z-index: var(--z-popover, 100);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--r-lg, 12px);
+    box-shadow: var(--shadow-2);
+    color: var(--text);
+    max-height: min(500px, calc(100vh - 64px));
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    animation: cosmos-popover-fade var(--fast, 110ms) var(--ease, ease);
   }
 
-  :where(.cosmos-workspace-popover-divider) {
-    height: 1px;
-    background: var(--line);
-    margin: 6px 0;
+  :where(.cosmos-orb-dropdown-header) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: calc(100% - 16px);
+    margin: 8px;
+    padding: 8px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px);
+    background: var(--page);
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
   }
 
-  :where(.cosmos-workspace-popover-signout) {
-    color: var(--danger);
+  :where(.cosmos-orb-dropdown-header:hover),
+  :where(.cosmos-orb-dropdown-header.is-active) {
+    border-color: var(--primary);
+    background: var(--selected);
   }
 
-  :where(.cosmos-workspace-popover-signout:hover) {
-    background: var(--danger-soft);
+  :where(.cosmos-orb-dropdown-badge) {
+    padding: 2px 6px;
+    border-radius: var(--r-md, 6px);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--primary);
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    flex-shrink: 0;
   }
 
-  :where(.cosmos-workspace-popover-icon) {
-    font-size: 16px;
-    width: 20px;
-    text-align: center;
+  :where(.cosmos-orb-dropdown-hicon) { font-size: 16px; flex-shrink: 0; }
+  :where(.cosmos-orb-dropdown-htext) { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  :where(.cosmos-orb-dropdown-title) { font-size: calc(var(--ui-scale, 1) * 13px); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :where(.cosmos-orb-dropdown-subtitle) { font-size: calc(var(--ui-scale, 1) * 11px); color: var(--muted); }
+
+  :where(.cosmos-orb-dropdown-search) { padding: 0 10px 8px; border-bottom: 1px solid var(--line); }
+  :where(.cosmos-orb-dropdown-search input) {
+    width: 100%;
+    padding: 7px 10px;
+    border-radius: var(--r-md, 8px);
+    border: 1px solid var(--primary);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    outline: none;
   }
 
-  :where(.cosmos-workspace-popover-label) {
-    font-weight: 500;
+  :where(.cosmos-orb-dropdown-body) { overflow-y: auto; flex: 1; min-height: 0; padding: 6px; }
+  :where(.cosmos-orb-dropdown-section + .cosmos-orb-dropdown-section) { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+  :where(.cosmos-orb-dropdown-section-title) {
+    padding: 4px 10px 6px;
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  :where(.cosmos-orb-dropdown-empty) { padding: 8px 10px; font-size: calc(var(--ui-scale, 1) * 12px); color: var(--muted); text-align: center; }
+
+  :where(.cosmos-orb-dropdown-item) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 8px 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-orb-dropdown-item:hover:not(:disabled)) { background: var(--hover); }
+  :where(.cosmos-orb-dropdown-item.is-active) { background: var(--selected); color: var(--primary); font-weight: 600; }
+  :where(.cosmos-orb-dropdown-item.is-disabled) { opacity: 0.5; cursor: not-allowed; }
+  :where(.cosmos-orb-dropdown-item-icon) { width: 18px; text-align: center; font-size: 14px; flex-shrink: 0; }
+  :where(.cosmos-orb-dropdown-item-text) { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+  :where(.cosmos-orb-dropdown-item-label) { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :where(.cosmos-orb-dropdown-item-sub) { font-size: calc(var(--ui-scale, 1) * 11px); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  :where(.cosmos-orb-dropdown-dot) { width: 6px; height: 6px; border-radius: 999px; background: var(--ok); flex-shrink: 0; }
+  :where(.cosmos-orb-dropdown-check) { margin-left: auto; color: var(--primary); font-size: 12px; font-weight: 700; flex-shrink: 0; }
+
+  :where(.cosmos-orb-dropdown-footer) { border-top: 1px solid var(--line); padding: 6px; display: flex; flex-direction: column; gap: 4px; background: var(--page); }
+  :where(.cosmos-orb-dropdown-create-btn) {
+    width: 100%;
+    padding: 7px 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--primary);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 600;
+    cursor: pointer;
+    text-align: left;
+  }
+
+  :where(.cosmos-orb-dropdown-create-btn:hover) { background: var(--hover); }
+  :where(.cosmos-orb-dropdown-create-form) { display: flex; align-items: center; gap: 6px; padding: 2px; }
+  :where(.cosmos-orb-dropdown-create-form input) {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 8px;
+    border-radius: var(--r-md, 8px);
+    border: 1px solid var(--primary);
+    background: var(--surface);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    outline: none;
+  }
+
+  :where(.cosmos-orb-dropdown-create-go) {
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: var(--primary);
+    color: var(--on-primary, var(--page));
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  :where(.cosmos-orb-dropdown-create-cancel) {
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 12px;
+    cursor: pointer;
   }
 
   @keyframes cosmos-popover-fade {
-    from {
-      opacity: 0;
-      transform: translateY(-4px);
-    }
-    to {
-      opacity: 1;
-      transform: translateY(0);
-    }
+    from { opacity: 0; transform: translateY(-4px); }
+    to { opacity: 1; transform: translateY(0); }
   }
 }

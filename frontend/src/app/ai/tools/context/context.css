@@ -1,0 +1,68 @@
+@layer components {
+  :where(.cosmos-tool-context) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+
+  :where(.cosmos-tool-context-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--surface);
+  }
+
+  :where(.cosmos-tool-context-title) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--muted);
+  }
+
+  :where(.cosmos-tool-context-cli-row) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+
+  :where(.cosmos-tool-context-cli-name) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-context-cli-state) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+  }
+
+  :where(.cosmos-tool-context-cli-state.is-ready) {
+    color: var(--green);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-tool-context-warn) {
+    color: var(--danger);
+  }
+
+  :where(.cosmos-tool-context-btn) {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+
+  :where(.cosmos-tool-context-btn:hover) {
+    background: var(--hover);
+  }
+}

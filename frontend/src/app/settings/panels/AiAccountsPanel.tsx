@@ -26,7 +26,7 @@ export function AiAccountsPanel({
   clis,
   onAccountSelect,
   onAccentChange,
-}: AiAccountsPanelProps): JSX.Element {
+}: AiAccountsPanelProps): React.JSX.Element {
   const installed = clis.filter((c) => c.installed).length;
 
   return (

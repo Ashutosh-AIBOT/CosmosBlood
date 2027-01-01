@@ -23,7 +23,7 @@ export function SystemMaintenancePanel({
   autoUpdate, logLevel, backupPath,
   onAutoUpdateChange, onLogLevelChange, onBackupPathChange,
   onClearCache, onRunDiagnostics,
-}: SystemMaintenancePanelProps): JSX.Element {
+}: SystemMaintenancePanelProps): React.JSX.Element {
   const engine = health?.engine ?? 'blood';
   const dbOk = health?.db_ok ?? false;
 

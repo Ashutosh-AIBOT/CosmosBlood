@@ -42,22 +42,17 @@ export function SmartAiPages({
 }: SmartAiPagesProps): React.JSX.Element {
   if (item === 'cosmos-agent') {
     return (
-      <section className="cosmos-smart-ai-page">
-        <div className="cosmos-page-header">
-          <h2 className="cosmos-page-title">Cosmos Agent</h2>
-          <span className="cosmos-page-badge">{level}</span>
-        </div>
-        <CosmosAgentPanel
-          cardId={cardId}
-          scopeLevel={level as any}
-          worldEpoch={worldEpoch}
-          displayTitle="Cosmos Agent"
-          clis={clis}
-          mcp={mcp}
-          accountKey={accountKey ?? undefined}
-          onOpenSettingsSection={onOpenSettingsSection}
-        />
-      </section>
+      <CosmosAgentPanel
+        cardId={cardId}
+        scopeLevel={level}
+        worldEpoch={worldEpoch}
+        displayTitle="Cosmos Agent"
+        clis={clis}
+        mcp={mcp}
+        compact
+        accountKey={accountKey ?? undefined}
+        onOpenSettingsSection={onOpenSettingsSection}
+      />
     );
   }
 

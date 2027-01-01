@@ -8,7 +8,7 @@ interface DeleteCardModalProps {
   onDelete: () => void;
 }
 
-export function DeleteCardModal({ open, cardTitle, onClose, onDelete }: DeleteCardModalProps): JSX.Element {
+export function DeleteCardModal({ open, cardTitle, onClose, onDelete }: DeleteCardModalProps): React.JSX.Element | null {
   if (!open) return null;
 
   return (

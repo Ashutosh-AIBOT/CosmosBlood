@@ -22,11 +22,11 @@ const baseScope: ScopeTarget = {
   creatorUnlocked: false,
 };
 
-test('LEVEL_RANK maps all 13 levels deterministically', () => {
+test('LEVEL_RANK maps all 11 levels deterministically', () => {
   assert.equal(LEVEL_RANK.Absolute, 0);
   assert.equal(LEVEL_RANK.L1, 1);
   assert.equal(LEVEL_RANK.L8, 8);
-  assert.equal(LEVEL_RANK.L12, 12);
+  assert.equal(LEVEL_RANK.L10, 10);
 });
 
 test('LEVEL_NAMES covers all levels', () => {
@@ -67,7 +67,7 @@ test('parseScopeKey reverses scopeAccountKey', () => {
   assert.equal(parseScopeKey('bogus'), null);
 });
 
-test('isLevelVisible: L8 sees L8–L12 but not L1–L7', () => {
+test('isLevelVisible: L8 sees L8–L10 but not L1–L7', () => {
   assert.equal(isLevelVisible(baseScope, 'L8'), true);
   assert.equal(isLevelVisible(baseScope, 'L9'), true);
   assert.equal(isLevelVisible(baseScope, 'L1'), false);
@@ -84,7 +84,7 @@ test('isLevelVisible: non-Absolute sees target rank >= scope rank', () => {
   const l1: ScopeTarget = { ...baseScope, level: 'L1', scopeId: null, label: 'The Void (L1)' };
   assert.equal(isLevelVisible(l1, 'L1'), true);
   assert.equal(isLevelVisible(l1, 'L8'), true);
-  assert.equal(isLevelVisible(l1, 'L12'), true);
+  assert.equal(isLevelVisible(l1, 'L10'), true);
 });
 
 test('isEntityVisible blocks cross-entity when pinned', () => {

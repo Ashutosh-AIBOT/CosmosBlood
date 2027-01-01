@@ -5,6 +5,7 @@ import { WorkspaceOmnibox } from './WorkspaceOmnibox.tsx';
 import { CardFrameShell } from '../frame/CardFrameShell.tsx';
 import { CreateCardModal } from './CreateCardModal.tsx';
 import { DeleteCardModal } from './DeleteCardModal.tsx';
+import type { AgentCliEntry, AgentMcpStatus } from '../ai/CosmosAgentPanel.tsx';
 import './workspace-layout.css';
 import './workspace-card.css';
 
@@ -19,6 +20,10 @@ interface WorkspaceModeViewProps {
   onCreateCard: (title: string) => void;
   onDeleteCard: (id: string) => void;
   accountKey?: string;
+  clis?: AgentCliEntry[];
+  mcp?: AgentMcpStatus | null;
+  worldEpoch?: number;
+  onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
 export function WorkspaceModeView({
@@ -32,6 +37,10 @@ export function WorkspaceModeView({
   onCreateCard,
   onDeleteCard,
   accountKey,
+  clis = [],
+  mcp = null,
+  worldEpoch = 1,
+  onOpenSettingsSection,
 }: WorkspaceModeViewProps): React.JSX.Element {
   const [createCardOpen, setCreateCardOpen] = useState(false);
   const [deleteCardOpen, setDeleteCardOpen] = useState(false);
@@ -67,12 +76,12 @@ export function WorkspaceModeView({
       creatorUnlocked={creatorUnlocked}
       scopeChildren={scopeChildren}
       cardTitle={active?.title}
-      mcpStatus={{ mode: 'review', pendingApprovals: 0, connectedClients: 0 }}
       onSelectScope={onSelectScope}
       accountKey={accountKey}
-      clis={[]}
-      mcp={{ mode: 'review', connected_clients: 0, pending_approvals: 0 }}
-      worldEpoch={1}
+      clis={clis}
+      mcp={mcp}
+      worldEpoch={worldEpoch}
+      onOpenSettingsSection={onOpenSettingsSection}
     >
       <div className="cosmos-workspace-body">
         <WorkspaceOmnibox
@@ -97,7 +106,6 @@ export function WorkspaceModeView({
               onSelect={() => onSelectCard(card.id)}
               onSetMode={(mode) => onSetMode(card.id, mode)}
               onSelectScope={onSelectScope}
-              accountKey={accountKey}
             />
           ))}
         </div>

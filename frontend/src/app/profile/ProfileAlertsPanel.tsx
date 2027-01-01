@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function ProfileAlertsPanel(): JSX.Element {
+export function ProfileAlertsPanel(): React.JSX.Element {
   return (
     <section className="cosmos-profile-alerts" aria-label="Alerts">
       <h2>Alerts</h2>

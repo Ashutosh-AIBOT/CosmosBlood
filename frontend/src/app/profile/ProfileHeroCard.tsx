@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function ProfileHeroCard(): JSX.Element {
+export function ProfileHeroCard(): React.JSX.Element {
   return (
     <article className="cosmos-profile-hero" aria-label="Profile hero">
       <div className="cosmos-profile-avatar-large">A</div>

@@ -14,10 +14,7 @@ interface LevelSidebarProps {
 
 const START_ITEMS = [
   { id: 'dashboard', label: 'Dashboard', icon: '◉' },
-  { id: 'about', label: 'About', icon: '▤' },
   { id: 'knowledge', label: 'Knowledge', icon: '▥' },
-  { id: 'permissions', label: 'Permissions', icon: '⚿' },
-  { id: 'schedules', label: 'Schedules & checks', icon: '◷' },
 ];
 
 const SMART_AI_ITEMS = [
@@ -72,9 +69,11 @@ export function LevelSidebar({
     <>
       <span>{level === 'Absolute' ? 'Absolute' : `L${level.slice(1)}`}</span>
       <span className="cosmos-level-sidebar-divider">·</span>
-      <span>{creatorUnlocked && !['Absolute', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7'].includes(level)
-        ? personName ?? 'Owner'
-        : label}</span>
+      <span>{level === 'Absolute' && label.startsWith('Absolute')
+        ? (label.replace(/^Absolute\s*/, '') || 'Authority')
+        : creatorUnlocked && !['Absolute', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7'].includes(level)
+          ? personName ?? 'Owner'
+          : label}</span>
     </>
   );
 
@@ -132,7 +131,6 @@ export function LevelSidebar({
                   type="button"
                   className={`cosmos-level-sidebar-row ${isActive('start', item.id) ? 'active' : ''}`}
                   onClick={() => onSelectItem('start', item.id)}
-                  title={item.label}
                 >
                   <span className="cosmos-level-sidebar-icon">{item.icon}</span>
                   <span>{item.label}</span>
@@ -154,7 +152,6 @@ export function LevelSidebar({
                   type="button"
                   className={`cosmos-level-sidebar-row ${isActive('smartAi', item.id) ? 'active' : ''}`}
                   onClick={() => onSelectItem('smartAi', item.id)}
-                  title={item.label}
                 >
                   <span className="cosmos-level-sidebar-icon">{item.icon}</span>
                   <span>{item.label}</span>
@@ -205,7 +202,6 @@ export function LevelSidebar({
                   type="button"
                   className={`cosmos-level-sidebar-row ${isActive('logs', item.id) ? 'active' : ''}`}
                   onClick={() => onSelectItem('logs', item.id)}
-                  title={item.label}
                 >
                   <span className="cosmos-level-sidebar-icon">{item.icon}</span>
                   <span>{item.label}</span>

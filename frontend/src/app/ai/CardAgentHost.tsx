@@ -31,6 +31,7 @@ export function CardAgentHost({
   clis = [],
   mcp = null,
   compact = false,
+  accountKey,
   onOpenSettingsSection,
 }: CardAgentHostProps): React.JSX.Element {
   return (

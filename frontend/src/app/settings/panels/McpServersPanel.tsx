@@ -22,7 +22,7 @@ export function McpServersPanel({
   onDeny,
   onRevoke,
   pendingApprovals,
-}: McpServersPanelProps): JSX.Element {
+}: McpServersPanelProps): React.JSX.Element {
   const mode = mcp?.mode ?? 'review';
   const clients = mcp?.connected_clients ?? 0;
 

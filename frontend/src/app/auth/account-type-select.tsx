@@ -46,7 +46,7 @@ const ACCOUNT_GROUPS: readonly { group: string; items: readonly { value: string;
   },
 ];
 
-export function AccountTypeSelect({ value, disabled = false, onChange }: AccountTypeSelectProps): JSX.Element {
+export function AccountTypeSelect({ value, disabled = false, onChange }: AccountTypeSelectProps): React.JSX.Element {
   return (
     <label className="cosmos-auth-label">
       <span>Account type</span>

@@ -14,7 +14,7 @@ const GALAXY_SVG = (
   </svg>
 );
 
-export function AuthHeader({ uninitialized }: AuthHeaderProps): JSX.Element {
+export function AuthHeader({ uninitialized }: AuthHeaderProps): React.JSX.Element {
   return (
     <header className="cosmos-auth-header">
       <div className="cosmos-auth-brand" aria-hidden="true">{GALAXY_SVG}</div>

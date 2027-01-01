@@ -8,7 +8,7 @@ const TABS = [
   { id: 'alerts', label: 'Alerts' },
 ];
 
-export function ProfileSubNav(): JSX.Element {
+export function ProfileSubNav(): React.JSX.Element {
   return (
     <nav className="cosmos-profile-subnav" aria-label="Profile navigation">
       {TABS.map((tab) => (

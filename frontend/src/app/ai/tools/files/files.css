@@ -1,0 +1,93 @@
+@layer components {
+  :where(.cosmos-tool-files) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  :where(.cosmos-tool-files-form) {
+    display: flex;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-files-input) {
+    flex: 1;
+    min-width: 0;
+    padding: 6px 9px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    outline: none;
+  }
+
+  :where(.cosmos-tool-files-input:focus) {
+    border-color: var(--primary);
+  }
+
+  :where(.cosmos-tool-files-btn) {
+    padding: 6px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-tool-files-btn:hover:not(:disabled)) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-tool-files-btn:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  :where(.cosmos-tool-files-results) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-files-hit) {
+    padding: 7px 9px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  :where(.cosmos-tool-files-path) {
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-tool-files-snippet) {
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-tool-files-note) {
+    padding: 10px 12px;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--line);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+}

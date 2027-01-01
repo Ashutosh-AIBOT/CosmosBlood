@@ -7,7 +7,7 @@ interface CreateCardModalProps {
   onCreate: (title: string) => void;
 }
 
-export function CreateCardModal({ open, onClose, onCreate }: CreateCardModalProps): JSX.Element {
+export function CreateCardModal({ open, onClose, onCreate }: CreateCardModalProps): React.JSX.Element | null {
   const [title, setTitle] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {

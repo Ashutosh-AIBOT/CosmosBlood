@@ -1,12 +1,14 @@
 export interface SettingsSectionPayload {
   section: string;
   values: Record<string, unknown>;
+  revision?: number;
   updated_at_ms?: number;
   saved?: boolean;
 }
 
 export interface SettingsSaveResult {
   ok: boolean;
+  revision?: number;
   error?: string;
   status?: number;
 }
@@ -28,13 +30,14 @@ export function buildSettingsHeaders(
 
 function parseSectionPayload(data: unknown, section: string): SettingsSectionPayload {
   if (data && typeof data === 'object' && 'values' in data) {
-    const record = data as { section?: unknown; values?: unknown; updated_at_ms?: unknown; saved?: unknown };
+    const record = data as { section?: unknown; values?: unknown; revision?: unknown; updated_at_ms?: unknown; saved?: unknown };
     return {
       section: typeof record.section === 'string' ? record.section : section,
       values:
         record.values && typeof record.values === 'object' && !Array.isArray(record.values)
           ? (record.values as Record<string, unknown>)
           : {},
+      revision: typeof record.revision === 'number' ? record.revision : 0,
       updated_at_ms: typeof record.updated_at_ms === 'number' ? record.updated_at_ms : undefined,
       saved: typeof record.saved === 'boolean' ? record.saved : undefined,
     };
@@ -46,12 +49,13 @@ function parseSectionPayload(data: unknown, section: string): SettingsSectionPay
     }
   }
   if (data && typeof data === 'object' && 'payload' in data) {
-    const record = data as { section?: unknown; payload?: unknown; saved?: unknown };
+    const record = data as { section?: unknown; payload?: unknown; revision?: unknown; saved?: unknown };
     return {
       section: typeof record.section === 'string' ? record.section : section,
       values: record.payload && typeof record.payload === 'object' && !Array.isArray(record.payload)
         ? (record.payload as Record<string, unknown>)
         : {},
+      revision: typeof record.revision === 'number' ? record.revision : 0,
       updated_at_ms: undefined,
       saved: typeof record.saved === 'boolean' ? record.saved : undefined,
     };
@@ -106,15 +110,25 @@ export async function saveSettingsSection(
   section: string,
   values: Record<string, unknown>,
   csrfToken?: string | null,
+  expectedRevision = 0,
 ): Promise<SettingsSaveResult> {
   try {
     const res = await fetch(`${baseUrl}/api/v1/settings/${encodeURIComponent(section)}`, {
       method: 'PUT',
       credentials: 'same-origin',
       headers: buildSettingsHeaders('PUT', csrfToken),
-      body: JSON.stringify({ section, values }),
+      body: JSON.stringify({ section, values, expected_revision: expectedRevision }),
     });
-    if (res.ok) return { ok: true, status: res.status };
+    if (res.ok) {
+      let revision: number | undefined;
+      try {
+        const body = (await res.json()) as { revision?: unknown };
+        if (typeof body.revision === 'number') revision = body.revision;
+      } catch {
+        // ignore empty/non-JSON body
+      }
+      return { ok: true, status: res.status, revision };
+    }
     return { ok: false, status: res.status, error: await readErrorMessage(res) };
   } catch {
     return { ok: false, error: 'Backend offline. Changes were not saved.' };

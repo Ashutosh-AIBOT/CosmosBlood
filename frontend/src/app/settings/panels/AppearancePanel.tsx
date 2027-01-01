@@ -19,7 +19,7 @@ const FONT_SIZES = ['12px', '13px', '14px', '15px', '16px'];
 export function AppearancePanel({
   theme, density, radius, fontSize,
   onThemeChange, onDensityChange, onRadiusChange, onFontSizeChange,
-}: AppearancePanelProps): JSX.Element {
+}: AppearancePanelProps): React.JSX.Element {
   const row = (label: string, value: string, options: readonly string[], onChange: (v: string) => void) => (
     <label className="cosmos-stack" key={label}>
       <span className="cosmos-muted">{label}</span>

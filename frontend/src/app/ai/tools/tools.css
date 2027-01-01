@@ -1,0 +1,192 @@
+@layer components {
+  :where(.cosmos-aw-tools-rail) {
+    width: 300px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--sidebar);
+    border-left: 1px solid var(--line);
+    min-height: 0;
+    transition: width var(--slow) var(--ease);
+  }
+
+  :where(.cosmos-aw-tools-rail.is-expanded) {
+    width: 440px;
+  }
+
+  :where(.cosmos-aw-tools-head) {
+    height: 44px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 10px 0 12px;
+    border-bottom: 1px solid var(--hairline);
+  }
+
+  :where(.cosmos-aw-tools-tab-active) {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--r-pill);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    font-weight: 600;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-aw-tools-head-ops) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  :where(.cosmos-aw-tools-icon-btn) {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm);
+    background: var(--surface);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    line-height: 1;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :where(.cosmos-aw-tools-icon-btn:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-aw-tools-body) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 12px;
+  }
+
+  /* Launcher */
+  :where(.cosmos-tool-launcher) {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  :where(.cosmos-tool-launcher-title) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  :where(.cosmos-tool-launcher-sub) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    color: var(--muted);
+  }
+
+  :where(.cosmos-tool-launcher-grid) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-card) {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 11px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--fast) var(--ease), border-color var(--fast) var(--ease);
+  }
+
+  :where(.cosmos-tool-card:hover) {
+    background: var(--hover);
+    border-color: var(--primary);
+  }
+
+  :where(.cosmos-tool-card-left) {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  :where(.cosmos-tool-card-icon) {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-sm);
+    background: var(--icon-tile);
+    color: var(--text);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-tool-card-text) {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+
+  :where(.cosmos-tool-card-name) {
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  :where(.cosmos-tool-card-desc) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-tool-kbd) {
+    padding: 2px 6px;
+    border-radius: var(--r-xs);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 10px);
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-aw-kv) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+
+  :where(.cosmos-aw-mono) {
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+  }
+
+  :where(.cosmos-aw-pill-inline) {
+    padding: 1px 7px;
+    border-radius: var(--r-pill);
+    border: 1px solid var(--line);
+    background: var(--page);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+  }
+}

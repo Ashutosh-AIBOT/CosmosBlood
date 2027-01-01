@@ -192,4 +192,11 @@
     min-width: 0;
   }
 
+  :where(.cosmos-card-frame-canvas.is-flush) {
+    padding: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
 }

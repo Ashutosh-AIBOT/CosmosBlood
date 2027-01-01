@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function ProfileDirectoryPanel(): JSX.Element {
+export function ProfileDirectoryPanel(): React.JSX.Element {
   return (
     <section className="cosmos-profile-directory" aria-label="Directory">
       <h2>People &amp; Companies</h2>

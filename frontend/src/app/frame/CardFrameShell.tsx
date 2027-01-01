@@ -15,7 +15,6 @@ interface CardFrameShellProps {
   creatorUnlocked: boolean;
   scopeChildren?: { id: string; label: string }[];
   cardTitle?: string;
-  mcpStatus?: { mode?: string; pendingApprovals?: number; connectedClients?: number };
   onSelectScope?: (key: string) => void;
   accountKey?: string;
   clis?: { id: string; binary: string; min_version: string; installed?: boolean }[];
@@ -34,7 +33,6 @@ export function CardFrameShell({
   creatorUnlocked,
   scopeChildren,
   cardTitle,
-  mcpStatus,
   onSelectScope,
   accountKey,
   clis = [],
@@ -68,7 +66,7 @@ export function CardFrameShell({
     setActiveNav({ group: 'start', item: 'dashboard' });
   }, [level, scopeIdFromProps(scopeChildren)]);
 
-  const renderPage = (): React.JSX.Element => {
+  const renderPage = (): React.ReactNode => {
     if (!activeNav || activeNav.group === 'start' && activeNav.item === 'dashboard') {
       return children;
     }
@@ -81,7 +79,7 @@ export function CardFrameShell({
       scopeId: scopeChildren?.[0]?.id ?? null,
       entityId: scopeChildren?.[0]?.id ?? null,
       worldEpoch,
-      onSelectScope,
+      onSelectScope: onSelectScope ?? (() => {}),
       onCreateCard: () => {},
       activeCardTitle: cardTitle,
     };
@@ -105,7 +103,7 @@ export function CardFrameShell({
       return <LogsPages item={activeNav.item} level={level} />;
     }
 
-    return <StartPages {...pageProps} />;
+    return <StartPages {...pageProps} activeItem={activeNav.item} />;
   };
 
   return (
@@ -128,7 +126,13 @@ export function CardFrameShell({
       />
 
       <div className="cosmos-card-frame-center">
-        <div className="cosmos-card-frame-canvas">{renderPage()}</div>
+        <div
+          className={`cosmos-card-frame-canvas${
+            activeNav?.group === 'smartAi' && activeNav.item === 'cosmos-agent' ? ' is-flush' : ''
+          }`}
+        >
+          {renderPage()}
+        </div>
       </div>
 
       <RightContextRail
@@ -138,7 +142,10 @@ export function CardFrameShell({
         onSelectTab={setActiveRightTab}
         scopeLevel={level}
         cardTitle={cardTitle}
-        mcpStatus={mcpStatus}
+        clis={clis}
+        mcp={mcp}
+        worldEpoch={worldEpoch}
+        onOpenSettingsSection={onOpenSettingsSection}
         accountKey={accountKey}
       />
     </section>

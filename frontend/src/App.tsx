@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { AuthGate } from './app/auth/AuthGate.tsx';
-import { CommandPalette, type PaletteMode } from './app/palette/CommandPalette.tsx';
+import { CommandPalette } from './app/palette/CommandPalette.tsx';
+import type { PaletteMode } from './app/palette/paletteModel.ts';
 import { createSessionRuntime } from './app/session.ts';
 import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
 import { AiModeShell } from './app/ai/AiModeShell.tsx';
@@ -10,6 +11,7 @@ import { SharedAgentProvider } from './app/ai/useSharedAgentStore.tsx';
 import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
 import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
 import { type ScopeTarget, parseScopeKey } from './shared/contracts/accessScope.ts';
+import { resolveLabelForScopeKey } from './shared/contracts/hierarchyCatalog.ts';
 import {
   activeCard,
   addCard,
@@ -21,7 +23,6 @@ import {
   toggleSplit,
   type WorkspaceMode,
 } from './app/workspace/workspaceStore.ts';
-import { McpApprovalPanel, type McpApprovalItem } from './app/mcp/McpApprovalPanel.tsx';
 import { type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
 import './app/ui-panels.css';
 import './app/topbar/topbar.css';
@@ -59,17 +60,9 @@ export function App(): React.JSX.Element {
   const [clis, setClis] = useState<CliEntry[]>([]);
   const [mcp, setMcp] = useState<McpStatus | null>(null);
   const [workspace, setWorkspace] = useState(createInitialWorkspaceState());
-  const [approvals, setApprovals] = useState<McpApprovalItem[]>([
-    { id: 'apr-1', toolName: 'dangerous_write', target: '/tmp/demo.txt', status: 'pending' },
-  ]);
-  const [draft, setDraft] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(true);
   const creatorUnlocked = !authRequired;
-  const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
-    { key: 'person:owner', label: 'User (Earthly Identity) · L8', level: 'L8' },
-    { key: 'scope:L9', label: 'Company / Workspace (L9)', level: 'L9' },
-  ]);
   const purgeRegistry = useMemo(() => createScopePurgeRegistry(1), []);
 
   const [activeScope, setActiveScope] = useState<ScopeTarget>({
@@ -145,13 +138,7 @@ export function App(): React.JSX.Element {
   }, []);
 
   const active = activeCard(workspace);
-  const pending = approvals.filter((a) => a.status === 'pending').length;
-
-  const decide = (id: string, action: 'approve' | 'deny') => {
-    setApprovals((prev) =>
-      prev.map((a) => (a.id === id ? { ...a, status: action === 'approve' ? 'approved' : 'denied' } : a)),
-    );
-  };
+  const pending = mcp?.pending_approvals ?? 0;
 
   const handlePaletteMode = (next: PaletteMode) => {
     setMode(next);
@@ -174,31 +161,35 @@ export function App(): React.JSX.Element {
     const nextEpoch = purgeRegistry.getWorldEpoch() + 1;
     purgeRegistry.purgeAndAdvance(nextEpoch);
     const parsed = parseScopeKey(key);
-    if (!parsed) return;
+    if (!parsed || !parsed.level) return;
     const { level, entityId } = parsed;
+    const resolved = resolveLabelForScopeKey(key, {
+      personName: activeScope.personName,
+      cards: workspace.cards.map((c) => ({ id: c.id, title: c.title })),
+    });
     setActiveScope((prev) => ({
       ...prev,
       level,
       scopeId: entityId ?? null,
-      entityId,
-      label: level === 'Absolute' ? 'Absolute' : `L${level.slice(1)}`,
+      entityId: entityId ?? null,
+      label: resolved ?? (level === 'Absolute' ? 'Absolute' : `L${level.slice(1)}`),
     }));
-    // In Phase 2 backend integration, call POST /api/v1/scope/switch here
-    // and update activeScope / worldEpoch from the response.
   };
 
   return (
     <AuthGate controller={runtime.auth}>
-      <SharedAgentProvider accountKey={accountKey}>
+      <SharedAgentProvider accountKey={accountKey} csrfToken={csrfToken}>
         <div className="cosmos-shell">
           <CosmosTopBar
             mode={mode}
-            setMode={setMode}
+            setMode={(next) => setMode(next as TopMode)}
             dark={dark}
             setDark={setDark}
             activeScope={activeScope}
             creatorUnlocked={creatorUnlocked}
             onScopeSelect={handleScopeSelect}
+            cards={workspace.cards.map((c) => ({ id: c.id, title: c.title }))}
+            onCreateCard={handleCreateCard}
             mcpMode={mcp?.mode ?? 'review'}
             mcpPending={pending}
             apiStatus={health?.status ?? 'offline'}
@@ -230,7 +221,14 @@ export function App(): React.JSX.Element {
                 onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
                 onCreateCard={handleCreateCard}
                 onDeleteCard={handleDeleteCard}
-                accountKey={accountKey}
+                accountKey={accountKey ?? undefined}
+                clis={clis}
+                mcp={mcp}
+                worldEpoch={purgeRegistry.getWorldEpoch()}
+                onOpenSettingsSection={(sec) => {
+                  setMode('settings');
+                  setSection(sec);
+                }}
               />
             ) : mode === 'ai' ? (
               <AiModeShell
@@ -238,7 +236,7 @@ export function App(): React.JSX.Element {
                 mcp={mcp}
                 scopeLevel={activeScope.level}
                 worldEpoch={purgeRegistry.getWorldEpoch()}
-                accountKey={accountKey}
+                accountKey={accountKey ?? undefined}
                 onOpenSettingsSection={(sec) => {
                   setMode('settings');
                   setSection(sec);

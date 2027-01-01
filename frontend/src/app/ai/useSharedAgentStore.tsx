@@ -2,8 +2,11 @@ import React, { createContext, useContext, useState, useCallback, useMemo } from
 
 interface AgentMessage {
   id: string;
-  role: 'user' | 'assistant';
+  role: 'user' | 'assistant' | 'system';
   content: string;
+  created_at_ms?: number;
+  model?: string | null;
+  effort?: string | null;
 }
 
 interface AgentThread {
@@ -11,12 +14,14 @@ interface AgentThread {
   title: string;
   cardId: string;
   scopeLevel: string;
+  pinned?: boolean;
 }
 
 type AccentColor = 'neutral' | 'clay' | 'blue' | 'moss' | 'amber' | 'coral';
 
 interface SharedAgentStore {
   accountKey: string | null;
+  csrfToken: string | null;
   threads: AgentThread[];
   messagesByThread: Record<string, AgentMessage[]>;
   activeThreadId: string | null;
@@ -36,7 +41,7 @@ interface SharedAgentStore {
   setEffort: (e: 'low' | 'medium' | 'high') => void;
   setRoutingMode: (m: 'Auto' | 'Pinned') => void;
   setAccountAccent: (c: AccentColor) => void;
-  setMcpMode: (m: 'view' | 'use') => void;
+  setMcpMode: React.Dispatch<React.SetStateAction<'view' | 'use'>>;
 }
 
 const ACCENT_COLORS: AccentColor[] = ['neutral', 'clay', 'blue', 'moss', 'amber', 'coral'];
@@ -49,8 +54,21 @@ export function useSharedAgentStore() {
   return ctx;
 }
 
-export function SharedAgentProvider({ children }: { children: React.ReactNode }) {
-  const [accountKey, setAccountKey] = useState<string | null>(null);
+export function SharedAgentProvider({
+  children,
+  accountKey: initialAccountKey = null,
+  csrfToken = null,
+}: {
+  children: React.ReactNode;
+  accountKey?: string | null;
+  csrfToken?: string | null;
+}) {
+  const [accountKey, setAccountKey] = useState<string | null>(initialAccountKey);
+  React.useEffect(() => {
+    if (initialAccountKey !== null && initialAccountKey !== accountKey) {
+      setAccountKey(initialAccountKey);
+    }
+  }, [initialAccountKey, accountKey]);
   const [threads, setThreads] = useState<AgentThread[]>([]);
   const [messagesByThread, setMessagesByThread] = useState<Record<string, AgentMessage[]>>({});
   const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
@@ -88,6 +106,7 @@ export function SharedAgentProvider({ children }: { children: React.ReactNode })
   const value = useMemo(
     () => ({
       accountKey,
+      csrfToken,
       threads,
       messagesByThread,
       activeThreadId,
@@ -111,6 +130,7 @@ export function SharedAgentProvider({ children }: { children: React.ReactNode })
     }),
     [
       accountKey,
+      csrfToken,
       threads,
       messagesByThread,
       activeThreadId,

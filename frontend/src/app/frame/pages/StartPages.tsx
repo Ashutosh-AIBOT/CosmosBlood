@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ScopeCardView } from '../../workspace/ScopeCardView.tsx';
 
 interface StartPagesProps {
+  activeItem?: string;
   level: string;
   label: string;
   personName?: string;
@@ -14,60 +15,54 @@ interface StartPagesProps {
   activeCardTitle?: string;
 }
 
-const isHighLevel = (level: string) =>
-  new Set(['Absolute', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7']).has(level);
-
 export function StartPages({
+  activeItem = 'dashboard',
   level,
   label,
-  personName,
-  creatorUnlocked,
-  scopeId,
-  entityId,
   worldEpoch,
   onSelectScope,
   onCreateCard,
-  activeCardTitle,
 }: StartPagesProps): React.JSX.Element {
-  const showPersonal = creatorUnlocked && !isHighLevel(level);
-  const passportLabel = showPersonal ? `${label} · ${personName ?? 'Owner'}` : label;
+  const [query, setQuery] = useState('');
 
-  if (entityId) {
+  if (activeItem === 'knowledge') {
     return (
-      <section className="cosmos-start-page">
+      <section className="cosmos-start-page" data-testid="start-page-knowledge">
         <div className="cosmos-page-header">
-          <h2 className="cosmos-page-title">About</h2>
+          <h2 className="cosmos-page-title">Knowledge</h2>
           <span className="cosmos-page-badge">{level}</span>
         </div>
         <div className="cosmos-page-meta">
           <div className="cosmos-page-field">
             <span className="cosmos-page-field-label">Scope</span>
-            <span className="cosmos-page-field-value">{passportLabel}</span>
+            <span className="cosmos-page-field-value">{label}</span>
           </div>
           <div className="cosmos-page-field">
-            <span className="cosmos-page-field-label">Scope ID</span>
-            <span className="cosmos-page-field-value">{scopeId ?? '—'}</span>
-          </div>
-          <div className="cosmos-page-field">
-            <span className="cosmos-page-field-label">Entity ID</span>
-            <span className="cosmos-page-field-value">{entityId ?? '—'}</span>
+            <span className="cosmos-page-field-label">Indexed items</span>
+            <span className="cosmos-page-field-value">0</span>
           </div>
           <div className="cosmos-page-field">
             <span className="cosmos-page-field-label">World Epoch</span>
             <span className="cosmos-page-field-value">{worldEpoch}</span>
           </div>
-          <div className="cosmos-page-field">
-            <span className="cosmos-page-field-label">Personal Name Visible</span>
-            <span className="cosmos-page-field-value">{showPersonal ? 'Yes' : 'No (privacy rule)'}</span>
-          </div>
         </div>
-        {creatorUnlocked && (
-          <div className="cosmos-page-actions">
-            <button type="button" className="cosmos-page-btn primary" onClick={() => onSelectScope('scope:L9')}>
-              Open Workspace (L9)
-            </button>
-          </div>
-        )}
+        <div className="cosmos-orb-dropdown-search" style={{ padding: 0, borderBottom: 0 }}>
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search knowledge in this scope…"
+            aria-label="Search knowledge"
+          />
+        </div>
+        <div className="cosmos-page-actions">
+          <button type="button" className="cosmos-page-btn primary" onClick={() => onSelectScope('scope:L9')}>
+            Open Workspace (L9)
+          </button>
+          <button type="button" className="cosmos-page-btn" onClick={onCreateCard}>
+            + New Card
+          </button>
+        </div>
       </section>
     );
   }

@@ -12,7 +12,7 @@ interface CostsPanelProps {
 export function CostsPanel({
   budgetLimit, alertThreshold, hardStop,
   onBudgetChange, onThresholdChange, onHardStopChange,
-}: CostsPanelProps): JSX.Element {
+}: CostsPanelProps): React.JSX.Element {
   return (
     <section className="cosmos-card cosmos-stack" aria-label="Costs">
       <h2>Costs</h2>

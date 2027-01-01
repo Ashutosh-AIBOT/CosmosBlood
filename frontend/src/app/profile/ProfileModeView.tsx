@@ -5,7 +5,7 @@ import { ProfileHeroCard } from './ProfileHeroCard.tsx';
 import { ProfileDirectoryPanel } from './ProfileDirectoryPanel.tsx';
 import { ProfileAlertsPanel } from './ProfileAlertsPanel.tsx';
 
-export function ProfileModeView(): JSX.Element {
+export function ProfileModeView(): React.JSX.Element {
   return (
     <section className="cosmos-profile-mode" aria-label="Profile mode">
       <ProfileSubNav />

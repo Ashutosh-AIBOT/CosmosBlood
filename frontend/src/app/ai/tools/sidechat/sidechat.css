@@ -1,0 +1,12 @@
+@layer components {
+  :where(.cosmos-tool-sidechat) {
+    padding: 12px;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--line);
+    background: var(--surface);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+}

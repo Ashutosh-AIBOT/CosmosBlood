@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CosmosAgentPanel } from '../ai/CosmosAgentPanel.tsx';
+import { CosmosAgentPanel, type AgentCliEntry, type AgentMcpStatus } from '../ai/CosmosAgentPanel.tsx';
 
 interface RightContextRailProps {
   collapsed: boolean;
@@ -8,7 +8,10 @@ interface RightContextRailProps {
   onSelectTab: (tab: 'overview' | 'agent' | 'logs' | 'security' | 'power') => void;
   scopeLevel: string;
   cardTitle?: string;
-  mcpStatus?: { mode?: string; pendingApprovals?: number; connectedClients?: number };
+  clis?: AgentCliEntry[];
+  mcp?: AgentMcpStatus | null;
+  worldEpoch?: number;
+  onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
   accountKey?: string;
 }
 
@@ -27,7 +30,10 @@ export function RightContextRail({
   onSelectTab,
   scopeLevel,
   cardTitle,
-  mcpStatus,
+  clis = [],
+  mcp = null,
+  worldEpoch = 1,
+  onOpenSettingsSection,
   accountKey,
 }: RightContextRailProps): React.JSX.Element {
   const [width] = useState(320);
@@ -98,12 +104,13 @@ export function RightContextRail({
               <CosmosAgentPanel
                 cardId={cardTitle ?? 'active-card'}
                 scopeLevel={scopeLevel}
-                worldEpoch={1}
+                worldEpoch={worldEpoch}
                 displayTitle="Cosmos Agent"
-                clis={[]}
-                mcp={mcpStatus ?? null}
+                clis={clis}
+                mcp={mcp}
                 compact
                 accountKey={accountKey ?? undefined}
+                onOpenSettingsSection={onOpenSettingsSection}
               />
             )}
             {activeTab === 'logs' && (

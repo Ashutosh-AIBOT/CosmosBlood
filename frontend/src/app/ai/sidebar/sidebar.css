@@ -1,0 +1,299 @@
+@layer components {
+  :where(.cosmos-aw-sidebar) {
+    width: 248px;
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 10px 8px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--line);
+    min-height: 0;
+  }
+
+  :where(.cosmos-aw-pane-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 600;
+    padding: 2px 2px 4px;
+  }
+
+  :where(.cosmos-aw-sidebar-brand) {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :where(.cosmos-aw-nav-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  :where(.cosmos-aw-nav-btn) {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 6px 10px;
+    border: 1px solid transparent;
+    border-radius: var(--r-md);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 500;
+    text-align: left;
+    cursor: pointer;
+    transition: background var(--fast) var(--ease);
+  }
+
+  :where(.cosmos-aw-nav-btn:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-aw-nav-btn.is-primary) {
+    border-color: var(--line);
+    background: var(--surface);
+  }
+
+  :where(.cosmos-aw-nav-btn.is-primary:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-aw-nav-meta) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    font-family: var(--font-mono);
+  }
+
+  :where(.cosmos-aw-search) {
+    width: 100%;
+    padding: 6px 10px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    outline: none;
+  }
+
+  :where(.cosmos-aw-search:focus) {
+    border-color: var(--primary);
+  }
+
+  :where(.cosmos-aw-host-chip) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--r-md);
+    background: var(--faint);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-aw-groups-scroll) {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-right: 2px;
+  }
+
+  :where(.cosmos-aw-group) {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+
+  :where(.cosmos-aw-group-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 4px;
+    cursor: pointer;
+  }
+
+  :where(.cosmos-aw-group-title) {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  :where(.cosmos-aw-count) {
+    font-size: calc(var(--ui-scale, 1) * 10px);
+    padding: 1px 6px;
+    border-radius: var(--r-pill);
+    background: var(--faint);
+    color: var(--muted);
+  }
+
+  :where(.cosmos-aw-thread-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  :where(.cosmos-aw-thread-row) {
+    display: flex;
+    align-items: center;
+    border-radius: var(--r-md);
+    padding-right: 4px;
+  }
+
+  :where(.cosmos-aw-thread-row:hover),
+  :where(.cosmos-aw-thread-row.is-active) {
+    background: var(--selected);
+  }
+
+  :where(.cosmos-aw-thread-btn) {
+    flex: 1;
+    min-width: 0;
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    text-align: left;
+    padding: 6px 8px;
+    cursor: pointer;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+  }
+
+  :where(.cosmos-aw-thread-row.is-active .cosmos-aw-thread-btn),
+  :where(.cosmos-aw-thread-row:hover .cosmos-aw-thread-btn) {
+    color: var(--text);
+  }
+
+  :where(.cosmos-aw-thread-title) {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-aw-thread-ops) {
+    display: flex;
+    gap: 2px;
+    opacity: 0;
+    transition: opacity var(--fast) var(--ease);
+  }
+
+  :where(.cosmos-aw-thread-row:hover .cosmos-aw-thread-ops),
+  :where(.cosmos-aw-thread-row.is-active .cosmos-aw-thread-ops),
+  :where(.cosmos-aw-thread-ops:has(.is-pinned)) {
+    opacity: 1;
+  }
+
+  :where(.cosmos-aw-mini-op) {
+    border: 0;
+    background: transparent;
+    color: var(--muted);
+    width: 20px;
+    height: 20px;
+    border-radius: var(--r-xs);
+    cursor: pointer;
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    padding: 0;
+  }
+
+  :where(.cosmos-aw-mini-op:hover) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  :where(.cosmos-aw-mini-op.is-pinned) {
+    color: var(--accent);
+  }
+
+  :where(.cosmos-aw-mini-op.is-del:hover) {
+    color: var(--danger);
+  }
+
+  :where(.cosmos-aw-empty-hint) {
+    padding: 6px 8px;
+  }
+
+  :where(.cosmos-aw-sidebar-foot) {
+    border-top: 1px solid var(--line);
+    padding-top: 8px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :where(.cosmos-aw-acct-pill) {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 5px 8px;
+    border-radius: var(--r-md);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+  }
+
+  :where(.cosmos-aw-acct-avatar) {
+    width: 20px;
+    height: 20px;
+    border-radius: var(--r-pill);
+    background: var(--primary-soft);
+    color: var(--primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 700;
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-aw-acct-name) {
+    flex: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-aw-approval-badge) {
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: var(--r-pill);
+    background: var(--danger);
+    color: var(--page);
+    font-size: calc(var(--ui-scale, 1) * 10px);
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :where(.cosmos-aw-settings-btn) {
+    padding: 5px 8px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    cursor: pointer;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-aw-settings-btn:hover) {
+    background: var(--hover);
+    color: var(--text);
+  }
+}

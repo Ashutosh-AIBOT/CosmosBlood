@@ -1,0 +1,24 @@
+@layer components {
+  :where(.cosmos-tool-terminal) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(.cosmos-tool-terminal-frame) {
+    padding: 12px;
+    border-radius: var(--r-md);
+    border: 1px solid var(--line);
+    background: var(--page);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-terminal-prompt) {
+    color: var(--text);
+  }
+}

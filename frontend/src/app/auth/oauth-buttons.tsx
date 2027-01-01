@@ -6,10 +6,10 @@ export interface OAuthButtonsProps {
   onClick: (provider: string) => void;
 }
 
-export function OAuthButtons({ providers, configured, onClick }: OAuthButtonsProps): JSX.Element {
+export function OAuthButtons({ providers, configured, onClick }: OAuthButtonsProps): React.JSX.Element {
   const isConfigured = (provider: string) => configured === true && Boolean(providers[provider]);
 
-  const renderBtn = (provider: 'google' | 'github', label: string): JSX.Element => {
+  const renderBtn = (provider: 'google' | 'github', label: string): React.JSX.Element => {
     const enabled = isConfigured(provider);
     return (
       <button

@@ -22,7 +22,7 @@ export function WorkspaceOmnibox({
   onOpenCreateModal,
   onSelectCard,
   onDeleteCard,
-}: WorkspaceOmniboxProps): JSX.Element {
+}: WorkspaceOmniboxProps): React.JSX.Element {
   const breadcrumb = `cosmos://${activeScope.level.toLowerCase()}/${activeScope.entityId ?? activeScope.scopeId ?? 'home'}`;
   const [dropdownOpen, setDropdownOpen] = useState(false);
 

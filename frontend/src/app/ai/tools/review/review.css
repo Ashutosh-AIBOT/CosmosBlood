@@ -1,0 +1,45 @@
+@layer components {
+  :where(.cosmos-tool-review) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(.cosmos-tool-review-head) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  :where(.cosmos-tool-review-refresh) {
+    padding: 3px 8px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-tool-review-refresh:hover:not(:disabled)) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-tool-review-refresh:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  :where(.cosmos-tool-review-pre) {
+    margin: 0;
+    padding: 8px;
+    border-radius: var(--r-sm);
+    border: 1px solid var(--line);
+    background: var(--page);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    overflow-x: auto;
+    white-space: pre-wrap;
+  }
+}

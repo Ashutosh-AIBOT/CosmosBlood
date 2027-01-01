@@ -1,6 +1,6 @@
 import React from 'react';
 
-export function ProfilePersonalSidebar(): JSX.Element {
+export function ProfilePersonalSidebar(): React.JSX.Element {
   return (
     <aside className="cosmos-profile-personal-sidebar" aria-label="Personal sidebar">
       <div className="cosmos-profile-avatar">A</div>
