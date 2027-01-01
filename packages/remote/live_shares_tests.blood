@@ -1,0 +1,114 @@
+namespace cosmos.remote
+
+fn sample_pairing() -> PairingRecord {
+    PairingRecord {
+        id: "pair-1",
+        scope_id: "scope-a",
+        peer_id: "peer-1",
+        peer_secret_prefix: "csm_abcd",
+        peer_secret_digest: "0123456789abcdef",
+        created_at_ms: 1700000000000u64,
+        expires_at_ms: 17000003600000u64,
+        revoked: false,
+    }
+}
+
+fn sample_share() -> ShareEntry {
+    ShareEntry {
+        id: "sh-1",
+        scope_id: "scope-a",
+        target: "/tmp/report.txt",
+        token_digest: "fedcba9876543210",
+        token_prefix: "tok_12",
+        created_at_ms: 1700000000000u64,
+        expires_at_ms: 17000003600000u64,
+        revoked: false,
+    }
+}
+
+test "live shares create read expire revoke and cross-scope refusal" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-remote-shares-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now = 1700000000000u64
+        let future = 1700000060000u64
+        let after_expiry = 17000003600001u64
+
+        // create + read a share
+        persist_share(root, "scope-a", sample_share())?
+        let loaded = load_share(root, "scope-a", "sh-1", now)?
+        match loaded {
+            .Some(e) => {
+                assert e.id == "sh-1"
+                assert e.token_prefix == "tok_12"
+                assert !e.revoked
+            }
+            .None => assert false,
+        }
+
+        // create + read a pairing
+        persist_pairing(root, "scope-a", sample_pairing())?
+        let ploaded = load_pairing(root, "scope-a", "pair-1", now)?
+        match ploaded {
+            .Some(p) => {
+                assert p.peer_id == "peer-1"
+                assert p.peer_secret_prefix == "csm_abcd"
+                assert p.peer_secret_digest == "0123456789abcdef"
+                assert !p.revoked
+            }
+            .None => assert false,
+        }
+
+        // expiry: share after expiry is denied
+        let expired = load_share(root, "scope-a", "sh-1", after_expiry)?
+        assert expired is .None
+
+        // revoke share
+        let revoked = revoke_share(root, "scope-a", "sh-1")?
+        assert revoked
+        let after_revoke = load_share(root, "scope-a", "sh-1", now)?
+        assert after_revoke is .None
+
+        // cross-scope refusal: scope-b cannot see scope-a records
+        let cross = load_share(root, "scope-b", "sh-1", now)?
+        assert cross is .None
+        let cross_pair = load_pairing(root, "scope-b", "pair-1", now)?
+        assert cross_pair is .None
+
+        // raw secrets must not be on disk
+        let share_j = std.sys.Fs.read_text(scope_journal_path(root, "scope-a", "share")?)?
+        let pair_j = std.sys.Fs.read_text(scope_journal_path(root, "scope-a", "pairing")?)?
+        assert !share_j.contains("raw_secret")
+        assert !share_j.contains("peer_secret_value")
+        assert !pair_j.contains("raw_secret")
+        assert !pair_j.contains("peer_secret_value")
+        assert share_j.contains("token_digest")
+        assert pair_j.contains("peer_secret_digest")
+
+        // listing is scope-isolated
+        let list_a = list_active_shares(root, "scope-a", future)?
+        assert list_a.len() == 0u64 // sh-1 revoked
+        let _ = list_a
+    }
+}
+
+test "live shares scope isolation persists separate journals" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-remote-isolate-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now = 1700000000000u64
+
+        persist_share(root, "scope-x", sample_share())?
+        let s = ShareEntry { id: "sh-2", scope_id: "scope-y", target: "/tmp/x.txt",
+            token_digest: "digest-y", token_prefix: "tok_y", created_at_ms: now,
+            expires_at_ms: now + 3600000u64, revoked: false }
+        persist_share(root, "scope-y", s)?
+
+        let only_x = list_active_shares(root, "scope-x", now + 1000u64)?
+        assert only_x.len() == 1u64
+        let only_y = list_active_shares(root, "scope-y", now + 1000u64)?
+        assert only_y.len() == 1u64
+    }
+}
