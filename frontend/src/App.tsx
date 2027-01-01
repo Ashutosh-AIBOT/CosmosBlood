@@ -6,6 +6,9 @@ import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
 import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
 import { AiModeShell } from './app/ai/AiModeShell.tsx';
 import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
+import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
+import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
+import { type ScopeTarget } from '../../shared/contracts/accessScope.ts';
 import {
   activeCard,
   createInitialWorkspaceState,
@@ -18,6 +21,7 @@ import {
 import { McpApprovalPanel, type McpApprovalItem } from './app/mcp/McpApprovalPanel.tsx';
 import { type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
 import './app/ui-panels.css';
+import './app/topbar/topbar.css';
 
 type TopMode = 'workspace' | 'profile' | 'ai' | 'settings';
 
@@ -38,13 +42,6 @@ interface McpStatus {
   connected_clients?: number;
 }
 
-const MODES: readonly { id: TopMode; label: string }[] = [
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'profile', label: 'Profile' },
-  { id: 'ai', label: 'AI' },
-  { id: 'settings', label: 'Settings' },
-];
-
 export function App(): React.JSX.Element {
   const runtime = useMemo(() => createSessionRuntime(''), []);
   const [mode, setMode] = useState<TopMode>('workspace');
@@ -59,6 +56,20 @@ export function App(): React.JSX.Element {
   ]);
   const [draft, setDraft] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
+    { key: 'user', label: 'User (Earthly Identity) · L8', level: 'L8' },
+    { key: 'scope:L9', label: 'Company (L9)', level: 'L9' },
+  ]);
+  const purgeRegistry = useMemo(() => createScopePurgeRegistry(1), []);
+
+  const activeScope: ScopeTarget = {
+    level: 'L8',
+    scopeId: 'owner',
+    entityId: null,
+    label: 'User (Earthly Identity)',
+    personName: 'Ashutosh',
+    creatorUnlocked: false,
+  };
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
@@ -128,38 +139,31 @@ export function App(): React.JSX.Element {
     setSection(nextSection);
   };
 
+  const handleScopeSelect = (key: string) => {
+    const nextEpoch = purgeRegistry.getWorldEpoch() + 1;
+    purgeRegistry.purgeAndAdvance(nextEpoch);
+    // In Phase 2 backend integration, call POST /api/v1/scope/switch here
+    // and update activeScope / worldEpoch from the response.
+  };
+
   return (
     <AuthGate controller={runtime.auth}>
       <div className="cosmos-shell">
-        <header className="cosmos-topbar">
-          <nav className="cosmos-nav" aria-label="Cosmos modes">
-            {MODES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="cosmos-nav-btn"
-                aria-current={mode === item.id ? 'page' : undefined}
-                onClick={() => setMode(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          <div className="cosmos-nav">
-            <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
-            <span className="cosmos-badge">MCP: {mcp?.mode ?? 'review'} ({pending} pending)</span>
-            <span className="cosmos-badge">API: {health?.status ?? 'offline'}</span>
-            <button type="button" className="cosmos-nav-btn" onClick={() => setWorkspace((s) => togglePalette(s, true))}>
-              Command palette
-            </button>
-            <button type="button" className="cosmos-nav-btn" onClick={() => setDark((d) => !d)}>
-              {dark ? 'Light' : 'Dark'}
-            </button>
-            <button type="button" className="cosmos-nav-btn" onClick={() => void runtime.auth.logout(false)}>
-              Sign out
-            </button>
-          </div>
-        </header>
+        <CosmosTopBar
+          mode={mode}
+          setMode={setMode}
+          dark={dark}
+          setDark={setDark}
+          activeScope={activeScope}
+          onScopeSelect={handleScopeSelect}
+          mcpMode={mcp?.mode ?? 'review'}
+          mcpPending={pending}
+          apiStatus={health?.status ?? 'offline'}
+          onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
+          onSignOut={() => void runtime.auth.logout(false)}
+        >
+          <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
+        </CosmosTopBar>
 
         <main className="cosmos-main">
           {mode === 'settings' ? (
