@@ -10,20 +10,18 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
 
     if (m == "GET") {
         if (p == "/api/v1/projects") {
-            let scope_id = query_param(req.query, "scope_id") ?? ""
-            return .Some(handle_projects_list(state_root, scope_id))
+            return .Some(handle_projects_list(req, db))
         }
         if (p.starts_with("/api/v1/projects/")) {
             let project_id = p["/api/v1/projects/".len()..p.len()]
-            return .Some(handle_projects_get(state_root, project_id))
+            return .Some(handle_projects_get(req, db, project_id))
         }
         if (p == "/api/v1/cards") {
-            let project_id = query_param(req.query, "project_id") ?? ""
-            return .Some(handle_cards_list(state_root, project_id))
+            return .Some(handle_cards_list(req, db))
         }
         if (p.starts_with("/api/v1/cards/")) {
             let card_id = p["/api/v1/cards/".len()..p.len()]
-            return .Some(handle_cards_get(state_root, card_id))
+            return .Some(handle_cards_get(req, db, card_id))
         }
         if (p == "/api/v1/chat/threads") {
             let scope_id = query_param(req.query, "scope_id") ?? ""
@@ -111,10 +109,10 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
     if (m == "POST") {
         if (guard_live_origin(req, [std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"]) is .Some(reply)) { return .Some(reply) }
         if (p == "/api/v1/projects") {
-            return .Some(handle_projects_create(state_root, req.body.clone()))
+            return .Some(handle_projects_create(req, db))
         }
         if (p == "/api/v1/cards") {
-            return .Some(handle_cards_create(state_root, req.body.clone()))
+            return .Some(handle_cards_create(req, db))
         }
         if (p == "/api/v1/chat/threads") {
             return .Some(handle_chat_threads_create(state_root, req.body.clone()))
@@ -139,7 +137,7 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
     if (m == "DELETE") {
         if (p.starts_with("/api/v1/cards/")) {
             let card_id = p["/api/v1/cards/".len()..p.len()]
-            return .Some(handle_cards_delete(state_root, card_id))
+            return .Some(handle_cards_delete(req, db, card_id))
         }
         return .None
     }
