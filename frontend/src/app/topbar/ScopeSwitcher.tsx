@@ -48,6 +48,8 @@ function groupLabel(group: string): string {
   return group.charAt(0).toUpperCase() + group.slice(1).toLowerCase();
 }
 
+const MENU_WIDTH = 280;
+
 export function ScopeSwitcher({
   active,
   onScopeSelect,
@@ -57,6 +59,7 @@ export function ScopeSwitcher({
 }: ScopeSwitcherProps): JSX.Element {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
   const anchorRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -64,6 +67,24 @@ export function ScopeSwitcher({
 
   const options: ScopeOption[] = [];
   for (const group of GROUP_ORDER) {
+    if (group === 'Void') {
+      const voidLevels: readonly { level: Level; key: string; label: string; entityId?: string }[] = [
+        { level: 'L1', key: 'scope:L1', label: 'The Void (L1)' },
+        { level: 'L2', key: 'scope:L2:v1', label: 'Void 01 (L2)', entityId: 'v1' },
+        { level: 'L2', key: 'scope:L2:v2', label: 'Void 02 (L2)', entityId: 'v2' },
+        { level: 'L2', key: 'scope:L2:v3', label: 'Void 03 (L2)', entityId: 'v3' },
+      ];
+      for (const entry of voidLevels) {
+        options.push({
+          key: entry.key,
+          level: entry.level,
+          label: entry.label,
+          group,
+          entityId: entry.entityId,
+        });
+      }
+      continue;
+    }
     const levels = LEVEL_GROUPS[group];
     for (const level of levels) {
       if (level === 'Absolute' && !creatorUnlocked) continue;
@@ -99,9 +120,48 @@ export function ScopeSwitcher({
     }
   };
 
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (
+        open &&
+        anchorRef.current &&
+        !anchorRef.current.contains(e.target as Node) &&
+        menuRef.current &&
+        !menuRef.current.contains(e.target as Node)
+      ) {
+        setOpen(false);
+        onClose?.();
+      }
+    };
+    const handleResize = () => {
+      if (open && anchorRef.current) {
+        const rect = anchorRef.current.getBoundingClientRect();
+        let left = rect.left;
+        if (left + MENU_WIDTH > window.innerWidth) {
+          left = window.innerWidth - MENU_WIDTH - 8;
+        }
+        setMenuPos({ top: rect.bottom + 4, left: Math.max(0, left) });
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    window.addEventListener('resize', handleResize);
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      window.removeEventListener('resize', handleResize);
+    };
+  }, [open, onClose]);
+
   const toggle = () => {
     const next = !open;
     setOpen(next);
+    if (next && anchorRef.current) {
+      const rect = anchorRef.current.getBoundingClientRect();
+      let left = rect.left;
+      if (left + MENU_WIDTH > window.innerWidth) {
+        left = window.innerWidth - MENU_WIDTH - 8;
+      }
+      setMenuPos({ top: rect.bottom + 4, left: Math.max(0, left) });
+    }
     if (next) onOpen?.();
   };
 
@@ -129,6 +189,11 @@ export function ScopeSwitcher({
           <div
             ref={menuRef}
             className="cosmos-scope-menu"
+            style={
+              menuPos
+                ? { top: menuPos.top, left: menuPos.left }
+                : undefined
+            }
             role="listbox"
             aria-label="Scope switcher"
             onBlur={handleBlur}
