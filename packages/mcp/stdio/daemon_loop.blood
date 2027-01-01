@@ -1,0 +1,300 @@
+namespace cosmos.mcp.stdio
+
+pub const MAX_REQUEST_LINE: u64 = 262144u64
+
+pub struct DaemonConfig {
+    pub state_root: str
+    pub strict_auth: bool
+    pub token_digest: str
+}
+
+pub struct DaemonState {
+    pub config: DaemonConfig
+    pub catalog: cosmos.mcp.catalog.ProgressiveCatalog
+    pub approvals: cosmos.mcp.ApprovalModeStore
+}
+
+priv struct RequestInvalid {}
+
+fn load_config() -> Option<DaemonConfig> needs { std.sys.Env } {
+    let root = std.sys.Env.var("COSMOS_MCP_STATE_ROOT") ?? "/tmp/cosmos-mcp-state"
+    if (root.contains("..")) { return .None }
+    let strict_s = std.sys.Env.var("COSMOS_MCP_STRICT_AUTH") ?? ""
+    let strict_auth = (strict_s == "true")
+    let digest = std.sys.Env.var("COSMOS_MCP_TOKEN_DIGEST") ?? ""
+    if (strict_auth && digest.is_empty()) { return .None }
+    .Some(DaemonConfig { state_root: root, strict_auth, token_digest: digest })
+}
+
+fn new_daemon_state(move config: DaemonConfig) -> DaemonState {
+    DaemonState {
+        config,
+        catalog: cosmos.mcp.catalog.new_progressive_catalog(),
+        approvals: cosmos.mcp.new_approval_mode_store(),
+    }
+}
+
+fn json_escape(s: str) -> str {
+    let buf = std.bytes.Bytes.with_capacity(s.len() + 8u64)
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if (b == 34u8) { buf.push_byte(92u8); buf.push_byte(34u8) }
+        else if (b == 92u8) { buf.push_byte(92u8); buf.push_byte(92u8) }
+        else { buf.push_byte(b) }
+    }
+    std.text.from_utf8_lossy(buf.view_of())
+}
+
+fn wire_success(id: u64, result_json: str) -> str {
+    "{\"jsonrpc\":\"2.0\",\"id\":${id},\"result\":${result_json}}"
+}
+
+fn wire_error(id: Option<u64>, code: i64, message: str) -> str {
+    let id_text = match id { .Some(i) => "${i}", .None => "null" }
+    let escaped = json_escape(message)
+    "{\"jsonrpc\":\"2.0\",\"id\":${id_text},\"error\":{\"code\":${code},\"message\":\"${escaped}\"}}"
+}
+
+fn emit(text: str) needs { std.sys.Stdio } {
+    let buf = std.bytes.Bytes.with_capacity(text.len() + 1u64)
+    buf.push_str(text)
+    buf.push_byte(10u8)
+    let _ = std.sys.Stdio.write_out(buf.view_of()) ?? ()
+}
+
+fn find_newline(bytes: [u8]) -> Option<u64> {
+    let i: u64 = 0
+    while (i < bytes.len) {
+        if (bytes[i] == '\n') { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+fn drop_prefix(mut buf: std.bytes.Bytes, n: u64) {
+    let total = buf.len()
+    if (n >= total) { buf.clear(); return }
+    let rest = buf.view_of()[n..total].to_vec()
+    buf.clear()
+    buf.push_bytes(rest.view_of())
+}
+
+fn opt_str_field(p: std.json.Cursor, key: str) -> Option<str> fails { std.json.Bad } {
+    match p.opt_field(key)? { .Some(c) => .Some(c.as_str()?), .None => .None }
+}
+
+fn opt_u64_field(p: std.json.Cursor, key: str) -> Option<u64> fails { std.json.Bad } {
+    match p.opt_field(key)? { .Some(c) => .Some(c.as_u64()?), .None => .None }
+}
+
+fn opt_bool_field(p: std.json.Cursor, key: str) -> Option<bool> fails { std.json.Bad } {
+    match p.opt_field(key)? { .Some(c) => .Some(c.as_bool()?), .None => .None }
+}
+
+fn opt_str_any(root: std.json.Cursor, args: Option<std.json.Cursor>, key: str) -> Option<str> {
+    try {
+        match args {
+            .Some(a) => { match a.opt_field(key)? { .Some(c) => .Some(c.as_str()?), .None => opt_str_field(root, key)? } },
+            .None => opt_str_field(root, key)?,
+        }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn opt_bool_any(root: std.json.Cursor, args: Option<std.json.Cursor>, key: str) -> Option<bool> {
+    try {
+        match args {
+            .Some(a) => { match a.opt_field(key)? { .Some(c) => .Some(c.as_bool()?), .None => opt_bool_field(root, key)? } },
+            .None => opt_bool_field(root, key)?,
+        }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+fn opt_u64_any(root: std.json.Cursor, args: Option<std.json.Cursor>, key: str) -> Option<u64> {
+    try {
+        match args {
+            .Some(a) => { match a.opt_field(key)? { .Some(c) => .Some(c.as_u64()?), .None => opt_u64_field(root, key)? } },
+            .None => opt_u64_field(root, key)?,
+        }
+    } catch { std.json.Bad { .. } => .None }
+}
+
+pub struct CallParams {
+    pub name: str
+    pub session_id: str
+    pub target: str
+    pub human_verified: bool
+    pub destructive: bool
+    pub query: Option<str>
+    pub limit: u64
+    pub load: bool
+}
+
+pub struct ListParams {
+    pub session_id: str
+    pub query: Option<str>
+    pub category: Option<str>
+    pub limit: u64
+    pub offset: u64
+    pub load: bool
+}
+
+fn extract_call_params(line: [u8]) -> CallParams fails { std.json.Bad } {
+    let root = std.json.Cursor.new(line)
+    let p_opt = params_object(root)?
+    let p = match p_opt { .Some(pc) => pc, .None => root }
+    let args: Option<std.json.Cursor> = match p_opt { .Some(pc) => arguments_object(pc)?, .None => .None }
+    let name = opt_str_any(p, args, "name").unwrap_or("")
+    let session_id = opt_str_any(p, args, "session_id").unwrap_or("default")
+    let target = opt_str_any(p, args, "target").unwrap_or("")
+    let human = opt_bool_any(p, args, "human_verified").unwrap_or(false)
+    let destruct = opt_bool_any(p, args, "destructive").unwrap_or(false)
+    let destructive = if (destruct) { true } else { is_destructive_command(target) }
+    let query = opt_str_any(p, args, "query")
+    let limit = opt_u64_any(p, args, "limit").unwrap_or(20u64)
+    let load = opt_bool_any(p, args, "load").unwrap_or(false)
+    CallParams { name, session_id, target, human_verified: human, destructive, query, limit, load }
+}
+
+fn extract_list_params(line: [u8]) -> ListParams fails { std.json.Bad } {
+    let root = std.json.Cursor.new(line)
+    let p_opt = params_object(root)?
+    let p = match p_opt { .Some(pc) => pc, .None => root }
+    let session_id = opt_str_field(root, "session_id")?.unwrap_or("default")
+    let query = opt_str_field(root, "query") ?? .None
+    let category = opt_str_field(root, "category") ?? .None
+    let limit = opt_u64_field(root, "limit")?.unwrap_or(20u64)
+    let offset = opt_u64_field(root, "offset")?.unwrap_or(0u64)
+    let load = opt_bool_field(root, "load")?.unwrap_or(false)
+    ListParams { session_id, query, category, limit, offset, load }
+}
+
+fn params_object(root: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let params_opt = root.get_field("params")?
+    match params_opt { .Some(pc) => { let k = pc.kind()?; if (k == .Object) { .Some(pc) } else { .None } }, .None => .None }
+}
+
+fn arguments_object(pc: std.json.Cursor) -> Option<std.json.Cursor> fails { std.json.Bad } {
+    let args_opt = pc.get_field("arguments")?
+    match args_opt { .Some(ac) => { let k = ac.kind()?; if (k == .Object) { .Some(ac) } else { .None } }, .None => .None }
+}
+
+fn parse_header(line: [u8]) -> (u64, str) fails { std.json.Bad, RequestInvalid } {
+    let c = std.json.Cursor.new(line)
+    let kind = c.kind()?
+    if (kind != .Object) { fail RequestInvalid {} }
+    let id_opt = c.opt_field("id")?
+    let id = match id_opt { .Some(ci) => ci.as_u64()?, .None => fail RequestInvalid {} }
+    let method_opt = c.opt_field("method")?
+    let method = match method_opt { .Some(cm) => cm.as_str()?, .None => fail RequestInvalid {} }
+    (id, method)
+}
+
+fn handle_tools_call_daemon(
+    id: u64,
+    move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
+    move approvals: cosmos.mcp.ApprovalModeStore,
+    thread_id: str,
+    move params: CallParams,
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore) {
+    if (is_destructive_command(params.target) && !params.human_verified) {
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
+    }
+    if (cosmos.mcp.approval.is_protected_target(params.target) && !params.human_verified) {
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
+    }
+    let mc = McpToolCallParams { name: params.name, session_id: params.session_id, target: params.target, human_verified: params.human_verified, destructive: params.destructive }
+    handle_tools_call(id, move catalog, move approvals, thread_id, mc)
+}
+
+fn process_line(move line: std.bytes.Bytes, move state: DaemonState) -> DaemonState needs { std.sys.Stdio, std.sys.Fs } {
+    let buf = line.view_of().to_vec()
+    let parsed = try { parse_header(buf.view_of())? } catch { std.json.Bad { .. } | RequestInvalid { .. } => { emit(wire_error(.None, -32700i64, "parse error")); return state } }
+    let id = parsed.0
+    let method = parsed.1
+    match method {
+        "initialize" => { let resp = handle_initialize(id); emit(wire_success(id, resp.result_json.unwrap_or("{}"))); state }
+        "ping" => { emit(wire_success(id, "{}")); state }
+        "tools/list" => {
+            let input = try { extract_list_params(buf.view_of())? } catch { std.json.Bad { .. } => { emit(wire_error(.Some(id), -32602i64, "invalid params")); return state } }
+            let sid = input.session_id
+            let din = cosmos.mcp.catalog.DiscoverToolsInput { query: input.query, category: input.category, offset: input.offset, limit: input.limit, load: input.load }
+            let (resp, new_cat) = handle_tools_list(id, move state.catalog, sid, din)
+            state.catalog = new_cat
+            emit(wire_success(id, resp.result_json.unwrap_or("{}")))
+            state
+        }
+        "tools/call" => {
+            let params = try { extract_call_params(buf.view_of())? } catch { std.json.Bad { .. } => { emit(wire_error(.Some(id), -32602i64, "invalid params")); return state } }
+            if (params.name == "discover_tools") {
+                let input = cosmos.mcp.catalog.DiscoverToolsInput { query: params.query, category: .None, offset: 0u64, limit: params.limit, load: params.load }
+                let evidence_id = "req_${id}"
+                let call_cat = state.catalog.clone()
+                let (resp, new_cat) = try { handle_discover_tools_call(id, move call_cat, params.session_id, input, evidence_id, state.config.state_root)? } catch { cosmos.contracts.AppError { .. } => { emit(wire_error(.Some(id), -32603i64, "internal error")); return state } }
+                state.catalog = new_cat
+                emit(wire_success(id, resp.result_json.unwrap_or("{}")))
+                state
+            } else {
+                let (resp, new_cat, new_appr) = handle_tools_call_daemon(id, move state.catalog, move state.approvals, "thread-default", params)
+                state.catalog = new_cat
+                state.approvals = new_appr
+                let JsonRpcResponse { ok, result_json, error } = resp
+                if (!ok) { match error { .Some(e) => emit(wire_error(.Some(id), e.code, e.message)), .None => emit(wire_error(.Some(id), -32603i64, "internal error")) } }
+                else { emit(wire_success(id, result_json.unwrap_or("{}"))) }
+                state
+            }
+        }
+        _ => { emit(wire_error(.Some(id), -32601i64, "method not found")); state }
+    }
+}
+
+pub fn run_loop(mut state: DaemonState) -> u8 needs { std.sys.Stdio, std.sys.Fs } {
+    let pending = std.bytes.Bytes.new()
+    let discarding = false
+    loop {
+        let n = std.sys.Stdio.read_in(mut pending) ?? 0u64
+        let draining = true
+        while (draining) {
+            if (discarding) {
+                let nh = find_newline(pending.view_of())
+                match nh { .Some(idx) => { drop_prefix(mut pending, idx + 1u64); discarding = false }, .None => { pending.clear(); draining = false } }
+            } else {
+                let nh = find_newline(pending.view_of())
+                match nh {
+                    .Some(idx) => {
+                        if (idx > MAX_REQUEST_LINE) { emit(wire_error(.None, -32600i64, "request line too large")) }
+                        else {
+                            let chunk = pending.view_of()[0..idx].to_vec()
+                            let bytes = std.bytes.Bytes.with_capacity(chunk.len())
+                            bytes.push_bytes(chunk.view_of())
+                            state = process_line(bytes, move state)
+                        }
+                        drop_prefix(mut pending, idx + 1u64)
+                    }
+                    .None => {
+                        if (pending.len() > MAX_REQUEST_LINE) { emit(wire_error(.None, -32600i64, "request line too large")); pending.clear(); discarding = true }
+                        draining = false
+                    }
+                }
+            }
+        }
+        if (n == 0u64) {
+            if (!discarding && pending.len() > 0u64) {
+                if (pending.len() > MAX_REQUEST_LINE) { emit(wire_error(.None, -32600i64, "request line too large")) }
+                else {
+                    let lv = pending.view_of().to_vec()
+                    let bytes = std.bytes.Bytes.with_capacity(lv.len())
+                    bytes.push_bytes(lv.view_of())
+                    state = process_line(bytes, move state)
+                }
+                pending.clear()
+            }
+            break
+        }
+    }
+    0u8
+}
+
+pub fn run_stdio_daemon() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let config = match load_config() { .Some(c) => c, .None => { std.sys.Stdio.eprintln("cosmos-mcp-bridge: invalid configuration (check COSMOS_MCP_STATE_ROOT / COSMOS_MCP_TOKEN_DIGEST)"); return 1u8 } }
+    run_loop(mut new_daemon_state(move config))
+}
