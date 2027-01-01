@@ -1,8 +1,12 @@
 import React, { useState, useCallback } from 'react';
 import { LevelSidebar } from './LevelSidebar.tsx';
 import { RightContextRail } from './RightContextRail.tsx';
+import { StartPages } from './pages/StartPages.tsx';
+import { SmartAiPages } from './pages/SmartAiPages.tsx';
+import { LogsPages } from './pages/LogsPages.tsx';
 import './cardFrame.css';
 import './rightContextRail.css';
+import './pages/sidebarPages.css';
 
 interface CardFrameShellProps {
   level: string;
@@ -14,8 +18,14 @@ interface CardFrameShellProps {
   mcpStatus?: { mode?: string; pendingApprovals?: number; connectedClients?: number };
   onSelectScope?: (key: string) => void;
   accountKey?: string;
+  clis?: { id: string; binary: string; min_version: string; installed?: boolean }[];
+  mcp?: { mode?: string; connected_clients?: number; pending_approvals?: number } | null;
+  worldEpoch?: number;
+  onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
   children: React.ReactNode;
 }
+
+type NavGroup = 'start' | 'smartAi' | 'ourScope' | 'logs';
 
 export function CardFrameShell({
   level,
@@ -27,11 +37,15 @@ export function CardFrameShell({
   mcpStatus,
   onSelectScope,
   accountKey,
+  clis = [],
+  mcp = null,
+  worldEpoch = 1,
+  onOpenSettingsSection,
   children,
 }: CardFrameShellProps): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(true);
-  const [activeItem, setActiveItem] = useState<{ group: string; item: string } | null>(null);
+  const [activeNav, setActiveNav] = useState<{ group: NavGroup; item: string } | null>({ group: 'start', item: 'dashboard' });
   const [activeRightTab, setActiveRightTab] = useState<'overview' | 'agent' | 'logs' | 'security' | 'power'>('overview');
 
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
@@ -46,6 +60,54 @@ export function CardFrameShell({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [handleKeyDown]);
 
+  const scopeIdFromProps = (children?: { id: string; label: string }[]) =>
+    children?.[0]?.id ?? null;
+
+  // Reset to dashboard when scope changes
+  React.useEffect(() => {
+    setActiveNav({ group: 'start', item: 'dashboard' });
+  }, [level, scopeIdFromProps(scopeChildren)]);
+
+  const renderPage = (): React.JSX.Element => {
+    if (!activeNav || activeNav.group === 'start' && activeNav.item === 'dashboard') {
+      return children;
+    }
+
+    const pageProps = {
+      level,
+      label,
+      personName,
+      creatorUnlocked,
+      scopeId: scopeChildren?.[0]?.id ?? null,
+      entityId: scopeChildren?.[0]?.id ?? null,
+      worldEpoch,
+      onSelectScope,
+      onCreateCard: () => {},
+      activeCardTitle: cardTitle,
+    };
+
+    if (activeNav.group === 'smartAi') {
+      return (
+        <SmartAiPages
+          item={activeNav.item}
+          level={level}
+          cardId={cardTitle ?? 'active-card'}
+          worldEpoch={worldEpoch}
+          clis={clis}
+          mcp={mcp}
+          accountKey={accountKey ?? undefined}
+          onOpenSettingsSection={onOpenSettingsSection}
+        />
+      );
+    }
+
+    if (activeNav.group === 'logs') {
+      return <LogsPages item={activeNav.item} level={level} />;
+    }
+
+    return <StartPages {...pageProps} />;
+  };
+
   return (
     <section className="cosmos-card-frame" aria-label="Card frame">
       <LevelSidebar
@@ -56,17 +118,17 @@ export function CardFrameShell({
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
         onSelectItem={(group, item) => {
-          setActiveItem({ group, item });
+          setActiveNav({ group: group as NavGroup, item });
           if (group === 'ourScope' && onSelectScope) {
             onSelectScope(item);
           }
         }}
-        activeItem={activeItem ?? undefined}
+        activeItem={activeNav ?? undefined}
         scopeChildren={scopeChildren}
       />
 
       <div className="cosmos-card-frame-center">
-        <div className="cosmos-card-frame-canvas">{children}</div>
+        <div className="cosmos-card-frame-canvas">{renderPage()}</div>
       </div>
 
       <RightContextRail
