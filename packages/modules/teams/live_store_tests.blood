@@ -129,6 +129,35 @@ test "teams live store enforces role hierarchy on invite and promote" {
     }
 }
 
+test "teams live store lists teams filtered by tenant and scope" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-list-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        let _ = create_team(root, "tenant-a", "scope-a", "team-2", "Beta", "u-owner", now + 1000u64)?
+        let _ = create_team(root, "tenant-b", "scope-a", "team-3", "Gamma", "u-owner-b", now + 2000u64)?
+        let _ = create_team(root, "tenant-a", "scope-b", "team-4", "Delta", "u-owner", now + 3000u64)?
+
+        let missing = list_teams(root, "tenant-z", "scope-a")?
+        assert missing.len() == 0u64
+
+        let mine = list_teams(root, "tenant-a", "scope-a")?
+        assert mine.len() == 2u64
+        assert mine[0].id == "team-1"
+        assert mine[1].id == "team-2"
+
+        let theirs = list_teams(root, "tenant-b", "scope-a")?
+        assert theirs.len() == 1u64
+        assert theirs[0].id == "team-3"
+
+        let other_scope = list_teams(root, "tenant-a", "scope-b")?
+        assert other_scope.len() == 1u64
+        assert other_scope[0].id == "team-4"
+    }
+}
+
 test "teams live store refuses cross-tenant mutation" {
     provide { std.sys.Host } {
         let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-xtenant-")?

@@ -205,6 +205,22 @@ pub fn get_team(
     }
 }
 
+/// List all teams stored for a tenant within a scope, in store order.
+pub fn list_teams(state_root: str, tenant_id: str, scope_id: str) -> Vec<TeamRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let dir = teams_dir(state_root, scope_id)?
+    let path = "${dir}/teams.jsonl"
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return [] }
+    let teams = try { std.json.decode<Vec<TeamRecord>>(raw)? } catch { std.json.Bad { .. } => return [] }
+    let want_tenant = tenant_id.trim()
+    let want_scope = scope_id.trim()
+    let out: Vec<TeamRecord> = []
+    for t in teams {
+        if (t.tenant_id == want_tenant && t.scope_id == want_scope) { out.push(t.clone()) }
+    }
+    out
+}
+
 /// Add/promote a member. Only Admin/Owner may invite or promote; only Owner may assign Owner role.
 pub fn add_member(
     state_root: str,

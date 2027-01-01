@@ -10,11 +10,6 @@ pub struct ExtBrowserActionInput {
     pub action: str
 }
 
-@derive(Eq, Show, std.Json)
-pub struct ExtApprovalInput {
-    pub approval_id: str
-}
-
 fn ext_guard(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, secure_cookie: bool) -> Option<HttpReply>
     needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
 {
@@ -82,13 +77,14 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         }
         if (p == "/api/v1/teams") {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
-            let scope_id = query_param(req.query, "scope_id") ?? ""
-            return .Some(handle_teams_list(state_root, scope_id))
+            return .Some(handle_teams_list(state_root, req, db))
         }
         if (p.starts_with("/api/v1/teams/")) {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             let team_id = p["/api/v1/teams/".len()..p.len()]
-            return .Some(handle_teams_get(state_root, team_id))
+            if (!team_id.contains("/")) {
+                return .Some(handle_teams_get(state_root, req, db, team_id))
+            }
         }
         if (p == "/api/v1/admin/overview") {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
@@ -112,13 +108,14 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         }
         if (p == "/api/v1/mcp/approvals") {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
-            let scope_id = query_param(req.query, "scope_id") ?? ""
-            return .Some(handle_mcp_approvals_list(state_root, scope_id))
+            return .Some(handle_mcp_approvals_list(state_root, req, db))
         }
         if (p.starts_with("/api/v1/mcp/approvals/")) {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             let approval_id = p["/api/v1/mcp/approvals/".len()..p.len()]
-            return .Some(handle_mcp_approvals_list(state_root, approval_id))
+            if (!approval_id.contains("/")) {
+                return .Some(handle_mcp_approvals_get(state_root, req, db, approval_id))
+            }
         }
         if (p.starts_with("/api/v1/browser/action/")) {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
@@ -169,14 +166,24 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         if (p == "/api/v1/cards") { return .Some(handle_cards_create(req, db)) }
         if (p == "/api/v1/chat/threads") { return .Some(handle_chat_threads_create(req, db)) }
         if (p.starts_with("/api/v1/chat/sse/")) { return .Some(handle_sse_chat_delta(req, db, p["/api/v1/chat/sse/".len()..p.len()])) }
+        if (p == "/api/v1/teams") {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_teams_create(state_root, req, db))
+        }
         if (p == "/api/v1/teams/invite") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
-            return .Some(handle_teams_invite(state_root, req.body.clone()))
+            return .Some(handle_teams_invite(state_root, req, db))
         }
         if (p == "/api/v1/mcp/approvals") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
-            let input = std.json.decode<ExtApprovalInput>(req.body.clone()) catch { _ => return .Some(ext_bad_json()) }
-            return .Some(handle_mcp_approvals_approve(state_root, input.approval_id, req.body.clone()))
+            return .Some(handle_mcp_approvals_create(state_root, req, db))
+        }
+        if (p.starts_with("/api/v1/mcp/approvals/")) {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let approval_id = p["/api/v1/mcp/approvals/".len()..p.len()]
+            if (!approval_id.contains("/")) {
+                return .Some(handle_mcp_approvals_decide(state_root, req, db, approval_id))
+            }
         }
         if (p == "/api/v1/browser/action") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }

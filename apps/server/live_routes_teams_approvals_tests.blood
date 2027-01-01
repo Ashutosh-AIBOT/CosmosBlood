@@ -1,0 +1,225 @@
+namespace cosmos.server
+
+test "teams routes roundtrip create list get invite" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-r-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let empty = handle_teams_list(state_root, req("GET", "/api/v1/teams", cookie_only, ""), db.clone())
+                        assert empty.status == 200u16
+                        assert empty.body.contains("\"teams\":[]")
+
+                        let no_csrf = handle_teams_create(state_root, req("POST", "/api/v1/teams", cookie_only, "{\"name\":\"No CSRF\"}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let bad_name = handle_teams_create(state_root, req("POST", "/api/v1/teams", auth, "{\"name\":\"   \"}"), db.clone())
+                        assert bad_name.status == 400u16
+
+                        let created = handle_teams_create(state_root, req("POST", "/api/v1/teams", auth, "{\"name\":\"Alpha Team\",\"team_id\":\"team-alpha\"}"), db.clone())
+                        assert created.status == 201u16
+                        assert created.body.contains("team-alpha")
+                        assert created.body.contains("Alpha Team")
+
+                        let dup = handle_teams_create(state_root, req("POST", "/api/v1/teams", auth, "{\"name\":\"Dup\",\"team_id\":\"team-alpha\"}"), db.clone())
+                        assert dup.status == 409u16
+
+                        let listed = handle_teams_list(state_root, req("GET", "/api/v1/teams", cookie_only, ""), db.clone())
+                        assert listed.status == 200u16
+                        assert listed.body.contains("Alpha Team")
+
+                        let got = handle_teams_get(state_root, req("GET", "/api/v1/teams/team-alpha", cookie_only, ""), db.clone(), "team-alpha")
+                        assert got.status == 200u16
+                        assert got.body.contains("\"owner_user_id\"")
+
+                        let missing = handle_teams_get(state_root, req("GET", "/api/v1/teams/team-nope", cookie_only, ""), db.clone(), "team-nope")
+                        assert missing.status == 404u16
+
+                        let invited = handle_teams_invite(state_root, req("POST", "/api/v1/teams/invite", auth, "{\"team_id\":\"team-alpha\",\"invitee_user_id\":\"u-invitee\",\"role\":\"admin\"}"), db.clone())
+                        assert invited.status == 201u16
+                        assert invited.body.contains("\"token\":\"")
+                        assert invited.body.contains("u-invitee")
+
+                        let inv_missing = handle_teams_invite(state_root, req("POST", "/api/v1/teams/invite", auth, "{\"team_id\":\"team-nope\",\"invitee_user_id\":\"u-x\"}"), db.clone())
+                        assert inv_missing.status == 404u16
+
+                        let inv_bad_role = handle_teams_invite(state_root, req("POST", "/api/v1/teams/invite", auth, "{\"team_id\":\"team-alpha\",\"invitee_user_id\":\"u-x\",\"role\":\"superuser\"}"), db.clone())
+                        assert inv_bad_role.status == 400u16
+
+                        let inv_bad_invitee = handle_teams_invite(state_root, req("POST", "/api/v1/teams/invite", auth, "{\"team_id\":\"team-alpha\",\"invitee_user_id\":\"../etc\"}"), db.clone())
+                        assert inv_bad_invitee.status == 400u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "approvals routes roundtrip create list get decide" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-apr-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let empty = handle_mcp_approvals_list(state_root, req("GET", "/api/v1/mcp/approvals", cookie_only, ""), db.clone())
+                        assert empty.status == 200u16
+                        assert empty.body.contains("\"approvals\":[]")
+
+                        let no_csrf = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", cookie_only, "{\"tool_name\":\"fs.write\",\"target\":\"/tmp/x\"}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let bad_tool = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", auth, "{\"tool_name\":\"\",\"target\":\"x\"}"), db.clone())
+                        assert bad_tool.status == 400u16
+
+                        let created = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", auth, "{\"id\":\"apr-1\",\"tool_name\":\"fs.write\",\"target\":\"/tmp/x.txt\"}"), db.clone())
+                        assert created.status == 201u16
+                        assert created.body.contains("\"status\":\"pending\"")
+                        assert created.body.contains("fs.write")
+
+                        let dup = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", auth, "{\"id\":\"apr-1\",\"tool_name\":\"other\",\"target\":\"y\"}"), db.clone())
+                        assert dup.status == 409u16
+
+                        let created2 = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", auth, "{\"tool_name\":\"net.fetch\",\"target\":\"https://example.com\"}"), db.clone())
+                        assert created2.status == 201u16
+
+                        let listed = handle_mcp_approvals_list(state_root, req("GET", "/api/v1/mcp/approvals", cookie_only, ""), db.clone())
+                        assert listed.status == 200u16
+                        assert listed.body.contains("\"pending\":2")
+                        assert listed.body.contains("fs.write")
+                        assert listed.body.contains("net.fetch")
+
+                        let got = handle_mcp_approvals_get(state_root, req("GET", "/api/v1/mcp/approvals/apr-1", cookie_only, ""), db.clone(), "apr-1")
+                        assert got.status == 200u16
+                        assert got.body.contains("fs.write")
+
+                        let missing = handle_mcp_approvals_get(state_root, req("GET", "/api/v1/mcp/approvals/apr-nope", cookie_only, ""), db.clone(), "apr-nope")
+                        assert missing.status == 404u16
+
+                        let no_csrf_decide = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-1", cookie_only, "{\"action\":\"approve\"}"), db.clone(), "apr-1")
+                        assert no_csrf_decide.status == 403u16
+
+                        let bad_action = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-1", auth, "{\"action\":\"maybe\"}"), db.clone(), "apr-1")
+                        assert bad_action.status == 400u16
+
+                        let decided = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-1", auth, "{\"action\":\"approve\"}"), db.clone(), "apr-1")
+                        assert decided.status == 200u16
+                        assert decided.body.contains("\"status\":\"approved\"")
+
+                        let redcide = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-1", auth, "{\"action\":\"deny\"}"), db.clone(), "apr-1")
+                        assert redcide.status == 409u16
+
+                        let listed2 = handle_mcp_approvals_list(state_root, req("GET", "/api/v1/mcp/approvals", cookie_only, ""), db.clone())
+                        assert listed2.status == 200u16
+                        assert listed2.body.contains("\"pending\":1")
+
+                        let missing_decide = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-nope", auth, "{\"action\":\"approve\"}"), db.clone(), "apr-nope")
+                        assert missing_decide.status == 404u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "approvals persist across handler invocations in TempDir" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-apr-persist-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let created = handle_mcp_approvals_create(state_root, req("POST", "/api/v1/mcp/approvals", auth, "{\"id\":\"apr-p1\",\"tool_name\":\"git.push\",\"target\":\"origin/main\"}"), db.clone())
+                        assert created.status == 201u16
+
+                        // A second db handle over the same state root must see the item.
+                        let listed = handle_mcp_approvals_list(state_root, req("GET", "/api/v1/mcp/approvals", cookie_only, ""), db.clone())
+                        assert listed.status == 200u16
+                        assert listed.body.contains("apr-p1")
+
+                        let decided = handle_mcp_approvals_decide(state_root, req("POST", "/api/v1/mcp/approvals/apr-p1", auth, "{\"action\":\"deny\"}"), db.clone(), "apr-p1")
+                        assert decided.status == 200u16
+                        assert decided.body.contains("\"status\":\"denied\"")
+                        assert decided.body.contains("\"decided_at_ms\":")
+
+                        let reread = handle_mcp_approvals_get(state_root, req("GET", "/api/v1/mcp/approvals/apr-p1", cookie_only, ""), db.clone(), "apr-p1")
+                        assert reread.status == 200u16
+                        assert reread.body.contains("\"status\":\"denied\"")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "teams approvals dispatch gate unauthenticated with 401" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-ta-gate-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+
+                        let get_routes: Vec<str> = ["/api/v1/teams", "/api/v1/teams/team-1", "/api/v1/mcp/approvals", "/api/v1/mcp/approvals/apr-1"]
+                        for r in get_routes {
+                            let reply = dispatch_live_ext(req("GET", r, [], ""), db.clone(), true, false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                        }
+                        let post_paths: Vec<str> = ["/api/v1/teams", "/api/v1/teams/invite", "/api/v1/mcp/approvals", "/api/v1/mcp/approvals/apr-1"]
+                        let post_bodies: Vec<str> = ["{\"name\":\"x\"}", "{\"team_id\":\"t\",\"invitee_user_id\":\"u\"}", "{\"tool_name\":\"t\",\"target\":\"g\"}", "{\"action\":\"approve\"}"]
+                        let pi = 0u64
+                        while (pi < post_paths.len()) {
+                            let reply = dispatch_live_ext(req("POST", post_paths[pi], [], post_bodies[pi]), db.clone(), true, false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                            pi = pi + 1u64
+                        }
+                        // Deep subpaths still hit the auth guard first (401 before fall-through).
+                        let deep = dispatch_live_ext(req("GET", "/api/v1/teams/a/b", [], ""), db.clone(), true, false)
+                        match deep {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

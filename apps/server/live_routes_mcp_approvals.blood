@@ -1,37 +1,200 @@
 namespace cosmos.server
 
-pub fn handle_mcp_approvals_list(
-    state_root: str,
-    scope_id: str,
-) -> HttpReply
-    needs { std.sys.Fs }
-{
-    let entries = try {
-        cosmos.modules.costs.read_cost_entries(state_root, scope_id.clone(), scope_id.clone())?
-    } catch {
-        e => { return app_error_to_reply(e) }
-    };
-    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
-    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+// MCP approval queue routes (ticket 116): persisted tenant-isolated store.
+// P1 replaces the backing with packages/mcp (approval modes + provenance guard).
+
+fn apr_unauthorized() -> HttpReply {
+    HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None }
 }
 
-pub fn handle_mcp_approvals_approve(
-    state_root: str,
-    approval_id: str,
-    body: str,
-) -> HttpReply
-    needs { std.sys.Fs }
+fn apr_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+fn apr_csrf_guard(req: HttpRequest, raw_token: str) -> Option<HttpReply>
+    needs { std.sys.Env, cosmos.security.CryptoNative }
 {
-    let entry = std.json.decode<cosmos.modules.costs.CostEntry>(body) catch {
-        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_approval_json"), set_cookie: .None } }
-    };
-    if (entry.scope_id.trim() != approval_id.trim()) {
-        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "approval_scope_forbidden"), set_cookie: .None }
+    if (!is_auth_required()) { return .None }
+    guard_csrf_for_raw(req, raw_token)
+}
+
+/// GET /api/v1/mcp/approvals — list the tenant queue, pending first.
+pub fn handle_mcp_approvals_list(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return apr_unauthorized(),
     }
-    try {
-        cosmos.modules.costs.append_cost_entry(state_root, approval_id.clone(), entry)?
-    } catch {
-        e => { return app_error_to_reply(e) }
-    };
-    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"approval_id\":\"${json_escape(approval_id)}\"}", set_cookie: .None }
+    let path = try { ap_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { ap_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let pending: Vec<ApprovalItem> = []
+    let decided: Vec<ApprovalItem> = []
+    for it in items {
+        if (it.status == APPROVAL_PENDING) { pending.push(it.clone()) } else { decided.push(it.clone()) }
+    }
+    let pn = pending.len()
+    let ordered = pending
+    for it in decided { ordered.push(it.clone()) }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"pending\":${pn},\"approvals\":${std.json.encode<Vec<ApprovalItem>>(ordered)}}", set_cookie: .None }
+}
+
+/// GET /api/v1/mcp/approvals/:id — fetch one approval item.
+pub fn handle_mcp_approvals_get(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    approval_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return apr_unauthorized(),
+    }
+    let clean_id = approval_id.trim()
+    if (!chat_msg_safe_segment(clean_id)) { return apr_bad("approval_id_invalid") }
+    let path = try { ap_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { ap_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let idx = ap_find_index(items, clean_id)
+    if (idx < 0i64) {
+        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "approval_not_found"), set_cookie: .None }
+    }
+    let item = items[idx.to_u64()].clone()
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"approval\":${std.json.encode<ApprovalItem>(item)}}", set_cookie: .None }
+}
+
+/// POST /api/v1/mcp/approvals — enqueue a pending approval request (auth + CSRF required).
+pub fn handle_mcp_approvals_create(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return apr_unauthorized(),
+    }
+    if (apr_csrf_guard(req, resolved.lookup.raw_token.clone()) is .Some(reply)) { return reply }
+    let input = std.json.decode<ApprovalCreateInput>(req.body.clone()) catch {
+        _ => return apr_bad("invalid_approval_json"),
+    }
+    let tool = input.tool_name.trim()
+    if (tool.is_empty() || tool.len() > MAX_APPROVAL_TOOL_NAME) { return apr_bad("tool_name_invalid") }
+    let target = input.target.trim()
+    if (target.is_empty() || target.len() > MAX_APPROVAL_TARGET) { return apr_bad("target_invalid") }
+    let path = try { ap_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { ap_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    if (items.len() >= MAX_APPROVALS_PER_TENANT) {
+        return HttpReply { status: 413u16, content_type: "application/json", body: json_error("resource_limit_exceeded", "approvals_limit_reached"), set_cookie: .None }
+    }
+    let now = now_ms().to_u64()
+    let item_id = match input.id {
+        .Some(v) => {
+            let t = v.trim()
+            if (!chat_msg_safe_segment(t)) { return apr_bad("approval_id_invalid") }
+            t
+        },
+        .None => {
+            let rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+            "apr-${now}-${rand}"
+        },
+    }
+    if (ap_find_index(items, item_id) >= 0i64) {
+        return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "approval_exists"), set_cookie: .None }
+    }
+    let item = ApprovalItem {
+        id: item_id,
+        tool_name: tool,
+        target,
+        status: APPROVAL_PENDING,
+        tenant_id: resolved.auth.tenant_id.clone(),
+        scope_id: resolved.auth.active_scope_id.clone(),
+        created_at_ms: now,
+        decided_at_ms: .None,
+        decided_by: .None,
+    }
+    items.push(item.clone())
+    let dir = try { ap_dir(state_root)? } catch {
+        err => return app_error_reply(err),
+    }
+    try { ap_ensure_dir(dir)? } catch {
+        err => return app_error_reply(err),
+    }
+    try { ap_write_all(path, items)? } catch {
+        err => return app_error_reply(err),
+    }
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"approval\":${std.json.encode<ApprovalItem>(item)}}", set_cookie: .None }
+}
+
+/// POST /api/v1/mcp/approvals/:id — approve or deny a pending item (auth + CSRF required).
+pub fn handle_mcp_approvals_decide(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    approval_id: str,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return apr_unauthorized(),
+    }
+    if (apr_csrf_guard(req, resolved.lookup.raw_token.clone()) is .Some(reply)) { return reply }
+    let input = std.json.decode<ApprovalDecideInput>(req.body.clone()) catch {
+        _ => return apr_bad("invalid_decision_json"),
+    }
+    let action = input.action.trim().lower()
+    if (action != "approve" && action != "deny") { return apr_bad("action_invalid") }
+    let clean_id = approval_id.trim()
+    if (!chat_msg_safe_segment(clean_id)) { return apr_bad("approval_id_invalid") }
+    let path = try { ap_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { ap_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    let idx = ap_find_index(items, clean_id)
+    if (idx < 0i64) {
+        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "approval_not_found"), set_cookie: .None }
+    }
+    let current = items[idx.to_u64()].clone()
+    if (current.status != APPROVAL_PENDING) {
+        return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "approval_not_pending"), set_cookie: .None }
+    }
+    let now = now_ms().to_u64()
+    let next_status = if (action == "approve") { APPROVAL_APPROVED } else { APPROVAL_DENIED }
+    let decided_by = resolved.auth.user_id.clone()
+    let updated: Vec<ApprovalItem> = []
+    let i = 0u64
+    for it in items {
+        if (i.to_i64() == idx) {
+            updated.push(ApprovalItem { id: it.id.clone(), tool_name: it.tool_name.clone(), target: it.target.clone(), status: next_status.clone(), tenant_id: it.tenant_id.clone(), scope_id: it.scope_id.clone(), created_at_ms: it.created_at_ms, decided_at_ms: .Some(now), decided_by: .Some(decided_by.clone()) })
+        } else {
+            updated.push(it.clone())
+        }
+        i = i + 1u64
+    }
+    try { ap_write_all(path, updated.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let saved = updated[idx.to_u64()].clone()
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"approval\":${std.json.encode<ApprovalItem>(saved)}}", set_cookie: .None }
 }
