@@ -121,6 +121,26 @@
     outline-offset: 1px;
   }
 
+  :where(.cosmos-auth-select) {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: var(--r-md, 8px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    outline: none;
+    transition: border-color var(--fast, 110ms) var(--ease, ease);
+    -webkit-appearance: none;
+    appearance: none;
+  }
+
+  :where(.cosmos-auth-select:focus-visible) {
+    border-color: var(--focus);
+    outline: 2px solid var(--primary-soft, transparent);
+    outline-offset: 1px;
+  }
+
   :where(.cosmos-auth-submit) {
     margin-top: 4px;
     padding: 10px 14px;

@@ -17,12 +17,14 @@ export interface RegisterRequest {
   username: string;
   email: string;
   password: string;
+  display_name?: string;
   invite_token?: string;
 }
 
 export interface AuthStatusPayload {
   initialized: boolean;
   authenticated: boolean;
+  auth_required?: boolean;
   user: PublicUser | null;
   csrf_token?: string | null;
   registration_open?: boolean;
@@ -147,6 +149,18 @@ export function createAuthController(client: CosmosClient): AuthController {
       try {
         const res = await client.get<AuthStatusPayload>('/auth/status', { skipScopeFencing: true });
         const registrationOpen = Boolean(res.registration_open);
+        if (res.auth_required === false && res.user) {
+          emit({
+            status: 'authenticated',
+            user: res.user,
+            csrfToken: res.csrf_token ?? null,
+            registrationOpen: false,
+            busy: false,
+            error: null,
+            retryAfterSeconds: null,
+          });
+          return;
+        }
         if (!res.initialized) {
           emit({ status: 'uninitialized', user: null, csrfToken: null, registrationOpen, busy: false, error: null });
           return;
@@ -211,6 +225,7 @@ export function createAuthController(client: CosmosClient): AuthController {
             username: input.username.trim(),
             email: input.email.trim(),
             password: input.password,
+            ...(input.display_name?.trim() ? { display_name: input.display_name.trim() } : {}),
             ...(input.invite_token?.trim() ? { invite_token: input.invite_token.trim() } : {}),
           },
           { skipScopeFencing: true },

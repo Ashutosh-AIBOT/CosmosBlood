@@ -1,6 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { safeRelativeAppPath } from './safeNextPath.ts';
 import { validateOwnerRegistration, type AuthController, type AuthSessionSnapshot } from './useAuthStore.ts';
+import { OAuthButtons } from './oauth-buttons.tsx';
+import { AccountTypeSelect } from './account-type-select.tsx';
+import { AuthHeader } from './auth-header.tsx';
+import { humanErrorMessage } from './authFormHelpers.ts';
 import './authGate.css';
 
 export interface AuthGateProps {
@@ -9,25 +13,6 @@ export interface AuthGateProps {
   onAuthenticated?: (safeNext: string) => void;
   children: React.ReactNode;
 }
-
-const OAUTH_ERROR_MAP: Record<string, string> = {
-  invalid_credentials: 'Invalid email/username or password.',
-  check_email_or_password: 'Invalid email/username or password.',
-  email_already_registered: 'An account with this email already exists.',
-  registration_closed: 'Registration is closed. Ask an owner for an invite.',
-  invite_required: 'Registration is closed. Ask an owner for an invite.',
-  email_or_identifier_required: 'Please enter your username or email and password.',
-  email_and_password_required: 'Please enter a valid email address and password.',
-  validation_failed: 'Please check your input and try again.',
-  internal: 'Unexpected error. Please try again.',
-  InternalError: 'Unexpected error. Please try again.',
-};
-
-const humanErrorMessage = (code: string | null, message: string | null): string => {
-  if (message && !OAUTH_ERROR_MAP[message ?? '']) return message;
-  if (code && OAUTH_ERROR_MAP[code]) return OAUTH_ERROR_MAP[code];
-  return message ?? 'Authentication failed. Please try again.';
-};
 
 const goToOAuth = (provider: string) => {
   const base = typeof window !== 'undefined' ? window.location.origin : '';
@@ -43,9 +28,12 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [identifier, setIdentifier] = useState('');
   const [email, setEmail] = useState('');
+  const [fullName, setFullName] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [inviteToken, setInviteToken] = useState('');
+  const [hasSubmitted, setHasSubmitted] = useState(false);
+  const [accountType, setAccountType] = useState('user');
   const [localError, setLocalError] = useState<string | null>(null);
   const [oauthConfig, setOauthConfig] = useState<{ configured: boolean; providers: Record<string, boolean> } | null>(null);
 
@@ -85,26 +73,9 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   const disabled = snap.busy || isLocked || snap.status === 'loading';
   const canRegister = snap.status === 'uninitialized' || snap.registrationOpen || mode === 'register';
   const showRegister = snap.status === 'uninitialized' || mode === 'register';
-  const oauthBtn = (provider: 'google' | 'github', label: string) => {
-    const configured = oauthConfig?.providers[provider];
-    if (configured === undefined) return null;
-    if (configured) {
-      return (
-        <button type="button" className="cosmos-auth-oauth-btn"
-          data-testid={`auth-oauth-${provider}`} onClick={() => goToOAuth(provider)}>
-          {label}
-        </button>
-      );
-    }
-    return (
-      <button type="button" className="cosmos-auth-oauth-btn cosmos-auth-oauth-btn-disabled"
-        disabled title={`Set COSMOS_OAUTH_${provider.toUpperCase()}_CLIENT_ID to enable`}>
-        {label} (not configured)
-      </button>
-    );
-  };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setHasSubmitted(true);
     if (disabled) return;
     setLocalError(null);
 
@@ -122,6 +93,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
         username: identifier,
         email,
         password,
+        display_name: fullName.trim(),
         invite_token: inviteToken || undefined,
       });
     } else {
@@ -143,16 +115,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   return (
     <main className="cosmos-auth-screen" data-testid="auth-gate-screen">
       <section className="cosmos-auth-card" aria-label="Cosmos Authentication">
-        <header className="cosmos-auth-header">
-          <h1 className="cosmos-auth-title">
-            {snap.status === 'uninitialized' ? 'Create Owner Account' : 'Sign in to Cosmos'}
-          </h1>
-          <p className="cosmos-auth-subtitle">
-            {snap.status === 'uninitialized'
-              ? 'Set up the first owner account to unlock your workspace.'
-              : 'One session unlocks Workspace, Profile, AI, and Settings.'}
-          </p>
-        </header>
+        <AuthHeader uninitialized={snap.status === 'uninitialized'} />
 
         {snap.status !== 'uninitialized' && (
           <div className="cosmos-auth-tabs" role="tablist" aria-label="Authentication mode">
@@ -187,7 +150,7 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
           </div>
         )}
 
-        {bannerMessage && (
+        {hasSubmitted && bannerMessage && (
           <div className="cosmos-auth-error" role="alert" data-testid="auth-error-banner">
             <span>{bannerMessage}</span>
             {bannerCode && <span className="cosmos-auth-remediation">Code: {bannerCode}</span>}
@@ -199,6 +162,9 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
         )}
 
         <form className="cosmos-auth-form" onSubmit={(e) => void handleSubmit(e)}>
+          {!showRegister && (
+            <AccountTypeSelect value={accountType} disabled={disabled} onChange={setAccountType} />
+          )}
           <label className="cosmos-auth-label">
             <span>{showRegister ? 'Username' : 'Username or email'}</span>
             <input
@@ -212,6 +178,20 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
             />
           </label>
 
+          {showRegister && (
+            <label className="cosmos-auth-label">
+              <span>Full name</span>
+              <input
+                className="cosmos-auth-input"
+                data-testid="auth-fullname-input"
+                type="text"
+                autoComplete="name"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                required
+              />
+            </label>
+          )}
           {showRegister && (
             <label className="cosmos-auth-label">
               <span>Email</span>
@@ -284,8 +264,11 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
               <span>Or continue with</span>
             </div>
           )}
-          {oauthBtn('google', 'Continue with Google')}
-          {oauthBtn('github', 'Continue with GitHub')}
+          <OAuthButtons
+            providers={oauthConfig?.providers ?? {}}
+            configured={oauthConfig?.configured ?? null}
+            onClick={goToOAuth}
+          />
 
           {snap.status !== 'uninitialized' && !showRegister && !snap.registrationOpen && !canRegister && (
             <p className="cosmos-auth-subtitle">Registration is closed. Ask an owner for an invite.</p>

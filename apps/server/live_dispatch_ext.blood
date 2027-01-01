@@ -10,32 +10,30 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
 
     if (m == "GET") {
         if (p == "/api/v1/projects") {
-            let scope_id = query_param(req.query, "scope_id") ?? ""
-            return .Some(handle_projects_list(state_root, scope_id))
+            return .Some(handle_projects_list(req, db))
         }
         if (p.starts_with("/api/v1/projects/")) {
             let project_id = p["/api/v1/projects/".len()..p.len()]
-            return .Some(handle_projects_get(state_root, project_id))
+            return .Some(handle_projects_get(req, db, project_id))
         }
         if (p == "/api/v1/cards") {
-            let project_id = query_param(req.query, "project_id") ?? ""
-            return .Some(handle_cards_list(state_root, project_id))
+            return .Some(handle_cards_list(req, db))
         }
         if (p.starts_with("/api/v1/cards/")) {
             let card_id = p["/api/v1/cards/".len()..p.len()]
-            return .Some(handle_cards_get(state_root, card_id))
+            return .Some(handle_cards_get(req, db, card_id))
         }
         if (p == "/api/v1/chat/threads") {
             let scope_id = query_param(req.query, "scope_id") ?? ""
-            return .Some(handle_chat_threads_list(state_root, scope_id))
+            return .Some(handle_chat_threads_list(req, db, scope_id))
         }
         if (p.starts_with("/api/v1/chat/threads/")) {
             let thread_id = p["/api/v1/chat/threads/".len()..p.len()]
-            return .Some(handle_chat_threads_get(state_root, thread_id))
+            return .Some(handle_chat_threads_get(req, db, thread_id))
         }
         if (p.starts_with("/api/v1/chat/sse/")) {
             let thread_id = p["/api/v1/chat/sse/".len()..p.len()]
-            return .Some(handle_sse_chat_delta(state_root, thread_id))
+            return .Some(handle_sse_chat_delta(req, db, thread_id))
         }
         if (p == "/api/v1/teams") {
             let scope_id = query_param(req.query, "scope_id") ?? ""
@@ -110,29 +108,35 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
     }
     if (m == "POST") {
         if (guard_live_origin(req, [std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"]) is .Some(reply)) { return .Some(reply) }
-        if (p == "/api/v1/projects") {
-            return .Some(handle_projects_create(state_root, req.body.clone()))
+        if (p == "/api/v1/projects") { return .Some(handle_projects_create(req, db)) }
+        if (p == "/api/v1/cards") { return .Some(handle_cards_create(req, db)) }
+        if (p == "/api/v1/chat/threads") { return .Some(handle_chat_threads_create(req, db)) }
+        if (p.starts_with("/api/v1/chat/sse/")) { return .Some(handle_sse_chat_delta(req, db, p["/api/v1/chat/sse/".len()..p.len()])) }
+        if (p == "/api/v1/teams/invite") { return .Some(handle_teams_invite(state_root, req.body.clone())) }
+        if (p == "/api/v1/mcp/approvals") { return .Some(handle_mcp_approvals_approve(state_root, parse_json_string_field(req.body, "approval_id") ?? "", req.body.clone())) }
+        if (p == "/api/v1/browser/action") { return .Some(handle_browser_action(state_root, parse_json_string_field(req.body, "action") ?? "", req.body.clone())) }
+        if (p == "/api/v1/workspace/pty") { return .Some(handle_workspace_pty(state_root, parse_json_string_field(req.body, "command") ?? "")) }
+        return .None
+    }
+    if (m == "PUT" || m == "PATCH") {
+        if (guard_live_origin(req, [std.sys.Env.var("COSMOS_PUBLIC_ORIGIN") ?? "http://127.0.0.1"]) is .Some(reply)) { return .Some(reply) }
+        if (p.starts_with("/api/v1/projects/")) { return .Some(handle_projects_update(req, db, p["/api/v1/projects/".len()..p.len()])) }
+        if (p.starts_with("/api/v1/cards/")) { return .Some(handle_cards_update(req, db, p["/api/v1/cards/".len()..p.len()])) }
+        if (p.starts_with("/api/v1/chat/threads/")) { return .Some(handle_chat_threads_update(req, db, p["/api/v1/chat/threads/".len()..p.len()])) }
+        return .None
+    }
+    if (m == "DELETE") {
+        if (p.starts_with("/api/v1/projects/")) {
+            let project_id = p["/api/v1/projects/".len()..p.len()]
+            return .Some(handle_projects_delete(req, db, project_id))
         }
-        if (p == "/api/v1/cards") {
-            return .Some(handle_cards_create(state_root, req.body.clone()))
+        if (p.starts_with("/api/v1/cards/")) {
+            let card_id = p["/api/v1/cards/".len()..p.len()]
+            return .Some(handle_cards_delete(req, db, card_id))
         }
-        if (p == "/api/v1/chat/threads") {
-            return .Some(handle_chat_threads_create(state_root, req.body.clone()))
-        }
-        if (p == "/api/v1/teams/invite") {
-            return .Some(handle_teams_invite(state_root, req.body.clone()))
-        }
-        if (p == "/api/v1/mcp/approvals") {
-            let approval_id = parse_json_string_field(req.body, "approval_id") ?? ""
-            return .Some(handle_mcp_approvals_approve(state_root, approval_id, req.body.clone()))
-        }
-        if (p == "/api/v1/browser/action") {
-            let action = parse_json_string_field(req.body, "action") ?? ""
-            return .Some(handle_browser_action(state_root, action, req.body.clone()))
-        }
-        if (p == "/api/v1/workspace/pty") {
-            let command = parse_json_string_field(req.body, "command") ?? ""
-            return .Some(handle_workspace_pty(state_root, command))
+        if (p.starts_with("/api/v1/chat/threads/")) {
+            let thread_id = p["/api/v1/chat/threads/".len()..p.len()]
+            return .Some(handle_chat_threads_delete(req, db, thread_id))
         }
         return .None
     }

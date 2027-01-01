@@ -3,10 +3,18 @@ import { AuthGate } from './app/auth/AuthGate.tsx';
 import { CommandPalette, type PaletteMode } from './app/palette/CommandPalette.tsx';
 import { createSessionRuntime } from './app/session.ts';
 import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
-import { WorkspacePanel } from './app/workspace/WorkspacePanel.tsx';
+import { AiModeShell } from './app/ai/AiModeShell.tsx';
+import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
+import { WorkspaceModeView } from './app/workspace/WorkspaceModeView.tsx';
+import { SharedAgentProvider } from './app/ai/useSharedAgentStore.tsx';
+import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
+import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
+import { type ScopeTarget, parseScopeKey } from './shared/contracts/accessScope.ts';
 import {
   activeCard,
+  addCard,
   createInitialWorkspaceState,
+  deleteCard,
   setActiveCard,
   setCardMode,
   togglePalette,
@@ -16,6 +24,12 @@ import {
 import { McpApprovalPanel, type McpApprovalItem } from './app/mcp/McpApprovalPanel.tsx';
 import { type SettingsSectionKey } from './modes/settings/settingsCatalog.ts';
 import './app/ui-panels.css';
+import './app/topbar/topbar.css';
+import './app/topbar/topbar-popover.css';
+import './app/workspace/workspace-layout.css';
+import './app/workspace/workspace-card.css';
+import './app/profile/profile.css';
+import './app/frame/cardFrame.css';
 
 type TopMode = 'workspace' | 'profile' | 'ai' | 'settings';
 
@@ -36,13 +50,6 @@ interface McpStatus {
   connected_clients?: number;
 }
 
-const MODES: readonly { id: TopMode; label: string }[] = [
-  { id: 'workspace', label: 'Workspace' },
-  { id: 'profile', label: 'Profile' },
-  { id: 'ai', label: 'AI' },
-  { id: 'settings', label: 'Settings' },
-];
-
 export function App(): React.JSX.Element {
   const runtime = useMemo(() => createSessionRuntime(''), []);
   const [mode, setMode] = useState<TopMode>('workspace');
@@ -57,10 +64,34 @@ export function App(): React.JSX.Element {
   ]);
   const [draft, setDraft] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
+  const [authRequired, setAuthRequired] = useState(true);
+  const creatorUnlocked = !authRequired;
+  const [scopeOptions, setScopeOptions] = useState<{ key: string; label: string; level: string }[]>([
+    { key: 'person:owner', label: 'User (Earthly Identity) · L8', level: 'L8' },
+    { key: 'scope:L9', label: 'Company / Workspace (L9)', level: 'L9' },
+  ]);
+  const purgeRegistry = useMemo(() => createScopePurgeRegistry(1), []);
+
+  const [activeScope, setActiveScope] = useState<ScopeTarget>({
+    level: 'L8',
+    scopeId: 'owner',
+    entityId: null,
+    label: 'User (Earthly Identity)',
+    personName: 'Owner',
+    creatorUnlocked,
+  });
+  const [accountKey, setAccountKey] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
+
+  useEffect(() => {
+    const key = activeScope.personName
+      ? `person:${activeScope.personName.toLowerCase().replace(/\s+/g, '-')}`
+      : activeScope.scopeId ?? null;
+    setAccountKey(key);
+  }, [activeScope.personName, activeScope.scopeId]);
 
   useEffect(() => {
     return runtime.auth.subscribe((snap) => {
@@ -72,10 +103,11 @@ export function App(): React.JSX.Element {
     let active = true;
     const load = async () => {
       try {
-        const [h, c, m] = await Promise.all([
+        const [h, c, m, s] = await Promise.all([
           fetch('/api/v1/health'),
           fetch('/api/v1/cli-registry/detect'),
           fetch('/api/v1/mcp/status'),
+          fetch('/api/v1/auth/status', { credentials: 'same-origin' }),
         ]);
         if (!active) return;
         if (h.ok) setHealth((await h.json()) as HealthPayload);
@@ -84,6 +116,10 @@ export function App(): React.JSX.Element {
           if (Array.isArray(data.clis)) setClis(data.clis);
         }
         if (m.ok) setMcp((await m.json()) as McpStatus);
+        if (s.ok) {
+          const data = (await s.json()) as { auth_required?: boolean };
+          setAuthRequired(Boolean(data.auth_required));
+        }
       } catch {
         if (!active) return;
       }
@@ -126,98 +162,102 @@ export function App(): React.JSX.Element {
     setSection(nextSection);
   };
 
+  const handleCreateCard = (title: string) => {
+    setWorkspace((s) => addCard(s, { id: `card-${Date.now()}`, title, mode: 'Normal' }));
+  };
+
+  const handleDeleteCard = (id: string) => {
+    setWorkspace((s) => deleteCard(s, id));
+  };
+
+  const handleScopeSelect = (key: string) => {
+    const nextEpoch = purgeRegistry.getWorldEpoch() + 1;
+    purgeRegistry.purgeAndAdvance(nextEpoch);
+    const parsed = parseScopeKey(key);
+    if (!parsed) return;
+    const { level, entityId } = parsed;
+    setActiveScope((prev) => ({
+      ...prev,
+      level,
+      scopeId: entityId ?? null,
+      entityId,
+      label: level === 'Absolute' ? 'Absolute' : `L${level.slice(1)}`,
+    }));
+    // In Phase 2 backend integration, call POST /api/v1/scope/switch here
+    // and update activeScope / worldEpoch from the response.
+  };
+
   return (
     <AuthGate controller={runtime.auth}>
-      <div className="cosmos-shell">
-        <header className="cosmos-topbar">
-          <nav className="cosmos-nav" aria-label="Cosmos modes">
-            {MODES.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                className="cosmos-nav-btn"
-                aria-current={mode === item.id ? 'page' : undefined}
-                onClick={() => setMode(item.id)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </nav>
-          <div className="cosmos-nav">
+      <SharedAgentProvider accountKey={accountKey}>
+        <div className="cosmos-shell">
+          <CosmosTopBar
+            mode={mode}
+            setMode={setMode}
+            dark={dark}
+            setDark={setDark}
+            activeScope={activeScope}
+            creatorUnlocked={creatorUnlocked}
+            onScopeSelect={handleScopeSelect}
+            mcpMode={mcp?.mode ?? 'review'}
+            mcpPending={pending}
+            apiStatus={health?.status ?? 'offline'}
+            onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
+            onSignOut={() => void runtime.auth.logout(false)}
+          >
             <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
-            <span className="cosmos-badge">MCP: {mcp?.mode ?? 'review'} ({pending} pending)</span>
-            <span className="cosmos-badge">API: {health?.status ?? 'offline'}</span>
-            <button type="button" className="cosmos-nav-btn" onClick={() => setWorkspace((s) => togglePalette(s, true))}>
-              Command palette
-            </button>
-            <button type="button" className="cosmos-nav-btn" onClick={() => setDark((d) => !d)}>
-              {dark ? 'Light' : 'Dark'}
-            </button>
-            <button type="button" className="cosmos-nav-btn" onClick={() => void runtime.auth.logout(false)}>
-              Sign out
-            </button>
-          </div>
-        </header>
+          </CosmosTopBar>
 
-        <main className="cosmos-main">
-          {mode === 'settings' ? (
-            <SettingsPanel section={section} onSelectSection={setSection} baseUrl="" csrfToken={csrfToken} />
-          ) : (
-            <>
-              <WorkspacePanel
+          <main className="cosmos-main">
+            {mode === 'settings' ? (
+              <SettingsPanel
+                section={section}
+                onSelectSection={setSection}
+                baseUrl=""
+                csrfToken={csrfToken}
+                clis={clis}
+                mcp={mcp}
+                health={health}
+              />
+            ) : mode === 'workspace' ? (
+              <WorkspaceModeView
                 state={workspace}
+                activeScope={activeScope}
+                creatorUnlocked={creatorUnlocked}
+                onSelectScope={handleScopeSelect}
                 onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
                 onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
                 onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
-                onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
+                onCreateCard={handleCreateCard}
+                onDeleteCard={handleDeleteCard}
+                accountKey={accountKey}
               />
+            ) : mode === 'ai' ? (
+              <AiModeShell
+                clis={clis}
+                mcp={mcp}
+                scopeLevel={activeScope.level}
+                worldEpoch={purgeRegistry.getWorldEpoch()}
+                accountKey={accountKey}
+                onOpenSettingsSection={(sec) => {
+                  setMode('settings');
+                  setSection(sec);
+                }}
+              />
+            ) : (
+              <ProfileModeView />
+            )}
+          </main>
 
-              <section className="cosmos-card cosmos-stack" aria-label="Mode content">
-                <h1>{mode === 'ai' ? 'AI Workspace' : mode === 'profile' ? 'Profile' : 'Workspace Control'}</h1>
-                <p className="cosmos-muted">
-                  {mode === 'ai' && 'Compose and route tasks to the active card. Mode is controlled per card.'}
-                  {mode === 'profile' && 'Profile identity and defaults (wired through Settings > Profile).'}
-                  {mode === 'workspace' && 'Manage cards, split layout, and runtime visibility.'}
-                </p>
-                <label className="cosmos-muted" htmlFor="composer">Prompt</label>
-                <textarea id="composer" className="cosmos-textarea" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder="Describe a task..." />
-                <div className="cosmos-row">
-                  <span className="cosmos-muted">Engine: {health?.engine ?? 'blood'} · DB: {String(health?.db_ok ?? false)}</span>
-                  <button type="button" className="cosmos-btn-primary" disabled={!draft.trim()} onClick={() => setDraft('')}>Send</button>
-                </div>
-              </section>
-
-              <McpApprovalPanel items={approvals} onDecide={decide} />
-
-              <section className="cosmos-card cosmos-stack" aria-label="Registered CLIs">
-                <div className="cosmos-row">
-                  <h2>AI CLI Registry</h2>
-                  <span className="cosmos-badge">{clis.length} detected entries</span>
-                </div>
-                <div className="cosmos-list">
-                  {clis.length === 0 ? <p className="cosmos-muted">No CLI detection data (backend offline).</p> : clis.map((cli) => (
-                    <div key={cli.id} className="cosmos-row cosmos-card">
-                      <div>
-                        <strong>{cli.id}</strong>
-                        <div className="cosmos-muted">{cli.binary} &gt;= {cli.min_version}</div>
-                      </div>
-                      <span className="cosmos-badge">{cli.installed ? 'Installed' : 'Missing'}</span>
-                    </div>
-                  ))}
-                </div>
-              </section>
-            </>
-          )}
-        </main>
-
-        <CommandPalette
-          open={workspace.paletteOpen}
-          onClose={() => setWorkspace((s) => togglePalette(s, false))}
-          onSelectMode={handlePaletteMode}
-          onSelectSettingsSection={handlePaletteSection}
-          onToggleTheme={() => setDark((d) => !d)}
-        />
-      </div>
+          <CommandPalette
+            open={workspace.paletteOpen}
+            onClose={() => setWorkspace((s) => togglePalette(s, false))}
+            onSelectMode={handlePaletteMode}
+            onSelectSettingsSection={handlePaletteSection}
+            onToggleTheme={() => setDark((d) => !d)}
+          />
+        </div>
+      </SharedAgentProvider>
     </AuthGate>
   );
 }

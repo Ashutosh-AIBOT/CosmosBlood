@@ -1,0 +1,16 @@
+{
+  "name": "cosmos-desktop",
+  "version": "0.1.0",
+  "description": "Cosmos Desktop GUI - Electron wrapper for Cosmos React frontend",
+  "main": "electron/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^31.7.7"
+  },
+  "allowScripts": {
+    "electron@31.7.7": true
+  }
+}

@@ -6,39 +6,6 @@
     background: var(--page);
     color: var(--text);
   }
-  :where(.cosmos-topbar) {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 18px;
-    background: var(--sidebar);
-    border-bottom: 1px solid var(--line);
-  }
-  :where(.cosmos-nav) {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex-wrap: wrap;
-  }
-  :where(.cosmos-nav-btn) {
-    padding: 6px 12px;
-    border-radius: 8px;
-    border: 1px solid transparent;
-    background: transparent;
-    color: var(--muted);
-    cursor: pointer;
-    font: inherit;
-  }
-  :where(.cosmos-nav-btn[aria-current='page']) {
-    background: var(--selected);
-    border-color: var(--line);
-    color: var(--text);
-  }
-  :where(.cosmos-nav-btn:hover) {
-    background: var(--hover);
-    color: var(--text);
-  }
   :where(.cosmos-badge) {
     padding: 4px 10px;
     border-radius: 999px;
@@ -49,13 +16,14 @@
   }
   :where(.cosmos-main) {
     flex: 1;
-    max-width: 1200px;
     width: 100%;
-    margin: 0 auto;
-    padding: 24px 20px;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
-    gap: 16px;
+    gap: 0;
   }
   :where(.cosmos-card) {
     background: var(--surface);
@@ -112,6 +80,10 @@
     display: grid;
     grid-template-columns: 224px 1fr;
     gap: 16px;
+    padding: 20px 24px;
+    max-width: 1200px;
+    width: 100%;
+    margin: 0 auto;
   }
   :where(.cosmos-settings-nav) {
     display: flex;
@@ -167,4 +139,24 @@
     background: var(--selected);
     border-color: var(--line);
   }
+
+  :where(.cosmos-accent-chip) {
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-accent-chip-active) {
+    border-color: var(--primary);
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+
+  :where(.cosmos-accent-chip-neutral) { background: var(--muted); }
+  :where(.cosmos-accent-chip-clay) { background: var(--primary); }
+  :where(.cosmos-accent-chip-blue) { background: var(--accent); }
+  :where(.cosmos-accent-chip-moss) { background: var(--green); }
+  :where(.cosmos-accent-chip-amber) { background: var(--accent-soft); }
+  :where(.cosmos-accent-chip-coral) { background: var(--danger-soft); }
 }

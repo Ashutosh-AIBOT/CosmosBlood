@@ -2,17 +2,41 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { filterSettingsSections, type SettingsSectionKey } from '../../modes/settings/settingsCatalog.ts';
 import { fetchSettingsSection, saveSettingsSection } from './settingsApi.ts';
 import { defaultValuesForSection, getSettingsSchema } from './settingsSchemas.ts';
+import { AiAccountsPanel } from './panels/AiAccountsPanel.tsx';
+import { AppearancePanel } from './panels/AppearancePanel.tsx';
+import { McpServersPanel } from './panels/McpServersPanel.tsx';
+import { CostsPanel } from './panels/CostsPanel.tsx';
+import { SystemMaintenancePanel } from './panels/SystemMaintenancePanel.tsx';
 
 interface Props {
   section: SettingsSectionKey;
   onSelectSection: (section: SettingsSectionKey) => void;
   baseUrl: string;
   csrfToken?: string | null;
+  clis?: readonly { id: string; binary: string; min_version: string; installed?: boolean }[];
+  mcp?: { mode?: string; connected_clients?: number; pending_approvals?: number } | null;
+  health?: { status?: string; engine?: string; db_ok?: boolean } | null;
 }
 
 type Status = 'idle' | 'loading' | 'saving' | 'saved' | 'error' | 'offline';
 
-export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: Props): React.JSX.Element {
+const DEDICATED_SECTIONS: readonly SettingsSectionKey[] = [
+  'ai-accounts',
+  'appearance',
+  'mcp-servers',
+  'costs',
+  'system-maintenance',
+];
+
+export function SettingsPanel({
+  section,
+  onSelectSection,
+  baseUrl,
+  csrfToken,
+  clis = [],
+  mcp = null,
+  health = null,
+}: Props): React.JSX.Element {
   const [values, setValues] = useState<Record<string, unknown>>({});
   const [status, setStatus] = useState<Status>('idle');
   const [error, setError] = useState<string | null>(null);
@@ -20,8 +44,14 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
 
   const schema = useMemo(() => getSettingsSchema(section), [section]);
   const visibleSections = useMemo(() => filterSettingsSections(query), [query]);
+  const isDedicated = DEDICATED_SECTIONS.includes(section);
 
   useEffect(() => {
+    if (isDedicated) {
+      setStatus('idle');
+      setError(null);
+      return;
+    }
     let active = true;
     setStatus('loading');
     setError(null);
@@ -46,7 +76,7 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
     return () => {
       active = false;
     };
-  }, [baseUrl, section, csrfToken]);
+  }, [baseUrl, section, csrfToken, isDedicated]);
 
   const update = (key: string, value: unknown) => {
     setValues((prev) => ({ ...prev, [key]: value }));
@@ -55,6 +85,10 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
   };
 
   const save = async () => {
+    if (isDedicated) {
+      setStatus('saved');
+      return;
+    }
     setStatus('saving');
     setError(null);
     const result = await saveSettingsSection(baseUrl, section, values, csrfToken);
@@ -117,7 +151,63 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
           </div>
         )}
 
-        <div className="cosmos-stack">
+        {isDedicated ? (
+          <>
+            {section === 'ai-accounts' && (
+              <AiAccountsPanel
+                clis={clis as { id: string; binary: string; min_version: string; installed?: boolean }[]}
+                onAccountSelect={() => {}}
+                onAccentChange={() => {}}
+              />
+            )}
+            {section === 'appearance' && (
+              <AppearancePanel
+                theme={values.theme ?? 'dark'}
+                density={values.density ?? 'comfortable'}
+                radius={values.radius ?? 'default'}
+                fontSize={values.fontSize ?? '14px'}
+                onThemeChange={(v) => update('theme', v)}
+                onDensityChange={(v) => update('density', v)}
+                onRadiusChange={(v) => update('radius', v)}
+                onFontSizeChange={(v) => update('fontSize', v)}
+              />
+            )}
+            {section === 'mcp-servers' && (
+              <McpServersPanel
+                mcp={mcp}
+                onModeChange={(v) => update('approval_mode', v)}
+                onApprove={() => {}}
+                onDeny={() => {}}
+                onRevoke={() => {}}
+                pendingApprovals={[]}
+              />
+            )}
+            {section === 'costs' && (
+              <CostsPanel
+                budgetLimit={values.budgetLimit ?? ''}
+                alertThreshold={values.alertThreshold ?? '80'}
+                hardStop={Boolean(values.hardStop)}
+                onBudgetChange={(v) => update('budgetLimit', v)}
+                onThresholdChange={(v) => update('alertThreshold', v)}
+                onHardStopChange={(c) => update('hardStop', c)}
+              />
+            )}
+            {section === 'system-maintenance' && (
+              <SystemMaintenancePanel
+                health={health}
+                autoUpdate={Boolean(values.autoUpdate)}
+                logLevel={values.logLevel ?? 'info'}
+                backupPath={values.backupPath ?? ''}
+                onAutoUpdateChange={(c) => update('autoUpdate', c)}
+                onLogLevelChange={(v) => update('logLevel', v)}
+                onBackupPathChange={(v) => update('backupPath', v)}
+                onClearCache={() => {}}
+                onRunDiagnostics={() => {}}
+              />
+            )}
+          </>
+        ) : (
+          <div className="cosmos-stack">
           {schema.fields.map((field) => {
             const value = values[field.key] ?? field.defaultValue;
             return (
@@ -167,6 +257,7 @@ export function SettingsPanel({ section, onSelectSection, baseUrl, csrfToken }: 
             );
           })}
         </div>
+        )}
 
         <div className="cosmos-row">
           <p className="cosmos-muted">Persists to /api/v1/settings/:section (GET/PUT) with X-Cosmos-CSRF on saves.</p>
