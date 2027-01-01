@@ -4,18 +4,29 @@ import type { CardState, WorkspaceMode } from './workspaceStore.ts';
 interface CardPaneHostProps {
   card: CardState;
   active: boolean;
+  activeScope: { level: string; label: string; scopeId: string | null; entityId: string | null; personName?: string };
+  creatorUnlocked: boolean;
   onSelect: () => void;
   onSetMode: (mode: WorkspaceMode) => void;
 }
 
 const MODES: WorkspaceMode[] = ['Normal', 'Code', 'System'];
 
+const HIGH_LEVELS = new Set(['Absolute', 'L1', 'L2', 'L3', 'L4', 'L5', 'L6', 'L7']);
+
 export function CardPaneHost({
   card,
   active,
+  activeScope,
+  creatorUnlocked,
   onSelect,
   onSetMode,
 }: CardPaneHostProps): JSX.Element {
+  const levelLabel = activeScope.level === 'Absolute' ? 'ABS' : `L${activeScope.level.slice(1)}`;
+  const breadcrumb = `cosmos://${activeScope.level.toLowerCase()}/${activeScope.entityId ?? activeScope.scopeId ?? 'home'}`;
+  const showPersonalName = creatorUnlocked && !HIGH_LEVELS.has(activeScope.level);
+  const passportLabel = showPersonalName ? `${activeScope.label} · ${activeScope.personName ?? 'Owner'}` : activeScope.label;
+
   return (
     <section
       className={`cosmos-card-pane-host ${active ? 'cosmos-card-pane-active' : ''}`}
@@ -23,14 +34,14 @@ export function CardPaneHost({
       data-testid={`card-pane-${card.id}`}
     >
       <div className="cosmos-card-today-strip">
-        <span className="cosmos-card-badge">L12</span>
+        <span className="cosmos-card-badge">{levelLabel}</span>
         <span className="cosmos-card-title">{card.title}</span>
-        <span className="cosmos-card-breadcrumb">cosmos://L8/home</span>
+        <span className="cosmos-card-breadcrumb">{breadcrumb}</span>
         <span className="cosmos-card-badge">MCP: ready</span>
       </div>
-      <div className="cosmos-card-passport" collapsible={true}>
-        <span className="cosmos-passport-label">Owner</span>
-        <span className="cosmos-passport-value">Ashutosh</span>
+      <div className="cosmos-card-passport">
+        <span className="cosmos-passport-label">Scope</span>
+        <span className="cosmos-passport-value">{passportLabel}</span>
       </div>
       <div className="cosmos-card-mode-switcher">
         {MODES.map((m) => (

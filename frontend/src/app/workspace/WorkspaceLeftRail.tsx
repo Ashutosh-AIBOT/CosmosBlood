@@ -1,22 +1,33 @@
-import React, { useState } from 'react';
+import React from 'react';
 import type { CardState } from './workspaceStore.ts';
 
 interface WorkspaceLeftRailProps {
   cards: CardState[];
   activeCardId: string;
+  activeScope: { level: string; label: string; scopeId: string | null; entityId: string | null; personName?: string };
+  creatorUnlocked: boolean;
+  onSelectScope: (key: string) => void;
   onSelectCard: (id: string) => void;
   onCreateCard: (title: string) => void;
   onDeleteCard: (id: string) => void;
 }
 
-const LEVEL_NODES = [
-  { key: 'user', label: 'User (Earthly Identity) · L8', level: 'L8', pinned: true },
-  { key: 'scope:L9', label: 'Company (L9)', level: 'L9', pinned: false },
+const SCOPE_NODES = [
+  { key: 'absolute', label: 'Absolute', level: 'Absolute' },
+  { key: 'scope:L1', label: 'The Void · L1', level: 'L1' },
+  { key: 'scope:L2:v1', label: 'Void 01 · L2', level: 'L2' },
+  { key: 'scope:L2:v2', label: 'Void 02 · L2', level: 'L2' },
+  { key: 'scope:L2:v3', label: 'Void 03 · L2', level: 'L2' },
+  { key: 'scope:L9', label: 'Company · L9', level: 'L9' },
+  { key: 'user', label: 'User · L8', level: 'L8' },
 ];
 
 export function WorkspaceLeftRail({
   cards,
   activeCardId,
+  activeScope,
+  creatorUnlocked,
+  onSelectScope,
   onSelectCard,
   onCreateCard,
   onDeleteCard,
@@ -28,7 +39,6 @@ export function WorkspaceLeftRail({
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTitle.trim()) return;
-    const id = `card-${Date.now()}`;
     onCreateCard(newTitle.trim());
     setCreating(false);
     setNewTitle('');
@@ -52,17 +62,29 @@ export function WorkspaceLeftRail({
         <nav className="cosmos-rail-nav">
           <div className="cosmos-rail-section">
             <span className="cosmos-rail-label">Scope</span>
-            {LEVEL_NODES.map((node) => (
-              <button
-                key={node.key}
-                type="button"
-                className="cosmos-rail-node"
-                onClick={() => {}}
-                title={`${node.label} · ${node.level}`}
-              >
-                {node.label}
-              </button>
-            ))}
+            {creatorUnlocked && (
+              <>
+                <button
+                  type="button"
+                  className="cosmos-rail-node"
+                  onClick={() => onSelectScope('absolute')}
+                  title="Absolute · root cosmos"
+                >
+                  Absolute
+                </button>
+                {SCOPE_NODES.filter((n) => n.key !== 'absolute').map((node) => (
+                  <button
+                    key={node.key}
+                    type="button"
+                    className="cosmos-rail-node"
+                    onClick={() => onSelectScope(node.key)}
+                    title={`${node.label} · ${node.level}`}
+                  >
+                    {node.label}
+                  </button>
+                ))}
+              </>
+            )}
           </div>
           <div className="cosmos-rail-section">
             <span className="cosmos-rail-label">Cards</span>

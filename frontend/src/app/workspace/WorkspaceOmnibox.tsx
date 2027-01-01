@@ -1,6 +1,7 @@
 import React from 'react';
 
 interface WorkspaceOmniboxProps {
+  activeScope: { level: string; label: string; scopeId: string | null; entityId: string | null };
   activeTitle: string;
   split: boolean;
   onToggleSplit: () => void;
@@ -8,14 +9,16 @@ interface WorkspaceOmniboxProps {
 }
 
 export function WorkspaceOmnibox({
+  activeScope,
   activeTitle,
   split,
   onToggleSplit,
   onCreateCard,
 }: WorkspaceOmniboxProps): JSX.Element {
+  const breadcrumb = `cosmos://${activeScope.level.toLowerCase()}/${activeScope.entityId ?? activeScope.scopeId ?? 'home'}`;
   return (
     <div className="cosmos-omnibox-bar" aria-label="Card omnibox" data-testid="workspace-omnibox">
-      <span className="cosmos-omnibox-path">cosmos://L8/home · {activeTitle}</span>
+      <span className="cosmos-omnibox-path">{breadcrumb} · {activeTitle}</span>
       <div className="cosmos-omnibox-actions">
         <button
           type="button"
