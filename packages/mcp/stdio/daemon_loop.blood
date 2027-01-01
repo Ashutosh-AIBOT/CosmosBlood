@@ -12,6 +12,7 @@ pub struct DaemonState {
     pub config: DaemonConfig
     pub catalog: cosmos.mcp.catalog.ProgressiveCatalog
     pub approvals: cosmos.mcp.ApprovalModeStore
+    pub queue: cosmos.mcp.approval.ApprovalQueue
 }
 
 priv struct RequestInvalid {}
@@ -27,11 +28,7 @@ fn load_config() -> Option<DaemonConfig> needs { std.sys.Env } {
 }
 
 fn new_daemon_state(move config: DaemonConfig) -> DaemonState {
-    DaemonState {
-        config,
-        catalog: cosmos.mcp.catalog.new_progressive_catalog(),
-        approvals: cosmos.mcp.new_approval_mode_store(),
-    }
+    DaemonState { config, catalog: cosmos.mcp.catalog.new_progressive_catalog(), approvals: cosmos.mcp.new_approval_mode_store(), queue: cosmos.mcp.approval.new_approval_queue() }
 }
 
 fn json_escape(s: str) -> str {
@@ -193,17 +190,15 @@ fn handle_tools_call_daemon(
     id: u64,
     move catalog: cosmos.mcp.catalog.ProgressiveCatalog,
     move approvals: cosmos.mcp.ApprovalModeStore,
+    move queue: cosmos.mcp.approval.ApprovalQueue,
     thread_id: str,
     move params: CallParams,
-) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore) {
-    if (is_destructive_command(params.target) && !params.human_verified) {
-        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
-    }
-    if (cosmos.mcp.approval.is_protected_target(params.target) && !params.human_verified) {
-        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals)
+) -> (JsonRpcResponse, cosmos.mcp.catalog.ProgressiveCatalog, cosmos.mcp.ApprovalModeStore, cosmos.mcp.approval.ApprovalQueue) {
+    if ((is_destructive_command(params.target) || cosmos.mcp.approval.is_protected_target(params.target)) && !params.human_verified) {
+        return (mcp_error(id, -32010i64, "approval_required"), catalog, approvals, queue)
     }
     let mc = McpToolCallParams { name: params.name, session_id: params.session_id, target: params.target, human_verified: params.human_verified, destructive: params.destructive }
-    handle_tools_call(id, move catalog, move approvals, thread_id, mc)
+    handle_tools_call(id, move catalog, move approvals, move queue, thread_id, mc)
 }
 
 fn process_line(move line: std.bytes.Bytes, move state: DaemonState) -> DaemonState needs { std.sys.Stdio, std.sys.Fs } {
@@ -218,8 +213,9 @@ fn process_line(move line: std.bytes.Bytes, move state: DaemonState) -> DaemonSt
             let input = try { extract_list_params(buf.view_of())? } catch { std.json.Bad { .. } => { emit(wire_error(.Some(id), -32602i64, "invalid params")); return state } }
             let sid = input.session_id
             let din = cosmos.mcp.catalog.DiscoverToolsInput { query: input.query, category: input.category, offset: input.offset, limit: input.limit, load: input.load }
-            let (resp, new_cat) = handle_tools_list(id, move state.catalog, sid, din)
+            let (resp, new_cat, new_q) = handle_tools_list(id, move state.catalog, move state.queue, sid, din)
             state.catalog = new_cat
+            state.queue = new_q
             emit(wire_success(id, resp.result_json.unwrap_or("{}")))
             state
         }
@@ -234,9 +230,10 @@ fn process_line(move line: std.bytes.Bytes, move state: DaemonState) -> DaemonSt
                 emit(wire_success(id, resp.result_json.unwrap_or("{}")))
                 state
             } else {
-                let (resp, new_cat, new_appr) = handle_tools_call_daemon(id, move state.catalog, move state.approvals, "thread-default", params)
+                let (resp, new_cat, new_appr, new_q) = handle_tools_call_daemon(id, move state.catalog, move state.approvals, move state.queue, "thread-default", params)
                 state.catalog = new_cat
                 state.approvals = new_appr
+                state.queue = new_q
                 let JsonRpcResponse { ok, result_json, error } = resp
                 if (!ok) { match error { .Some(e) => emit(wire_error(.Some(id), e.code, e.message)), .None => emit(wire_error(.Some(id), -32603i64, "internal error")) } }
                 else { emit(wire_success(id, result_json.unwrap_or("{}"))) }

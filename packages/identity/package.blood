@@ -10,7 +10,4 @@ Package {
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.repo", caps: [.Clock] }
     ]
-    ffi: Ffi {
-        symbols: ["cosmos_identity_verify", "cosmos_identity_load_profile"]
-    }
 }

@@ -13,7 +13,10 @@ test "workspace git route returns 401 without session" {
                         let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
                         let req = HttpRequest { method: "GET", raw_target: "/api/v1/workspace/git", path: "/api/v1/workspace/git", query: "", headers: [], body: "" }
                         let reply = dispatch_live(req, db, true, false)
-                        assert reply.status == 401u16
+                        match (reply) {
+                            .Some(r) => assert r.status == 401u16,
+                            .None => assert false,
+                        }
                     }
                 }
             }

@@ -19,6 +19,7 @@ priv fn base_state(move root: str) -> DaemonState {
         config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" },
         catalog: list_catalog(),
         approvals: cosmos.mcp.new_approval_mode_store(),
+        queue: cosmos.mcp.approval.new_approval_queue(),
     }
 }
 
@@ -29,7 +30,7 @@ priv fn call_state(move root: str) -> DaemonState {
     let _ = cat.register_tool(dw)
     let approvals = cosmos.mcp.new_approval_mode_store()
     approvals.upsert("thread-1", .None, .Review)
-    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals }
+    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals, queue: cosmos.mcp.approval.new_approval_queue() }
 }
 
 /// Catalog with a 40 KiB cold-tool schema to force the 32 KiB evidence spill.
@@ -39,7 +40,7 @@ priv fn spill_state(move root: str) -> DaemonState {
     for _ in 0..2000 { schema.push("aaaaaaaaaaaaaaaaaaaa") }
     let big = cosmos.mcp.catalog.ToolSpec { name: "big_tool", category: "fs", description: "big", input_schema_json: schema, hot: false }
     let _ = cat.register_tool(big)
-    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals: cosmos.mcp.new_approval_mode_store() }
+    DaemonState { config: DaemonConfig { state_root: root, strict_auth: false, token_digest: "" }, catalog: cat, approvals: cosmos.mcp.new_approval_mode_store(), queue: cosmos.mcp.approval.new_approval_queue() }
 }
 
 test "initialize returns cosmos-mcp-bridge and capabilities" {

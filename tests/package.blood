@@ -9,6 +9,7 @@ Package {
         Dep { name: "cosmos.config", caps: [.Env, .Fs] }
         Dep { name: "cosmos.security", caps: [.Clock, .Random], allow_ffi: true }
         Dep { name: "cosmos.providers", caps: [.Env, .Fs] }
+        Dep { name: "cosmos.mcp", caps: [.Clock, .Env, .Fs, .Random, .Stdio] }
         Dep { name: "cosmos.ui_core" }
     ]
 }
