@@ -85,6 +85,24 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
   const disabled = snap.busy || isLocked || snap.status === 'loading';
   const canRegister = snap.status === 'uninitialized' || snap.registrationOpen || mode === 'register';
   const showRegister = snap.status === 'uninitialized' || mode === 'register';
+  const oauthBtn = (provider: 'google' | 'github', label: string) => {
+    const configured = oauthConfig?.providers[provider];
+    if (configured === undefined) return null;
+    if (configured) {
+      return (
+        <button type="button" className="cosmos-auth-oauth-btn"
+          data-testid={`auth-oauth-${provider}`} onClick={() => goToOAuth(provider)}>
+          {label}
+        </button>
+      );
+    }
+    return (
+      <button type="button" className="cosmos-auth-oauth-btn cosmos-auth-oauth-btn-disabled"
+        disabled title={`Set COSMOS_OAUTH_${provider.toUpperCase()}_CLIENT_ID to enable`}>
+        {label} (not configured)
+      </button>
+    );
+  };
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (disabled) return;
@@ -266,28 +284,8 @@ export function AuthGate({ controller, nextPath, onAuthenticated, children }: Au
               <span>Or continue with</span>
             </div>
           )}
-          {oauthConfig?.providers.google && (
-            <button type="button" className="cosmos-auth-oauth-btn" data-testid="auth-oauth-google"
-              onClick={() => goToOAuth('google')}>
-              Continue with Google
-            </button>
-          )}
-          {oauthConfig?.providers.github && (
-            <button type="button" className="cosmos-auth-oauth-btn" data-testid="auth-oauth-github"
-              onClick={() => goToOAuth('github')}>
-              Continue with GitHub
-            </button>
-          )}
-          {!oauthConfig?.configured && oauthConfig !== null && (
-            <button
-              type="button"
-              className="cosmos-auth-oauth-btn cosmos-auth-oauth-btn-disabled"
-              disabled
-              title="Set COSMOS_OAUTH_GOOGLE_CLIENT_ID or COSMOS_OAUTH_GITHUB_CLIENT_ID to enable"
-            >
-              Continue with Google (not configured)
-            </button>
-          )}
+          {oauthBtn('google', 'Continue with Google')}
+          {oauthBtn('github', 'Continue with GitHub')}
 
           {snap.status !== 'uninitialized' && !showRegister && !snap.registrationOpen && !canRegister && (
             <p className="cosmos-auth-subtitle">Registration is closed. Ask an owner for an invite.</p>
