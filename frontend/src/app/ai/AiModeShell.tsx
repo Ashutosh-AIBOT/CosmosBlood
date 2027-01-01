@@ -10,6 +10,7 @@ interface AiModeShellProps {
   mcp: AgentMcpStatus | null;
   scopeLevel?: string;
   worldEpoch?: number;
+  accountKey?: string;
   onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
@@ -22,6 +23,7 @@ export function AiModeShell({
   mcp,
   scopeLevel = 'L8',
   worldEpoch = 1,
+  accountKey,
   onOpenSettingsSection,
 }: AiModeShellProps): React.JSX.Element {
   return (
@@ -32,6 +34,7 @@ export function AiModeShell({
       displayTitle="Cosmos Agent"
       clis={clis}
       mcp={mcp}
+      accountKey={accountKey}
       onOpenSettingsSection={onOpenSettingsSection}
     />
   );

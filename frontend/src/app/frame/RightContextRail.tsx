@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { CosmosAgentPanel } from '../ai/CosmosAgentPanel.tsx';
 
 interface RightContextRailProps {
   collapsed: boolean;
@@ -8,6 +9,7 @@ interface RightContextRailProps {
   scopeLevel: string;
   cardTitle?: string;
   mcpStatus?: { mode?: string; pendingApprovals?: number; connectedClients?: number };
+  accountKey?: string;
 }
 
 const TABS: { id: 'overview' | 'agent' | 'logs' | 'security' | 'power'; label: string; icon: string }[] = [
@@ -26,6 +28,7 @@ export function RightContextRail({
   scopeLevel,
   cardTitle,
   mcpStatus,
+  accountKey,
 }: RightContextRailProps): React.JSX.Element {
   const [width] = useState(320);
 
@@ -92,25 +95,16 @@ export function RightContextRail({
               </>
             )}
             {activeTab === 'agent' && (
-              <>
-                <span className="cosmos-right-context-panel-header">Current Agent</span>
-                <div className="cosmos-right-context-field">
-                  <span className="cosmos-right-context-field-label">Scope Level</span>
-                  <span className="cosmos-right-context-field-value">{scopeLevel}</span>
-                </div>
-                <div className="cosmos-right-context-field">
-                  <span className="cosmos-right-context-field-label">MCP Mode</span>
-                  <span className="cosmos-right-context-field-value">{mcpStatus?.mode ?? 'review'}</span>
-                </div>
-                <div className="cosmos-right-context-field">
-                  <span className="cosmos-right-context-field-label">Connected Clients</span>
-                  <span className="cosmos-right-context-field-value">{String(mcpStatus?.connectedClients ?? 0)}</span>
-                </div>
-                <div className="cosmos-right-context-field">
-                  <span className="cosmos-right-context-field-label">Pending Approvals</span>
-                  <span className="cosmos-right-context-field-value">{String(mcpStatus?.pendingApprovals ?? 0)}</span>
-                </div>
-              </>
+              <CosmosAgentPanel
+                cardId={cardTitle ?? 'active-card'}
+                scopeLevel={scopeLevel}
+                worldEpoch={1}
+                displayTitle="Cosmos Agent"
+                clis={[]}
+                mcp={mcpStatus ?? null}
+                compact
+                accountKey={accountKey ?? undefined}
+              />
             )}
             {activeTab === 'logs' && (
               <>

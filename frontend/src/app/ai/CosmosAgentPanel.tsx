@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useCallback } from 'react';
 import {
   createScopedThread,
   fetchScopedThreads,
@@ -6,6 +6,7 @@ import {
   type AgentMessage,
   type AgentThread,
 } from './agentClient.ts';
+import { useSharedAgentStore } from './useSharedAgentStore.tsx';
 import './cosmosAgentPanel.css';
 
 export interface AgentCliEntry {
@@ -29,6 +30,7 @@ export interface CosmosAgentPanelProps {
   clis: AgentCliEntry[];
   mcp: AgentMcpStatus | null;
   compact?: boolean;
+  accountKey?: string;
   onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
@@ -40,7 +42,6 @@ const STARTERS = [
   'Audit permissions and MCP approvals',
   'Summarize active workspace status',
 ];
-const ACCENT_COLORS = ['neutral', 'clay', 'blue', 'moss', 'amber', 'coral'] as const;
 
 /** Unified Agent Workspace used identically in AI Mode and inside every L1-L10 card. */
 export function CosmosAgentPanel({
@@ -51,25 +52,47 @@ export function CosmosAgentPanel({
   clis,
   mcp,
   compact = false,
+  accountKey,
   onOpenSettingsSection,
 }: CosmosAgentPanelProps): React.JSX.Element {
+  const store = useSharedAgentStore();
+  const {
+    threads,
+    activeThreadId,
+    messages: messagesForThread,
+    selectedCli,
+    effort,
+    routingMode,
+    mcpMode,
+    setSelectedCli,
+    setEffort,
+    setRoutingMode,
+    setAccountAccent,
+    setMcpMode,
+    addThread,
+    setActiveThread,
+    setMessages,
+    appendMessage,
+    updateMessage,
+    setAccountKey,
+  } = store;
+
   const [sidebarOpen, setSidebarOpen] = useState(!compact);
   const [contextOpen, setContextOpen] = useState(!compact);
   const [contextTab, setContextTab] = useState<ContextTab>('mcp');
   const [search, setSearch] = useState('');
-  const [threads, setThreads] = useState<AgentThread[]>([]);
-  const [activeThreadId, setActiveThreadId] = useState<string | null>(null);
-  const [messages, setMessages] = useState<AgentMessage[]>([]);
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-
-  const [selectedCli, setSelectedCli] = useState('auto');
-  const [effort, setEffort] = useState<'low' | 'medium' | 'high'>('medium');
-  const [routingMode, setRoutingMode] = useState<'Auto' | 'Pinned'>('Auto');
-  const [accountAccent, setAccountAccent] = useState<typeof ACCENT_COLORS[number]>('clay');
-  const [mcpMode, setMcpMode] = useState<'view' | 'use'>(mcp?.mode === 'use' ? 'use' : 'view');
   const abortRef = useRef<AbortController | null>(null);
+
+  const ACCENT_COLORS = ['neutral', 'clay', 'blue', 'moss', 'amber', 'coral'] as const;
+
+  useEffect(() => {
+    if (accountKey && accountKey !== store.accountKey) {
+      setAccountKey(accountKey);
+    }
+  }, [accountKey, store.accountKey, setAccountKey]);
 
   const installedCount = useMemo(() => clis.filter((c) => c.installed).length, [clis]);
   const filteredThreads = useMemo(
@@ -77,48 +100,61 @@ export function CosmosAgentPanel({
     [threads, search],
   );
 
+  const messages = messagesForThread(activeThreadId);
+
   useEffect(() => {
     abortRef.current?.abort();
     setError(null);
-    setMessages([]);
-    setActiveThreadId(null);
     const controller = new AbortController();
     abortRef.current = controller;
     void fetchScopedThreads(cardId, scopeLevel, controller.signal)
-      .then(setThreads)
+      .then((fetchedThreads) => {
+        store.setThreads(fetchedThreads);
+        if (fetchedThreads.length > 0 && !activeThreadId) {
+          setActiveThread(fetchedThreads[0].id);
+        }
+      })
       .catch(() => {});
     return () => controller.abort();
-  }, [cardId, scopeLevel, worldEpoch]);
+  }, [cardId, scopeLevel, worldEpoch, store, activeThreadId]);
 
-  const handleNewThread = () => {
+  const handleNewThread = useCallback(() => {
     abortRef.current?.abort();
-    setActiveThreadId(null);
-    setMessages([]);
+    setActiveThread(null);
     setDraft('');
     setError(null);
-  };
+  }, [setActiveThread, setDraft, setError]);
 
-  const handleSend = async () => {
+  const handleSend = useCallback(async () => {
     const text = draft.trim();
     if (!text || busy) return;
     setDraft('');
     setError(null);
     setBusy(true);
-    setMessages((prev) => [...prev, { id: `u-${Date.now()}`, role: 'user', content: text }]);
+
+    const userMsg: AgentMessage = { id: `u-${Date.now()}`, role: 'user', content: text };
+    appendMessage(activeThreadId ?? 'pending', userMsg);
+
     try {
       let threadId = activeThreadId;
       if (!threadId) {
         const created = await createScopedThread(cardId, scopeLevel, text);
         if (created) {
           threadId = created.id;
-          setActiveThreadId(created.id);
-          setThreads((prev) => [created, ...prev]);
+          setActiveThread(created.id);
+          addThread(created);
         }
       }
       if (!threadId) {
-        setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: `Scoped turn queued (${scopeLevel} · ${selectedCli} · ${effort} · ${routingMode}).` }]);
+        appendMessage(activeThreadId ?? 'pending', {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          content: `Scoped turn queued (${scopeLevel} · ${selectedCli} · ${effort} · ${routingMode}).`,
+        });
+        setBusy(false);
         return;
       }
+
       const controller = new AbortController();
       abortRef.current = controller;
       const result = await streamAgentTurn(
@@ -126,14 +162,22 @@ export function CosmosAgentPanel({
         { message: text, model: selectedCli, effort, routing_mode: routingMode, world_epoch: worldEpoch },
         controller.signal,
       );
-      if (result.error) { setError(result.error); return; }
-      setMessages((prev) => [...prev, { id: `a-${Date.now()}`, role: 'assistant', content: result.text || `Turn checkpointed (${scopeLevel}).` }]);
+      if (result.error) {
+        setError(result.error);
+        setBusy(false);
+        return;
+      }
+      appendMessage(threadId, {
+        id: `a-${Date.now()}`,
+        role: 'assistant',
+        content: result.text || `Turn checkpointed (${scopeLevel}).`,
+      });
     } catch {
       setError('Unable to reach agent stream. Retry when server is ready.');
     } finally {
       setBusy(false);
     }
-  };
+  }, [draft, busy, activeThreadId, cardId, scopeLevel, worldEpoch, selectedCli, effort, routingMode, store, appendMessage, setActiveThread, addThread, setError, setBusy]);
 
   return (
     <section className={`cosmos-aw-shell${compact ? ' is-compact' : ''}`} aria-label={`Cosmos Agent — ${displayTitle}`} data-testid="cosmos-agent-workspace">
@@ -148,7 +192,7 @@ export function CosmosAgentPanel({
           <div className="cosmos-aw-list-label">Scoped Threads ({filteredThreads.length})</div>
           <div className="cosmos-aw-thread-list">
             {filteredThreads.map((t) => (
-              <button key={t.id} type="button" className={`cosmos-aw-thread${t.id === activeThreadId ? ' is-active' : ''}`} onClick={() => setActiveThreadId(t.id)}>{t.title}</button>
+              <button key={t.id} type="button" className={`cosmos-aw-thread${t.id === activeThreadId ? ' is-active' : ''}`} onClick={() => setActiveThread(t.id)}>{t.title}</button>
             ))}
             {filteredThreads.length === 0 && <p className="cosmos-aw-muted">No threads for {scopeLevel} yet.</p>}
           </div>
@@ -194,7 +238,7 @@ export function CosmosAgentPanel({
               <option value="Auto">Mode: Auto</option>
               <option value="Pinned">Mode: Pinned</option>
             </select>
-            <select className="cosmos-aw-select" value={accountAccent} onChange={(e) => setAccountAccent(e.target.value as typeof ACCENT_COLORS[number])} aria-label="Account accent">
+            <select className="cosmos-aw-select" value={store.accountAccent} onChange={(e) => setAccountAccent(e.target.value as typeof ACCENT_COLORS[number])} aria-label="Account accent">
               {ACCENT_COLORS.map((c) => <option key={c} value={c}>Account: {c}</option>)}
             </select>
           </div>

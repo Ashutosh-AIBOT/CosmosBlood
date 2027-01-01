@@ -8,6 +8,7 @@ import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
 import { WorkspaceModeView } from './app/workspace/WorkspaceModeView.tsx';
 import { CreateCardModal } from './app/workspace/CreateCardModal.tsx';
 import { DeleteCardModal } from './app/workspace/DeleteCardModal.tsx';
+import { SharedAgentProvider } from './app/ai/useSharedAgentStore.tsx';
 import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
 import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
 import { type ScopeTarget, parseScopeKey } from './shared/contracts/accessScope.ts';
@@ -86,10 +87,18 @@ export function App(): React.JSX.Element {
     personName: 'Owner',
     creatorUnlocked,
   });
+  const [accountKey, setAccountKey] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }, [dark]);
+
+  useEffect(() => {
+    const key = activeScope.personName
+      ? `person:${activeScope.personName.toLowerCase().replace(/\s+/g, '-')}`
+      : activeScope.scopeId ?? null;
+    setAccountKey(key);
+  }, [activeScope.personName, activeScope.scopeId]);
 
   useEffect(() => {
     return runtime.auth.subscribe((snap) => {
@@ -196,83 +205,87 @@ export function App(): React.JSX.Element {
 
   return (
     <AuthGate controller={runtime.auth}>
-      <div className="cosmos-shell">
-        <CosmosTopBar
-          mode={mode}
-          setMode={setMode}
-          dark={dark}
-          setDark={setDark}
-          activeScope={activeScope}
-          creatorUnlocked={creatorUnlocked}
-          onScopeSelect={handleScopeSelect}
-          mcpMode={mcp?.mode ?? 'review'}
-          mcpPending={pending}
-          apiStatus={health?.status ?? 'offline'}
-          onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
-          onSignOut={() => void runtime.auth.logout(false)}
-        >
-          <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
-        </CosmosTopBar>
+      <SharedAgentProvider accountKey={accountKey}>
+        <div className="cosmos-shell">
+          <CosmosTopBar
+            mode={mode}
+            setMode={setMode}
+            dark={dark}
+            setDark={setDark}
+            activeScope={activeScope}
+            creatorUnlocked={creatorUnlocked}
+            onScopeSelect={handleScopeSelect}
+            mcpMode={mcp?.mode ?? 'review'}
+            mcpPending={pending}
+            apiStatus={health?.status ?? 'offline'}
+            onOpenPalette={() => setWorkspace((s) => togglePalette(s, true))}
+            onSignOut={() => void runtime.auth.logout(false)}
+          >
+            <span className="cosmos-badge">Active card: {active.title} ({active.mode})</span>
+          </CosmosTopBar>
 
-        <main className="cosmos-main">
-          {mode === 'settings' ? (
-            <SettingsPanel
-              section={section}
-              onSelectSection={setSection}
-              baseUrl=""
-              csrfToken={csrfToken}
-              clis={clis}
-              mcp={mcp}
-              health={health}
-            />
-          ) : mode === 'workspace' ? (
-            <WorkspaceModeView
-              state={workspace}
-              activeScope={activeScope}
-              creatorUnlocked={creatorUnlocked}
-              onSelectScope={handleScopeSelect}
-              onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
-              onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
-              onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
-              onCreateCard={handleCreateCard}
-              onDeleteCard={handleDeleteCard}
-            />
-          ) : mode === 'ai' ? (
-            <AiModeShell
-              clis={clis}
-              mcp={mcp}
-              scopeLevel={activeScope.level}
-              worldEpoch={purgeRegistry.getWorldEpoch()}
-              onOpenSettingsSection={(sec) => {
-                setMode('settings');
-                setSection(sec);
-              }}
-            />
-          ) : (
-            <ProfileModeView />
-          )}
-        </main>
+          <main className="cosmos-main">
+            {mode === 'settings' ? (
+              <SettingsPanel
+                section={section}
+                onSelectSection={setSection}
+                baseUrl=""
+                csrfToken={csrfToken}
+                clis={clis}
+                mcp={mcp}
+                health={health}
+              />
+            ) : mode === 'workspace' ? (
+              <WorkspaceModeView
+                state={workspace}
+                activeScope={activeScope}
+                creatorUnlocked={creatorUnlocked}
+                onSelectScope={handleScopeSelect}
+                onSelectCard={(id) => setWorkspace((s) => setActiveCard(s, id))}
+                onSetMode={(id, next: WorkspaceMode) => setWorkspace((s) => setCardMode(s, id, next))}
+                onToggleSplit={() => setWorkspace((s) => toggleSplit(s))}
+                onCreateCard={handleCreateCard}
+                onDeleteCard={handleDeleteCard}
+                accountKey={accountKey}
+              />
+            ) : mode === 'ai' ? (
+              <AiModeShell
+                clis={clis}
+                mcp={mcp}
+                scopeLevel={activeScope.level}
+                worldEpoch={purgeRegistry.getWorldEpoch()}
+                accountKey={accountKey}
+                onOpenSettingsSection={(sec) => {
+                  setMode('settings');
+                  setSection(sec);
+                }}
+              />
+            ) : (
+              <ProfileModeView />
+            )}
+          </main>
 
-        <CreateCardModal
-          open={createCardOpen}
-          onClose={() => setCreateCardOpen(false)}
-          onCreate={handleCreateCard}
-        />
-        <DeleteCardModal
-          open={deleteCardOpen}
-          cardTitle={deleteCardTitle}
-          onClose={() => setDeleteCardOpen(false)}
-          onDelete={handleConfirmDelete}
-        />
+          <CreateCardModal
+            open={createCardOpen}
+            onClose={() => setCreateCardOpen(false)}
+            onCreate={handleCreateCard}
+          />
+          <DeleteCardModal
+            open={deleteCardOpen}
+            cardTitle={deleteCardTitle}
+            onClose={() => setDeleteCardOpen(false)}
+            onDelete={handleConfirmDelete}
+          />
 
-        <CommandPalette
-          open={workspace.paletteOpen}
-          onClose={() => setWorkspace((s) => togglePalette(s, false))}
-          onSelectMode={handlePaletteMode}
-          onSelectSettingsSection={handlePaletteSection}
-          onToggleTheme={() => setDark((d) => !d)}
-        />
-      </div>
+          <CommandPalette
+            open={workspace.paletteOpen}
+            onClose={() => setWorkspace((s) => togglePalette(s, false))}
+            onSelectMode={handlePaletteMode}
+            onSelectSettingsSection={handlePaletteSection}
+            onToggleTheme={() => setDark((d) => !d)}
+          />
+        </div>
+      </SharedAgentProvider>
     </AuthGate>
   );
 }

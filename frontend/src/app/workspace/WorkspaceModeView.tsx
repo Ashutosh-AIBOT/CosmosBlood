@@ -16,6 +16,7 @@ interface WorkspaceModeViewProps {
   onToggleSplit: () => void;
   onCreateCard: (title: string) => void;
   onDeleteCard: (id: string) => void;
+  accountKey?: string;
 }
 
 export function WorkspaceModeView({
@@ -65,6 +66,7 @@ export function WorkspaceModeView({
               onSetMode={(mode) => onSetMode(card.id, mode)}
               onSelectScope={onSelectScope}
               onCreateCard={() => onCreateCard('New card')}
+              accountKey={accountKey}
             />
           ))}
         </div>

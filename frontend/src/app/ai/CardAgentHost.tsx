@@ -15,6 +15,7 @@ export interface CardAgentHostProps {
   clis?: AgentCliEntry[];
   mcp?: AgentMcpStatus | null;
   compact?: boolean;
+  accountKey?: string;
   onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
@@ -41,6 +42,7 @@ export function CardAgentHost({
       clis={clis}
       mcp={mcp}
       compact={compact}
+      accountKey={accountKey}
       onOpenSettingsSection={onOpenSettingsSection}
     />
   );

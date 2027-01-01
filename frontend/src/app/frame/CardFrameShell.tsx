@@ -13,6 +13,7 @@ interface CardFrameShellProps {
   cardTitle?: string;
   mcpStatus?: { mode?: string; pendingApprovals?: number; connectedClients?: number };
   onSelectScope?: (key: string) => void;
+  accountKey?: string;
   children: React.ReactNode;
 }
 
@@ -25,6 +26,7 @@ export function CardFrameShell({
   cardTitle,
   mcpStatus,
   onSelectScope,
+  accountKey,
   children,
 }: CardFrameShellProps): React.JSX.Element {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -75,6 +77,7 @@ export function CardFrameShell({
         scopeLevel={level}
         cardTitle={cardTitle}
         mcpStatus={mcpStatus}
+        accountKey={accountKey}
       />
     </section>
   );
