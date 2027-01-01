@@ -6,8 +6,6 @@ import { SettingsPanel } from './app/settings/SettingsPanel.tsx';
 import { AiModeShell } from './app/ai/AiModeShell.tsx';
 import { ProfileModeView } from './app/profile/ProfileModeView.tsx';
 import { WorkspaceModeView } from './app/workspace/WorkspaceModeView.tsx';
-import { CreateCardModal } from './app/workspace/CreateCardModal.tsx';
-import { DeleteCardModal } from './app/workspace/DeleteCardModal.tsx';
 import { SharedAgentProvider } from './app/ai/useSharedAgentStore.tsx';
 import { CosmosTopBar } from './app/topbar/CosmosTopBar.tsx';
 import { createScopePurgeRegistry } from './app/scope/scopePurge.ts';
@@ -67,9 +65,6 @@ export function App(): React.JSX.Element {
     { id: 'apr-1', toolName: 'dangerous_write', target: '/tmp/demo.txt', status: 'pending' },
   ]);
   const [draft, setDraft] = useState('');
-  const [createCardOpen, setCreateCardOpen] = useState(false);
-  const [deleteCardOpen, setDeleteCardOpen] = useState(false);
-  const [deleteCardTitle, setDeleteCardTitle] = useState('');
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
   const [authRequired, setAuthRequired] = useState(true);
   const creatorUnlocked = !authRequired;
@@ -171,19 +166,10 @@ export function App(): React.JSX.Element {
 
   const handleCreateCard = (title: string) => {
     setWorkspace((s) => addCard(s, { id: `card-${Date.now()}`, title, mode: 'Normal' }));
-    setCreateCardOpen(false);
   };
 
   const handleDeleteCard = (id: string) => {
-    const card = workspace.cards.find((c) => c.id === id);
-    setDeleteCardTitle(card?.title ?? '');
-    setDeleteCardOpen(true);
-  };
-
-  const handleConfirmDelete = () => {
-    setWorkspace((s) => deleteCard(s, deleteCardTitle ? workspace.cards.find((c) => c.title === deleteCardTitle)?.id ?? '' : ''));
-    setDeleteCardOpen(false);
-    setDeleteCardTitle('');
+    setWorkspace((s) => deleteCard(s, id));
   };
 
   const handleScopeSelect = (key: string) => {
@@ -264,18 +250,6 @@ export function App(): React.JSX.Element {
               <ProfileModeView />
             )}
           </main>
-
-          <CreateCardModal
-            open={createCardOpen}
-            onClose={() => setCreateCardOpen(false)}
-            onCreate={handleCreateCard}
-          />
-          <DeleteCardModal
-            open={deleteCardOpen}
-            cardTitle={deleteCardTitle}
-            onClose={() => setDeleteCardOpen(false)}
-            onDelete={handleConfirmDelete}
-          />
 
           <CommandPalette
             open={workspace.paletteOpen}

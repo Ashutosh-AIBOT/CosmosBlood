@@ -183,4 +183,62 @@
     font-size: calc(var(--ui-scale, 1) * 12px);
     color: var(--muted);
   }
+
+  /* Card switcher dropdown */
+  :where(.cosmos-omnibox-dropdown) {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  :where(.cosmos-omnibox-dropdown-menu) {
+    position: absolute;
+    top: calc(100% + 4px);
+    right: 0;
+    min-width: 200px;
+    max-width: 280px;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    box-shadow: var(--shadow-2);
+    border-radius: var(--r-md, 8px);
+    overflow: hidden;
+    z-index: var(--z-popover, 100);
+  }
+
+  :where(.cosmos-omnibox-dropdown-item) {
+    width: 100%;
+    padding: 8px 12px;
+    border: 0;
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  :where(.cosmos-omnibox-dropdown-item:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-omnibox-dropdown-item.is-active) {
+    background: var(--selected);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-omnibox-dropdown-item-danger) {
+    color: var(--danger);
+  }
+
+  :where(.cosmos-omnibox-dropdown-item-danger:hover) {
+    background: var(--danger-soft);
+  }
+
+  :where(.cosmos-omnibox-dropdown-divider) {
+    height: 1px;
+    background: var(--line);
+    margin: 4px 0;
+  }
 }
