@@ -25,10 +25,12 @@ fn print_line(text: str) -> () needs { std.sys.Stdio } {
     std.sys.Stdio.write_out(std.bytes.of_str(line).view_of()) ?? ()
 }
 
-fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative } {
+fn run() -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative }
+{
     let raw_args = std.os.args()
     if (raw_args.len() == 0u64) {
-        std.sys.Stdio.eprintln("usage: cosmos <serve|health|migrate|backup|status|version> [--host H] [--data-dir D] [--state-root S]")
+        std.sys.Stdio.eprintln("usage: cosmos <serve|health|migrate|backup|status|version> [--host H] [--port P] [--data-dir D] [--state-root S]")
         return 1u8
     }
     let parsed = try { parse_args(raw_args)? } catch {
@@ -94,7 +96,16 @@ fn run() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, cosmos.repo.sqlit
             print_line("{\"backup\":true,\"source\":\"${json_escape_cli(std.path.join(data_dir.clone(), "cosmos.db"))}\",\"dest\":\"${json_escape_cli(std.path.join(backup_dir.clone(), "cosmos.db.bak"))}\"}")
             0u8
         },
-        .Serve => { std.sys.Stdio.eprintln("cosmos serve: run cosmos-server with COSMOS_BIND_HOST=${host} COSMOS_DATA_DIR=${data_dir}"); 0u8 },
+        .Serve => {
+            let port_s = match parsed.port { .Some(p) => "${p}", .None => env_or("COSMOS_PORT", "0") }
+            let state_root: Option<str> = match parsed.state_root { .Some(s) => .Some(s), .None => std.sys.Env.var("COSMOS_STATE_ROOT") }
+            let web_dist = std.sys.Env.var("COSMOS_WEB_DIST")
+            let server_bin: Option<str> = match std.sys.Env.var("COSMOS_SERVER_BIN") {
+                .Some(v) => if (v.trim().is_empty()) { .None } else { .Some(v) },
+                .None => .None,
+            }
+            serve_command(ServeRequest { server_bin, host, port: port_s, data_dir: data_dir.clone(), state_root, web_dist })
+        },
     }
 }
 
@@ -110,7 +121,7 @@ fn json_escape_cli(raw: str) -> str {
 }
 
 /// Live pure-Blood `cosmos` CLI entrypoint.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio } {
     provide { cosmos.repo.sqlite.SqliteNative } {
         run()
     }

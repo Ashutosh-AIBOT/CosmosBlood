@@ -28,3 +28,28 @@ test "parse_args extracts host and directory overrides cleanly" {
     }
     assert unknown
 }
+
+test "parse_args wires --port for serve" {
+    let parsed = parse_args(["serve", "--port", "8420", "--host", "0.0.0.0"])?
+    assert parsed.command == .Serve
+    assert parsed.port == .Some(8420u16)
+    assert parsed.host == .Some("0.0.0.0")
+
+    let ephemeral = parse_args(["serve", "--port", "0"])?
+    assert ephemeral.port == .Some(0u16)
+
+    let absent = parse_args(["serve"])?
+    assert absent.port is .None
+
+    let bad = match (try { parse_args(["serve", "--port", "abc"])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad
+
+    let too_big = match (try { parse_args(["serve", "--port", "70000"])? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert too_big
+}

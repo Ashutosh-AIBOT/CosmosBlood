@@ -1,0 +1,120 @@
+namespace cosmos.cli
+
+test "resolve_server_bin accepts an existing absolute binary" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-serve-bin-")?
+        defer { tmp.close() ?? () }
+        let bin = std.path.join(tmp.path(), "cosmos-server")
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str("#!/bin/sh\n"))?
+        let resolved = resolve_server_bin(.Some(bin.clone()), "", [])?
+        assert resolved == bin
+    }
+}
+
+test "resolve_server_bin rejects missing, relative, and traversing explicit bins" {
+    provide { std.sys.Host } {
+        let missing = match (try { resolve_server_bin(.Some("/tmp/cosmos-serve-nope-xyz/cosmos-server"), "", [])? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .NotFound
+        }
+        assert missing
+        let relative = match (try { resolve_server_bin(.Some("cosmos-server"), "", [])? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .ValidationFailed
+        }
+        assert relative
+        let traversal = match (try { resolve_server_bin(.Some("/tmp/../etc/cosmos-server"), "", [])? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert traversal
+    }
+}
+
+test "resolve_server_bin falls back to PATH then errors when nothing exists" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-serve-path-")?
+        defer { tmp.close() ?? () }
+        let bin = std.path.join(tmp.path(), "cosmos-server")
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str("#!/bin/sh\n"))?
+        let from_path = resolve_server_bin(.None, tmp.path(), [])?
+        assert from_path == bin
+
+        let none = match (try { resolve_server_bin(.None, "", [])? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .NotFound
+        }
+        assert none
+    }
+}
+
+test "find_in_path skips empty segments and missing dirs" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-serve-seg-")?
+        defer { tmp.close() ?? () }
+        let bin = std.path.join(tmp.path(), "cosmos-server")
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str("#!/bin/sh\n"))?
+        let found = find_in_path("cosmos-server", ":${tmp.path()}::/nope-xyz:")
+        assert found == .Some(bin)
+        let missing = find_in_path("cosmos-server", "/nope-xyz::")
+        assert missing is .None
+    }
+}
+
+test "find_first_existing picks the first existing candidate only" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-serve-cand-")?
+        defer { tmp.close() ?? () }
+        let bin = std.path.join(tmp.path(), "cosmos-server")
+        std.sys.Fs.write(bin.clone(), std.bytes.of_str("#!/bin/sh\n"))?
+        let found = find_first_existing(["/nope-xyz/a", bin.clone()])
+        assert found == .Some(bin)
+        let none = find_first_existing(["/nope-xyz/a", ""])
+        assert none is .None
+    }
+}
+
+test "build_serve_env carries bind host, port, dirs and optional web dist" {
+    let env = build_serve_env("127.0.0.1", "8420", "/var/lib/cosmos/data", .Some("/var/lib/cosmos/state"), .Some("/opt/cosmos/dist"), "/usr/bin:/bin")?
+    assert env.contains("PATH=/usr/bin:/bin")
+    assert env.contains("COSMOS_BIND_HOST=127.0.0.1")
+    assert env.contains("COSMOS_PORT=8420")
+    assert env.contains("COSMOS_DATA_DIR=/var/lib/cosmos/data")
+    assert env.contains("COSMOS_STATE_ROOT=/var/lib/cosmos/state")
+    assert env.contains("COSMOS_WEB_DIST=/opt/cosmos/dist")
+
+    let minimal = build_serve_env("127.0.0.1", "0", "/data", .None, .None, "/usr/bin:/bin")?
+    assert minimal.contains("COSMOS_PORT=0")
+    let state_count = 0u64
+    for e in minimal {
+        if (e.contains("COSMOS_STATE_ROOT") || e.contains("COSMOS_WEB_DIST")) { state_count = state_count + 1u64 }
+    }
+    assert state_count == 0u64
+}
+
+test "build_serve_env rejects control characters in values" {
+    let bad = match (try { build_serve_env("127.0.0.1\nx", "0", "/data", .None, .None, "/usr/bin:/bin")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad
+    let bad_state = match (try { build_serve_env("127.0.0.1", "0", "/data", .Some("/st\rate"), .None, "/usr/bin:/bin")? }) {
+        .Ok(_) => false
+        .Err(e) => e.code == .ValidationFailed
+    }
+    assert bad_state
+}
+
+test "extract_server_endpoint parses url lines and rejects junk" {
+    let ep = extract_server_endpoint("cosmos-server[1] COSMOS_SERVER_URL=http://127.0.0.1:8420 ready")
+    assert ep == .Some(ServerEndpoint { host: "127.0.0.1", port: 8420u64 })
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1:1/") == .Some(ServerEndpoint { host: "127.0.0.1", port: 1u64 })
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://0.0.0.0:8420") == .Some(ServerEndpoint { host: "0.0.0.0", port: 8420u64 })
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1:8420/ready") == .Some(ServerEndpoint { host: "127.0.0.1", port: 8420u64 })
+    assert extract_server_endpoint("no marker here") is .None
+    assert extract_server_endpoint("COSMOS_SERVER_URL=notaurl") is .None
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1:0/") is .None
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1:65536/") is .None
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1:abc/") is .None
+    assert extract_server_endpoint("COSMOS_SERVER_URL=http://127.0.0.1/") is .None
+}

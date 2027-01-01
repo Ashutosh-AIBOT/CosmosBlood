@@ -1,0 +1,203 @@
+namespace cosmos.cli
+
+// Binary discovery, child env construction, and readiness-line parsing for `cosmos serve`.
+// Pure planning helpers; the live spawn itself lives in serve_live.blood.
+
+pub const SERVE_BIN_NAME: str = "cosmos-server"
+pub const SERVE_URL_MARKER: str = "COSMOS_SERVER_URL="
+
+@derive(Eq, Show)
+pub struct ServerEndpoint {
+    pub host: str
+    pub port: u64
+}
+
+fn has_bad_bytes(v: str) -> bool {
+    v.contains("\0") || v.contains("\n") || v.contains("\r")
+}
+
+fn is_absolute_path(p: str) -> bool {
+    let s = p.trim()
+    s.len() > 0u64 && s.byte(0) == 47u8
+}
+
+/// True when the path exists and is a regular file (or a symlink to one), matching
+/// the electron sidecar discovery rules (exists + isFile).
+fn bin_candidate_ok(p: str) -> bool needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return false }
+    let st = std.sys.Fs.lstat(p) catch { std.sys.IoError { .. } => return false }
+    st.kind == .File || st.kind == .Symlink
+}
+
+/// Fallback candidates mirroring the electron sidecar search (repo tmp + system bins).
+pub fn default_server_bin_candidates() -> Vec<str> {
+    ["/tmp/cosmos-server", "/usr/local/bin/cosmos-server", "/usr/bin/cosmos-server"]
+}
+
+/// First existing `<dir>/cosmos-server` in a PATH-style colon list, else None.
+pub fn find_in_path(name: str, path_env: str) -> Option<str> needs { std.sys.Fs } {
+    let total = path_env.len()
+    let start: u64 = 0u64
+    while (start <= total) {
+        let end = start
+        while (end < total && path_env.byte(end) != 58u8) { end = end + 1u64 }
+        let dir = path_env[start..end].trim()
+        if (dir.len() > 0u64 && !has_bad_bytes(dir)) {
+            let sep = if (dir.byte(dir.len() - 1u64) == 47u8) { "" } else { "/" }
+            let cand = "${dir}${sep}${name}"
+            if (bin_candidate_ok(cand.clone())) { return .Some(cand) }
+        }
+        if (end >= total) { break }
+        start = end + 1u64
+    }
+    .None
+}
+
+/// First existing candidate path, else None.
+pub fn find_first_existing(candidates: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for c in candidates {
+        let cand = c.trim()
+        if (cand.len() == 0u64) { continue }
+        if (has_bad_bytes(cand.clone()) || has_traversal(cand.clone())) { continue }
+        if (bin_candidate_ok(cand.clone())) { return .Some(cand) }
+    }
+    .None
+}
+
+/// Resolve the cosmos-server binary: explicit COSMOS_SERVER_BIN first, then PATH,
+/// then fallback candidates. Fails with a clear AppError when nothing is usable.
+pub fn resolve_server_bin(preferred: Option<str>, path_env: str, candidates: Vec<str>) -> str
+    needs { std.sys.Fs } fails { cosmos.contracts.AppError }
+{
+    match preferred {
+        .Some(raw) => {
+            let bin = raw.trim()
+            if (bin.len() == 0u64) {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "server_bin_required", "set_cosmos_server_bin_to_an_absolute_path")
+            }
+            if (!is_absolute_path(bin.clone())) {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "server_bin_not_absolute", "use_an_absolute_bin_path")
+            }
+            if (has_traversal(bin.clone())) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "server_bin_traversal", "remove_dotdot_segments")
+            }
+            if (has_bad_bytes(bin.clone())) {
+                fail cosmos.contracts.AppError.new(.ValidationFailed, "server_bin_invalid", "remove_control_characters")
+            }
+            if (!bin_candidate_ok(bin.clone())) {
+                fail cosmos.contracts.AppError.new(.NotFound, "server_bin_missing", "install_cosmos_server_or_set_cosmos_server_bin")
+            }
+            bin
+        },
+        .None => {
+            match (find_in_path(SERVE_BIN_NAME.clone(), path_env.clone())) {
+                .Some(p) => p,
+                .None => {
+                    match (find_first_existing(candidates)) {
+                        .Some(p) => p,
+                        .None => fail cosmos.contracts.AppError.new(.NotFound, "cosmos_server_not_found", "set_cosmos_server_bin_or_install_cosmos_server"),
+                    }
+                },
+            }
+        },
+    }
+}
+
+/// Explicit minimal child env (no parent-secret forwarding): PATH plus the COSMOS_*
+/// knobs the server reads. Follows the desktop sidecar launch-plan pattern.
+pub fn build_serve_env(
+    host: str,
+    port: str,
+    data_dir: str,
+    state_root: Option<str>,
+    web_dist: Option<str>,
+    path_env: str,
+) -> Vec<str> fails { cosmos.contracts.AppError } {
+    let env: Vec<str> = [
+        "PATH=${path_env}",
+        "COSMOS_BIND_HOST=${host}",
+        "COSMOS_PORT=${port}",
+        "COSMOS_DATA_DIR=${data_dir}",
+    ]
+    if (has_bad_bytes(env[0].clone()) || has_bad_bytes(env[1].clone()) || has_bad_bytes(env[2].clone()) || has_bad_bytes(env[3].clone())) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "serve_env_value_invalid", "remove_control_characters")
+    }
+    match state_root {
+        .Some(sr) => {
+            let s = sr.trim()
+            if (s.len() > 0u64) {
+                if (has_bad_bytes(s.clone())) {
+                    fail cosmos.contracts.AppError.new(.ValidationFailed, "serve_env_value_invalid", "remove_control_characters")
+                }
+                env.push("COSMOS_STATE_ROOT=${s}")
+            }
+        },
+        .None => { () },
+    }
+    match web_dist {
+        .Some(wd) => {
+            let w = wd.trim()
+            if (w.len() > 0u64) {
+                if (has_bad_bytes(w.clone())) {
+                    fail cosmos.contracts.AppError.new(.ValidationFailed, "serve_env_value_invalid", "remove_control_characters")
+                }
+                env.push("COSMOS_WEB_DIST=${w}")
+            }
+        },
+        .None => { () },
+    }
+    env
+}
+
+fn take_url_token(line: str, start: u64) -> str {
+    let end: u64 = start
+    while (end < line.len()) {
+        let b = line.byte(end)
+        if (b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8) { break }
+        end = end + 1u64
+    }
+    line[start..end].clone()
+}
+
+fn digits_to_u64(ds: str) -> Option<u64> {
+    if (ds.len() == 0u64 || ds.len() > 5u64) { return .None }
+    for i in 0..ds.len() {
+        let b = ds.byte(i)
+        if (b < 48u8 || b > 57u8) { return .None }
+    }
+    let v = std.num.parse_u64(ds) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+    .Some(v)
+}
+
+/// Extract COSMOS_SERVER_URL=http://<host>:<port> from a server log line.
+/// Requires a real 1..=65535 port; rejects junk, empty hosts, and trailing paths.
+pub fn extract_server_endpoint(line: str) -> Option<ServerEndpoint> {
+    let start = line.find(SERVE_URL_MARKER) catch { std.NotFound { .. } => return .None }
+    let token = take_url_token(line, start + SERVE_URL_MARKER.len())
+    if (!token.starts_with("http://")) { return .None }
+    let rest = token[7..token.len()].clone()
+    let colon: Option<u64> = .None
+    let i: u64 = 0u64
+    while (i < rest.len()) {
+        if (rest.byte(i) == 58u8) { colon = .Some(i) }
+        i = i + 1u64
+    }
+    let .Some(ci) = colon else { return .None }
+    let host = rest[0..ci].clone()
+    if (host.len() == 0u64 || has_bad_bytes(host.clone()) || host.contains("/")) { return .None }
+    let pe = ci + 1u64
+    while (pe < rest.len()) {
+        let b = rest.byte(pe)
+        if (b >= 48u8 && b <= 57u8) { pe = pe + 1u64 } else { break }
+    }
+    let port_ds = rest[ci + 1u64..pe]
+    let .Some(pv) = digits_to_u64(port_ds.clone()) else { return .None }
+    if (pv < 1u64 || pv > 65535u64) { return .None }
+    let after = rest[pe..rest.len()].clone()
+    if (after.len() > 0u64) {
+        let fb = after.byte(0)
+        if (fb != 47u8 && fb != 63u8 && fb != 35u8) { return .None }
+    }
+    .Some(ServerEndpoint { host: host, port: pv })
+}

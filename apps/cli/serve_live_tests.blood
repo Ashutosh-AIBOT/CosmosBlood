@@ -1,0 +1,57 @@
+namespace cosmos.cli
+
+test "serve_child surfaces the server url and exits with the child code" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            let tmp = std.r#test.TempDir.with_prefix("cosmos-serve-shim-")?
+            defer { tmp.close() ?? () }
+            let shim = std.path.join(tmp.path(), "shim.sh")
+            std.sys.Fs.write(shim, std.bytes.of_str("#!/bin/sh\necho 'COSMOS_SERVER_URL=http://127.0.0.1:1/' >&2\nexit 7\n"))?
+            let cmd = std.sys.Command {
+                program: "/bin/sh",
+                args: [shim],
+                cwd: tmp.path(),
+                env: .None,
+                stdout: std.sys.Stream.Capture,
+                stderr: std.sys.Stream.Capture,
+                timeout_ns: 0u64,
+                raw_win_args: .None,
+            }
+            let code = serve_child(move cmd)
+            assert code == 7u8
+            let err_text = std.sys.Stdio.Capture.stderr_text()?
+            assert err_text.contains("COSMOS_SERVER_URL=http://127.0.0.1:1/")
+            assert err_text.contains("exited before ready")
+        }
+    }
+}
+
+test "probe_health reports false for a closed loopback port" {
+    provide { std.sys.Host } {
+        let ok = probe_health("127.0.0.1", 1u64)
+        assert !ok
+    }
+}
+
+test "serve_command exits non-zero with a message when the server binary is missing" {
+    provide { std.sys.Host } {
+        provide { std.sys.Stdio.Capture } {
+            provide { std.sys.Env.Test } {
+                std.sys.Env.Test.set("COSMOS_SERVER_BIN", "/tmp/cosmos-serve-missing-xyz/cosmos-server")
+                let req = ServeRequest {
+                    server_bin: std.sys.Env.var("COSMOS_SERVER_BIN"),
+                    host: "127.0.0.1",
+                    port: "0",
+                    data_dir: "/tmp/cosmos-serve-test-data",
+                    state_root: .None,
+                    web_dist: .None,
+                }
+                let code = serve_command(req)
+                assert code == 1u8
+                let err_text = std.sys.Stdio.Capture.stderr_text()?
+                assert err_text.contains("cosmos serve:")
+                assert err_text.contains("server_bin_missing")
+            }
+        }
+    }
+}

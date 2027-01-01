@@ -1,0 +1,244 @@
+namespace cosmos.cli
+
+// Live spawn + supervision for `cosmos serve`: start the server child, surface its
+// output, wait for the health endpoint, then stay attached forwarding SIGINT/SIGTERM
+// so the server can drain, and exit with the child's code.
+// Uses the established std.sys.spawn_io / IoChild pattern (see cdp_transport).
+
+pub const SERVE_READY_TIMEOUT_NS: u64 = 15000000000u64
+pub const SERVE_TICK_NS: u64 = 50000000u64
+pub const SERVE_CHUNK_BYTES: u64 = 8192u64
+pub const SERVE_MAX_SCAN_BYTES: u64 = 16384u64
+pub const SERVE_HEALTH_PATH: str = "/api/v1/health"
+pub const SERVE_EXIT_INT: u8 = 130u8
+pub const SERVE_EXIT_TERM: u8 = 143u8
+
+@derive(Eq, Show)
+pub struct ServeRequest {
+    pub server_bin: Option<str>
+    pub host: str
+    pub port: str
+    pub data_dir: str
+    pub state_root: Option<str>
+    pub web_dist: Option<str>
+}
+
+fn exit_code_to_u8(status: std.sys.Exit) -> u8 {
+    match status {
+        std.sys.Exit.Code(n) => n,
+        std.sys.Exit.Signal(sig) => if (sig <= 100u8) { 128u8 + sig } else { 1u8 },
+        std.sys.Exit.Unknown => 1u8,
+    }
+}
+
+/// Wildcard binds are not probeable; use loopback for the health check instead.
+fn probe_host_for(host: str) -> str {
+    let h = host.trim()
+    if (h.len() == 0u64 || h == "0.0.0.0" || h == "::" || h == "[::]") { "127.0.0.1" } else { h }
+}
+
+/// One raw TCP probe of GET /api/v1/health. True only on an HTTP 2xx response.
+/// Never traps: every connect/send/recv failure is a clean false.
+pub fn probe_health(host: str, port: u64) -> bool needs { std.sys.Net } {
+    let probe = probe_host_for(host.clone())
+    let addr = std.sys.SocketAddr.parse("${probe}:${port}") catch { std.Malformed { .. } => return false }
+    let ts = std.os.Timespec { sec: 1i64, nsec: 0i64 }
+    let fd = std.sys.Net.connect(addr, .Some(ts)) catch { std.sys.IoError { .. } => return false }
+    let req = std.bytes.of_str("GET ${SERVE_HEALTH_PATH} HTTP/1.1\r\nHost: ${probe}:${port}\r\nConnection: close\r\n\r\n")
+    let sent = try { std.sys.Net.send(fd, req.view_of())?; true } catch { std.sys.IoError { .. } => false }
+    let ok = false
+    if (sent) {
+        let buf = std.bytes.Bytes.with_capacity(2048u64)
+        let n = std.sys.Net.recv_upto(fd, mut buf, 2048u64) catch { std.sys.IoError { .. } => 0u64 }
+        if (n > 0u64) {
+            let text = std.text.from_utf8_lossy(buf.view_of()[0..n])
+            ok = text.starts_with("HTTP/1.1 2") || text.starts_with("HTTP/1.0 2")
+        }
+    }
+    std.sys.Net.close_quiet(move fd)
+    ok
+}
+
+fn push_scan(scan: str, chunk: str) -> str {
+    let s = scan.clone()
+    s.push(chunk)
+    if (s.len() > SERVE_MAX_SCAN_BYTES) {
+        let drop = s.len() - SERVE_MAX_SCAN_BYTES
+        s = s[drop..s.len()].clone()
+    }
+    s
+}
+
+/// Read one tick of one child stream, forward it to our stdio, and grow the scan buffer.
+fn pump_stream(
+    mut child: std.sys.IoChild,
+    to_err: bool,
+    scan: str,
+) -> str needs { std.sys.Stdio } {
+    let chunk = std.bytes.Bytes.with_capacity(SERVE_CHUNK_BYTES)
+    let n = if (to_err) {
+        std.sys.IoChild.read_stderr_within(mut child, mut chunk, SERVE_TICK_NS) catch { std.sys.IoError { .. } => 0u64 }
+    } else {
+        std.sys.IoChild.read_stdout_within(mut child, mut chunk, SERVE_TICK_NS) catch { std.sys.IoError { .. } => 0u64 }
+    }
+    if (n == 0u64) { return scan.clone() }
+    let text = std.text.from_utf8_lossy(chunk.view_of()[0..n])
+    if (to_err) { std.sys.Stdio.write_err_bytes(std.bytes.of_str(text.clone()).view_of()) ?? () }
+    else { std.sys.Stdio.write_out(std.bytes.of_str(text.clone()).view_of()) ?? () }
+    push_scan(scan, text)
+}
+
+/// First COSMOS_SERVER_URL endpoint seen in either scan buffer; keeps an existing one.
+fn first_endpoint(move current: Option<ServerEndpoint>, out_scan: str, err_scan: str) -> Option<ServerEndpoint> {
+    match (current) {
+        .Some(ep) => .Some(ep),
+        .None => {
+            let from_out = extract_server_endpoint(out_scan)
+            match (from_out) {
+                .Some(ep) => .Some(ep),
+                .None => extract_server_endpoint(err_scan),
+            }
+        },
+    }
+}
+
+fn print_serve_line(text: str) -> () needs { std.sys.Stdio } {
+    let line = "${text}\n"
+    std.sys.Stdio.write_out(std.bytes.of_str(line).view_of()) ?? ()
+}
+
+fn forward_signal(child_pid: u64, sig: i32) -> () needs { std.sys.Process } {
+    let _r = try { std.sys.Process.kill(child_pid, sig)?; true } catch { std.os.Errno { .. } => false }
+}
+
+/// Readiness + supervision loop. Exits with the child's code once the child exits.
+fn supervise_child(move owned: std.sys.IoChild, child_pid: u64, signals: std.sys.SignalWatcher) -> u8
+    needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+{
+    let kid = owned
+    let deadline = std.sys.Clock.now() + SERVE_READY_TIMEOUT_NS
+    let scan_out: str = ""
+    let scan_err: str = ""
+    let endpoint: Option<ServerEndpoint> = .None
+    let ready = false
+    loop {
+        scan_out = pump_stream(mut kid, false, scan_out)
+        scan_err = pump_stream(mut kid, true, scan_err)
+        endpoint = first_endpoint(move endpoint, scan_out, scan_err)
+
+        if (!ready) {
+            let healthy = match (endpoint.clone()) {
+                .Some(ep) => probe_health(ep.host.clone(), ep.port),
+                .None => false,
+            }
+            if (healthy) {
+                ready = true
+                print_serve_line("cosmos serve: server healthy; SIGINT/SIGTERM forwarded for graceful drain")
+            } else if (std.sys.Clock.now() >= deadline) {
+                std.sys.IoChild.abort(move kid)
+                std.sys.Stdio.eprintln("cosmos serve: server did not become ready within 15s")
+                return 1u8
+            }
+        }
+
+        let waited: std.Option<std.sys.Exit> = std.sys.IoChild.try_wait(mut kid) catch { std.sys.IoError { .. } => .None }
+        match (waited) {
+            .Some(status) => {
+                let code = exit_code_to_u8(status)
+                std.sys.IoChild.abort(move kid)
+                if (!ready) {
+                    std.sys.Stdio.eprintln("cosmos serve: server exited before ready (code ${code})")
+                    if (code == 0u8) { return 1u8 }
+                }
+                return code
+            },
+            .None => { () },
+        }
+
+        let sig: std.Option<std.sys.Signal> = std.sys.Signals.wait(signals, .Some(SERVE_TICK_NS)) catch { std.sys.IoError { .. } => .None }
+        match (sig) {
+            .Some(std.sys.Signal.Int) => {
+                if (ready) { forward_signal(child_pid, 2i32) }
+                else {
+                    std.sys.IoChild.abort(move kid)
+                    std.sys.Stdio.eprintln("cosmos serve: interrupted before ready")
+                    return SERVE_EXIT_INT
+                }
+            },
+            .Some(std.sys.Signal.Term) => {
+                if (ready) { forward_signal(child_pid, 15i32) }
+                else {
+                    std.sys.IoChild.abort(move kid)
+                    std.sys.Stdio.eprintln("cosmos serve: terminated before ready")
+                    return SERVE_EXIT_TERM
+                }
+            },
+            .Some(_) => { () },
+            .None => { () },
+        }
+    }
+}
+
+/// Spawn the server child via std.sys.spawn_io, then readiness-wait + supervise.
+pub fn serve_child(move cmd: std.sys.Command) -> u8
+    needs { std.sys.Clock, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+{
+    std.sys.Process.ignore_sigpipe()
+    let opts = std.sys.SpawnOptions {
+        stdin: std.sys.StdinMode.Null,
+        stdout: std.sys.Stream.Capture,
+        stderr: std.sys.Stream.Capture,
+        own_group: true,
+        reset_sigpipe: true,
+        detached: false,
+    }
+    let kid = try { std.sys.spawn_io(cmd, opts)? } catch {
+        std.sys.IoError { kind } => {
+            std.sys.Stdio.eprintln("cosmos serve: failed to start server: ${std.sys.IoKind.message(kind)}")
+            return 1u8
+        },
+    }
+    let child_pid = std.sys.IoChild.pid(kid).to_u64()
+    let signals = try { std.sys.Signals.open([std.sys.Signal.Int, std.sys.Signal.Term].to_vec())? } catch {
+        std.sys.IoError { .. } => {
+            std.sys.IoChild.abort(move kid)
+            std.sys.Stdio.eprintln("cosmos serve: signal watcher unavailable")
+            return 1u8
+        },
+    }
+    let code = supervise_child(move kid, child_pid, signals)
+    std.sys.Signals.close(move signals) ?? ()
+    code
+}
+
+/// Resolve the binary + env, build the child command, and run the supervised loop.
+/// Prints its own errors and returns the process exit code; never fake-succeeds.
+pub fn serve_command(req: ServeRequest) -> u8
+    needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Signals, std.sys.Stdio }
+{
+    let path_env = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    let bin = try { resolve_server_bin(req.server_bin.clone(), path_env.clone(), default_server_bin_candidates())? } catch {
+        cosmos.contracts.AppError { message, .. } => {
+            std.sys.Stdio.eprintln("cosmos serve: ${message}")
+            return 1u8
+        },
+    }
+    let env_vars = try { build_serve_env(req.host.clone(), req.port.clone(), req.data_dir.clone(), req.state_root.clone(), req.web_dist.clone(), path_env)? } catch {
+        cosmos.contracts.AppError { message, .. } => {
+            std.sys.Stdio.eprintln("cosmos serve: ${message}")
+            return 1u8
+        },
+    }
+    let base = std.sys.command(bin.clone())
+    let cmd = std.sys.Command {
+        program: bin.clone(),
+        args: [],
+        cwd: base.cwd,
+        env: .Some(env_vars),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    serve_child(move cmd)
+}
