@@ -1,0 +1,232 @@
+@layer components {
+  /* L6: Planet / Celestial Body card */
+  :where(.cosmos-planet-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+    max-width: 800px;
+    margin: 0 auto;
+  }
+
+  :where(.cosmos-planet-header) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  :where(.cosmos-planet-icon) {
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-md, 8px);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-planet-title) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-planet-badge) {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-planet-kpis) {
+    display: flex;
+    gap: 16px;
+    margin-top: 8px;
+  }
+
+  :where(.cosmos-planet-kpi) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  :where(.cosmos-planet-kpi-value) {
+    font-size: calc(var(--ui-scale, 1) * 18px);
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  :where(.cosmos-planet-kpi-label) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :where(.cosmos-planet-grid) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  :where(.cosmos-planet-action) {
+    padding: 16px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px);
+    background: var(--page);
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+  }
+
+  :where(.cosmos-planet-action:hover) {
+    background: var(--hover);
+    border-color: var(--primary);
+  }
+
+  :where(.cosmos-planet-action-icon) {
+    font-size: 20px;
+    margin-bottom: 4px;
+  }
+
+  :where(.cosmos-planet-action-label) {
+    font-weight: 500;
+  }
+
+  /* L7: Observatory Place card */
+  :where(.cosmos-place-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+    max-width: 800px;
+    margin: 0 auto;
+  }
+
+  :where(.cosmos-place-header) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  :where(.cosmos-place-icon) {
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-md, 8px);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-place-title) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-place-badge) {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-place-kpis) {
+    display: flex;
+    gap: 16px;
+    margin-top: 8px;
+  }
+
+  :where(.cosmos-place-kpi) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  :where(.cosmos-place-kpi-value) {
+    font-size: calc(var(--ui-scale, 1) * 18px);
+    font-weight: 600;
+    color: var(--text);
+  }
+
+  :where(.cosmos-place-kpi-label) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  :where(.cosmos-place-grid) {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin-top: 16px;
+  }
+
+  :where(.cosmos-place-section-label) {
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 8px;
+  }
+
+  :where(.cosmos-place-identity-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(.cosmos-place-identity-item) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px);
+    background: var(--page);
+  }
+
+  :where(.cosmos-place-identity-avatar) {
+    width: 28px;
+    height: 28px;
+    border-radius: var(--r-pill, 9999px);
+    background: var(--primary);
+    color: var(--page);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 600;
+    font-size: 14px;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-place-identity-name) {
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-place-empty) {
+    padding: 24px;
+    text-align: center;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 14px);
+  }
+}

@@ -32,6 +32,7 @@ import './app/workspace/workspace-layout.css';
 import './app/workspace/workspace-card.css';
 import './app/ai/ai-components.css';
 import './app/profile/profile.css';
+import './app/frame/cardFrame.css';
 
 type TopMode = 'workspace' | 'profile' | 'ai' | 'settings';
 

@@ -1,81 +1,168 @@
 namespace cosmos.server
 
 pub fn handle_chat_threads_list(
-    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
     scope_id: str,
 ) -> HttpReply
-    needs { std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let entries = try {
-        cosmos.modules.costs.read_cost_entries(state_root, scope_id.clone(), scope_id.clone())?
-    } catch {
-        e => { return app_error_to_reply(e) }
-    };
-    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    let session = lookup_session(db, req)
+    let auth = match session {
+        .Some(s) => auth_ctx_from_row(s.user.clone(), s.session.id.clone()),
+        .None => return .Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None })
+    }
+
+    let all_nodes = cosmos.identity.list_scope_nodes(state_root, auth.tenant_id.clone(), .Some(scope_id.clone()), .Some(.L10))?
+
+    let scope = AccessScope.Level {
+        level: .L9,
+        scope_id: .Some(scope_id.clone()),
+        person_id: .Some(auth.user_id.clone()),
+        world: .None,
+        label: .Some(scope_id.clone()),
+    }
+
+    let visible = cosmos.identity.filter_visible_nodes(auth, scope, all_nodes.view_of(), ScopeFilter { level: .Some(.L10), parent_id: .Some(scope_id.clone()), world: .None })
+
+    let body = std.json.encode<Vec<cosmos.identity.ScopeEntity>>(visible)
     HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
 }
 
 pub fn handle_chat_threads_get(
-    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
     thread_id: str,
 ) -> HttpReply
-    needs { std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let entries = try {
-        cosmos.modules.costs.read_cost_entries(state_root, thread_id.clone(), thread_id.clone())?
-    } catch {
-        e => { return app_error_to_reply(e) }
-    };
-    if (entries.len() == 0u64) {
-        return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "thread_not_found"), set_cookie: .None }
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    let session = lookup_session(db, req)
+    let auth = match session {
+        .Some(s) => auth_ctx_from_row(s.user.clone(), s.session.id.clone()),
+        .None => return .Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None })
     }
-    let body = std.json.encode<Vec<cosmos.modules.costs.CostEntry>>(entries)
+
+    let node = cosmos.identity.load_scope_node(state_root, auth.tenant_id.clone(), thread_id.clone())?
+
+    let scope = AccessScope.Level {
+        level: .L9,
+        scope_id: .Some("default".to_string()),
+        person_id: .Some(auth.user_id.clone()),
+        world: .None,
+        label: .Some("default".to_string()),
+    }
+
+    let view = cosmos.identity.resolve_node_view(auth, scope, node)?
+
+    let body = std.json.encode<cosmos.identity.ScopeNodeView>(view)
     HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
 }
 
 pub fn handle_chat_threads_create(
-    state_root: str,
-    body: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
 ) -> HttpReply
-    needs { std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let entry = std.json.decode<cosmos.modules.costs.CostEntry>(body) catch {
-        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None } }
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    let session = lookup_session(db, req)
+    let auth = match session {
+        .Some(s) => auth_ctx_from_row(s.user.clone(), s.session.id.clone()),
+        .None => return .Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None })
+    }
+
+    let thread = std.json.decode<cosmos.identity.CreateScopeNode>(req.body.clone()) catch {
+        _ => return .Some(HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None })
     };
-    try {
-        cosmos.modules.costs.append_cost_entry(state_root, entry.scope_id.clone(), entry)?
-    } catch {
-        e => { return app_error_to_reply(e) }
-    };
-    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"thread_id\":\"${json_escape(entry.scope_id)}\"}", set_cookie: .None }
+
+    cosmos.identity.authorize_create_node(auth, thread.clone())?
+
+    cosmos.identity.save_scope_node(state_root, thread.id.clone(), cosmos.identity.ScopeEntity {
+        id: thread.id.clone(),
+        tenant_id: auth.tenant_id.clone(),
+        owner_user_id: auth.user_id.clone(),
+        level: thread.level,
+        parent_id: thread.parent_id.clone(),
+        path_prefix: thread.path_prefix.clone(),
+        kind: thread.kind.clone(),
+        title: thread.title.clone(),
+        card_type: thread.card_type.clone(),
+        work_domain: thread.work_domain.clone(),
+        created_at_ms: std.sys.Time.now_ms(),
+    })?
+
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"thread_id\":\"${json_escape(thread.id)}\"}", set_cookie: .None }
 }
 
 pub fn handle_chat_threads_update(
-    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
     thread_id: str,
-    body: str,
 ) -> HttpReply
-    needs { std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    let entry = std.json.decode<cosmos.modules.costs.CostEntry>(body) catch {
-        _ => { return HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None } }
-    };
-    if (entry.scope_id.trim() != thread_id.trim()) {
-        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "thread_scope_forbidden"), set_cookie: .None }
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    let session = lookup_session(db, req)
+    let auth = match session {
+        .Some(s) => auth_ctx_from_row(s.user.clone(), s.session.id.clone()),
+        .None => return .Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None })
     }
-    try {
-        cosmos.modules.costs.append_cost_entry(state_root, thread_id.clone(), entry)?
-    } catch {
-        e => { return app_error_to_reply(e) }
+
+    let thread = std.json.decode<cosmos.identity.CreateScopeNode>(req.body.clone()) catch {
+        _ => return .Some(HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", "invalid_thread_json"), set_cookie: .None })
     };
+
+    if thread.id.trim() != thread_id.trim() {
+        return .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "thread_scope_forbidden"), set_cookie: .None })
+    }
+
+    cosmos.identity.authorize_create_node(auth, thread.clone())?
+
+    cosmos.identity.save_scope_node(state_root, thread.id.clone(), cosmos.identity.ScopeEntity {
+        id: thread.id.clone(),
+        tenant_id: auth.tenant_id.clone(),
+        owner_user_id: auth.user_id.clone(),
+        level: thread.level,
+        parent_id: thread.parent_id.clone(),
+        path_prefix: thread.path_prefix.clone(),
+        kind: thread.kind.clone(),
+        title: thread.title.clone(),
+        card_type: thread.card_type.clone(),
+        work_domain: thread.work_domain.clone(),
+        created_at_ms: std.sys.Time.now_ms(),
+    })?
+
     HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true,\"thread_id\":\"${json_escape(thread_id)}\"}", set_cookie: .None }
 }
 
 pub fn handle_chat_threads_delete(
-    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
     thread_id: str,
 ) -> HttpReply
-    needs { std.sys.Fs }
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
-    HttpReply { status: 204u16, content_type: "application/json", body: "", set_cookie: .None }
+    let state_root = std.sys.Env.var("COSMOS_STATE_ROOT") ?? ".cosmos-state"
+
+    let session = lookup_session(db, req)
+    let auth = match session {
+        .Some(s) => auth_ctx_from_row(s.user.clone(), s.session.id.clone()),
+        .None => return .Some(HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None })
+    }
+
+    let node = cosmos.identity.load_scope_node(state_root, auth.tenant_id.clone(), thread_id.clone())?
+
+    if node.owner_user_id != auth.user_id && auth.role != .Owner {
+        return .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "thread_scope_forbidden"), set_cookie: .None })
+    }
+
+    cosmos.identity.delete_scope_node(state_root, auth.tenant_id.clone(), thread_id.clone())?
+
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"deleted\":true,\"id\":\"${json_escape(thread_id)}\"}", set_cookie: .None }
 }

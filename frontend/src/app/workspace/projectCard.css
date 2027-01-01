@@ -1,0 +1,83 @@
+@layer components {
+  /* L10: Project Card */
+  :where(.cosmos-project-card) {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+    padding: 24px;
+    max-width: 800px;
+    margin: 0 auto;
+  }
+
+  :where(.cosmos-project-header) {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+
+  :where(.cosmos-project-icon) {
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    width: 40px;
+    height: 40px;
+    border-radius: var(--r-md, 8px);
+    background: var(--surface);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-project-title) {
+    margin: 0;
+    font-size: calc(var(--ui-scale, 1) * 24px);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-project-badge) {
+    margin-left: auto;
+    padding: 2px 8px;
+    border-radius: var(--r-pill, 9999px);
+    border: 1px solid var(--line);
+    background: var(--page);
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-project-tabs) {
+    display: flex;
+    gap: 2px;
+    border-bottom: 1px solid var(--line);
+    margin-top: 8px;
+  }
+
+  :where(.cosmos-project-tab) {
+    padding: 8px 16px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    white-space: nowrap;
+  }
+
+  :where(.cosmos-project-tab.active) {
+    border-bottom-color: var(--primary);
+    color: var(--text);
+    font-weight: 600;
+  }
+
+  :where(.cosmos-project-tab:hover:not(.active)) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-project-content) {
+    padding: 24px 0;
+  }
+
+  :where(.cosmos-project-welcome) {
+    font-size: calc(var(--ui-scale, 1) * 16px);
+    color: var(--text);
+  }
+}

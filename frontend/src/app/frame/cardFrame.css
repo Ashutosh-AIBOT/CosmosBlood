@@ -1,0 +1,187 @@
+@layer components {
+  :where(.cosmos-card-frame) {
+    display: flex;
+    flex-direction: row;
+    height: calc(100vh - 48px);
+    min-height: 0;
+    background: var(--page);
+    color: var(--text);
+    overflow: hidden;
+    position: relative;
+  }
+
+  :where(.cosmos-level-sidebar) {
+    width: var(--w-sidebar, 248px);
+    min-width: 48px;
+    max-width: var(--w-sidebar, 248px);
+    border-right: 1px solid var(--line);
+    background: var(--sidebar);
+    color: var(--text);
+    transition: width var(--fast, 110ms) var(--ease, cubic-bezier(0.2, 0, 0, 1));
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    overflow: hidden;
+    z-index: 10;
+  }
+
+  :where(.cosmos-level-sidebar.collapsed) {
+    width: 48px;
+  }
+
+  :where(.cosmos-level-sidebar-header) {
+    height: 44px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-level-sidebar-title) {
+    font-size: calc(var(--ui-scale, 1) * 14px);
+    font-weight: 600;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  :where(.cosmos-level-sidebar-toggle) {
+    width: 32px;
+    height: 32px;
+    padding: 4px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :where(.cosmos-level-sidebar-toggle:hover) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  :where(.cosmos-level-sidebar-nav) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 8px;
+    overflow-y: auto;
+    min-height: 0;
+  }
+
+  :where(.cosmos-level-sidebar-section) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  :where(.cosmos-level-sidebar-section-header) {
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    padding: 4px 10px;
+    cursor: pointer;
+    border-radius: var(--r-md, 8px);
+  }
+
+  :where(.cosmos-level-sidebar-section-header:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-level-sidebar-row) {
+    height: 32px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--text);
+    font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+  }
+
+  :where(.cosmos-level-sidebar-row:hover) {
+    background: var(--hover);
+  }
+
+  :where(.cosmos-level-sidebar-row.active) {
+    background: var(--selected);
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  :where(.cosmos-level-sidebar-row.icon-only) {
+    justify-content: center;
+    padding: 0;
+    width: 32px;
+  }
+
+  :where(.cosmos-level-sidebar-icon) {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+  }
+
+  :where(.cosmos-level-sidebar-collapsed-content) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    padding-top: 16px;
+    overflow-y: auto;
+  }
+
+  :where(.cosmos-level-sidebar-collapsed-btn) {
+    width: 32px;
+    height: 32px;
+    border: 0;
+    border-radius: var(--r-md, 8px);
+    background: transparent;
+    color: var(--muted);
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  :where(.cosmos-level-sidebar-collapsed-btn:hover) {
+    background: var(--hover);
+    color: var(--text);
+  }
+
+  :where(.cosmos-card-frame-center) {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow: hidden;
+    position: relative;
+  }
+
+  :where(.cosmos-card-frame-canvas) {
+    flex: 1;
+    overflow-y: auto;
+    padding: 20px 24px;
+    min-width: 0;
+  }
+
+}

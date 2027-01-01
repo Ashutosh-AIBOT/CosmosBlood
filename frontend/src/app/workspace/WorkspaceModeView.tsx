@@ -1,8 +1,7 @@
 import React from 'react';
 import type { CardState, WorkspaceMode, WorkspaceState } from './workspaceStore.ts';
-import { WorkspaceLeftRail } from './WorkspaceLeftRail.tsx';
-import { WorkspaceOmnibox } from './WorkspaceOmnibox.tsx';
 import { CardPaneHost } from './CardPaneHost.tsx';
+import { CardFrameShell } from '../frame/CardFrameShell.tsx';
 import './workspace-layout.css';
 import './workspace-card.css';
 
@@ -33,18 +32,19 @@ export function WorkspaceModeView({
   const secondary = state.split ? state.cards.find((c) => c.id !== state.activeCardId) : null;
   const panes = state.split ? [active, secondary].filter(Boolean) : [active].filter(Boolean);
 
+  const scopeChildren = state.cards.map((c) => ({ id: c.id, label: c.title }));
+
   return (
-    <section className="cosmos-workspace-mode" aria-label="Workspace mode">
-      <WorkspaceLeftRail
-        activeScope={activeScope}
-        creatorUnlocked={creatorUnlocked}
-        onSelectScope={onSelectScope}
-        cards={state.cards}
-        activeCardId={state.activeCardId}
-        onSelectCard={onSelectCard}
-        onCreateCard={onCreateCard}
-        onDeleteCard={onDeleteCard}
-      />
+    <CardFrameShell
+      level={activeScope.level}
+      label={activeScope.label}
+      personName={activeScope.personName}
+      creatorUnlocked={creatorUnlocked}
+      scopeChildren={scopeChildren}
+      cardTitle={active?.title}
+      mcpStatus={{ mode: 'review', pendingApprovals: 0, connectedClients: 0 }}
+      onSelectScope={onSelectScope}
+    >
       <div className="cosmos-workspace-body">
         <WorkspaceOmnibox
           activeScope={activeScope}
@@ -67,6 +67,6 @@ export function WorkspaceModeView({
           ))}
         </div>
       </div>
-    </section>
+    </CardFrameShell>
   );
 }
