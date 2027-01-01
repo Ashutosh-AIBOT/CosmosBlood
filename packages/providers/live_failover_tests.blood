@@ -50,7 +50,7 @@ test "failover_after_failure trips breaker on rate-limit and selects next health
     assert failure.kind == .RateLimited
 
     let pick = failover_after_failure(
-        accounts.clone(),
+        accounts,
         .Auto,
         .None,
         mk_acct("a1", .Ready, 1u32, .Some(100u64)),

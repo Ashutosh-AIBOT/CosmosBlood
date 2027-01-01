@@ -1,0 +1,263 @@
+namespace cosmos.modules.teams
+
+pub const TEAMS_FILE_MODE: u32 = 384u32
+pub const MAX_TEAMS_BYTES: u64 = 1048576u64
+
+@derive(Eq, Show, std.Json)
+pub struct TeamRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub name: str
+    pub owner_user_id: str
+    pub members: Vec<MembershipRecord> = []
+    pub created_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct MembershipRecord {
+    pub user_id: str
+    pub role: TeamRole
+    pub joined_at_ms: u64
+}
+
+fn is_safe_segment(seg: str) -> bool {
+    let s = seg.trim()
+    if (s.is_empty() || s.len() > 96u64) { return false }
+    if (s == "." || s == ".." || s.contains("/") || s.contains("\\") || s.contains("..")) { return false }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let ok = (b >= 48u8 && b <= 57u8) || (b >= 65u8 && b <= 90u8) || (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8 || b == 46u8
+        if (!ok) { return false }
+    }
+    true
+}
+
+fn teams_dir(state_root: str, scope_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!is_safe_segment(scope_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_id_invalid", "use_safe_scope_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/modules/teams/${scope_id.trim()}"
+}
+
+fn team_path(state_root: str, scope_id: str, team_id: str) -> str fails { cosmos.contracts.AppError } {
+    "${teams_dir(state_root, scope_id)?}/teams.jsonl"
+}
+
+fn ensure_dir(dir: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "team_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "team_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "team_dir_unsafe", "replace_with_real_dir")
+    }
+}
+
+fn read_bounded(path: str) -> str needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return "" }
+    let st = std.sys.Fs.lstat(path) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "team_stat_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind == .Symlink || st.kind != .File) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "team_file_unsafe", "remove_unsafe_file")
+    }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_TEAMS_BYTES) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "team_read_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    std.text.from_utf8_lossy(raw.view_of())
+}
+
+fn trim_torn_tail(raw: str) -> str {
+    if (raw.is_empty()) { return "" }
+    let n = raw.len()
+    if (raw.byte(n - 1u64) == 10u8) { return raw.clone() }
+    let last_nl: i64 = -1i64
+    for i in 0..n { if (raw.byte(i) == 10u8) { last_nl = i.to_i64() } }
+    if (last_nl < 0i64) { return raw.clone() }
+    raw[0..((last_nl + 1i64).to_u64())].clone()
+}
+
+fn write_atomic(path: str, text: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, TEAMS_FILE_MODE) catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "team_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    let payload = std.bytes.of_str(text)
+    af.write_all(payload.view_of()) catch {
+        std.sys.IoError { kind, path: p } => { af.abort(); fail cosmos.contracts.AppError.new(.InternalError, "team_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => { fail cosmos.contracts.AppError.new(.InternalError, "team_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+}
+
+fn token_digest(token: str) -> str {
+    let h: u64 = 0xcbf29ce484222325u64
+    let i: u64 = 0
+    while (i < token.len()) {
+        h = h ^ token.byte(i).to_u64()
+        h = (h << 5u64) | (h >> 59u64)
+        i = i + 1
+    }
+    std.enc.hex_str(std.bytes.of_str("${h}").view_of())
+}
+
+fn is_admin_or_owner(role: TeamRole) -> bool {
+    role == .Admin || role == .Owner
+}
+
+fn find_team(teams: Vec<TeamRecord>, team_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < teams.len()) {
+        if (teams[i].id == team_id) { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+fn find_member(members: Vec<MembershipRecord>, user_id: str) -> Option<u64> {
+    let i: u64 = 0
+    while (i < members.len()) {
+        if (members[i].user_id == user_id) { return .Some(i) }
+        i = i + 1
+    }
+    .None
+}
+
+fn digest_eq(a: str, b: str) -> bool {
+    a == b
+}
+
+/// Create a team and record the owner membership. Enforces tenant/scope isolation.
+pub fn create_team(
+    state_root: str,
+    tenant_id: str,
+    scope_id: str,
+    team_id: str,
+    name: str,
+    owner_user_id: str,
+    now_ms: u64,
+) -> TeamRecord needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (tenant_id.trim().is_empty() || scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "scope_required", "provide_scope")
+    }
+    if (team_id.trim().is_empty() || name.trim().is_empty() || owner_user_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "team_identity_required", "provide_team_and_owner")
+    }
+    let dir = teams_dir(state_root, scope_id)?
+    ensure_dir(dir)?
+    let path = team_path(state_root, scope_id, team_id)?
+    let existing = trim_torn_tail(read_bounded(path)?)
+    let teams: Vec<TeamRecord> = if (existing.is_empty()) { [] } else {
+        try { std.json.decode<Vec<TeamRecord>>(existing)? } catch { std.json.Bad { .. } => [] }
+    }
+    if (find_team(teams, team_id) is .Some(_)) {
+        fail cosmos.contracts.AppError.new(.Conflict, "team_already_exists", "use_different_team_id")
+    }
+    let rec = TeamRecord {
+        id: team_id.trim(),
+        tenant_id: tenant_id.trim(),
+        scope_id: scope_id.trim(),
+        name: name.trim(),
+        owner_user_id: owner_user_id.trim(),
+        members: [MembershipRecord { user_id: owner_user_id.trim(), role: .Owner, joined_at_ms: now_ms }],
+        created_at_ms: now_ms,
+    }
+    let next = teams
+    next.push(rec.clone())
+    let payload = std.json.encode<Vec<TeamRecord>>(next)
+    if (payload.len() > MAX_TEAMS_BYTES) {
+        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "team_store_cap_exceeded", "archive_teams")
+    }
+    write_atomic(path, payload)?
+    rec
+}
+
+/// Load a team, refusing cross-tenant and cross-scope access.
+pub fn get_team(
+    state_root: str,
+    tenant_id: str,
+    scope_id: str,
+    team_id: str,
+) -> Option<TeamRecord> needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let path = team_path(state_root, scope_id, team_id)?
+    let raw = trim_torn_tail(read_bounded(path)?)
+    if (raw.is_empty()) { return .None }
+    let teams = try { std.json.decode<Vec<TeamRecord>>(raw)? } catch { std.json.Bad { .. } => return .None }
+    match (find_team(teams, team_id)) {
+        .Some(ix) => {
+            let t = teams[ix].clone()
+            if (t.tenant_id != tenant_id.trim() || t.scope_id != scope_id.trim()) { return .None }
+            .Some(t)
+        },
+        .None => .None,
+    }
+}
+
+/// Add/promote a member. Only Admin/Owner may invite or promote; only Owner may assign Owner role.
+pub fn add_member(
+    state_root: str,
+    tenant_id: str,
+    scope_id: str,
+    team_id: str,
+    user_id: str,
+    role: TeamRole,
+    actor_user_id: str,
+    now_ms: u64,
+) -> MembershipRecord needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    if (tenant_id.trim().is_empty() || scope_id.trim().is_empty() || user_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "identity_required", "provide_scope_and_user")
+    }
+    let path = team_path(state_root, scope_id, team_id)?
+    let existing = trim_torn_tail(read_bounded(path)?)
+    let teams = try { std.json.decode<Vec<TeamRecord>>(existing)? } catch { std.json.Bad { .. } => [] }
+    match (find_team(teams, team_id)) {
+        .Some(tix) => {
+            let t = teams[tix].clone()
+            if (t.tenant_id != tenant_id.trim() || t.scope_id != scope_id.trim()) {
+                fail cosmos.contracts.AppError.new(.Forbidden, "cross_tenant_team_access", "use_authorized_team")
+            }
+            match (find_member(t.members, actor_user_id.trim())) {
+                .None => { fail cosmos.contracts.AppError.new(.Forbidden, "actor_not_member", "join_team_first") },
+                .Some(actor_ix) => {
+                    let actor_role = t.members[actor_ix].role
+                    if (!is_admin_or_owner(actor_role)) {
+                        fail cosmos.contracts.AppError.new(.Forbidden, "insufficient_role_to_invite", "request_admin_approval")
+                    }
+                    if (role == .Owner && actor_role != .Owner) {
+                        fail cosmos.contracts.AppError.new(.Forbidden, "only_owner_can_promote_owner", "contact_owner")
+                    }
+                    let updated = teams
+                    let tt = updated[tix].clone()
+                    match (find_member(tt.members, user_id.trim())) {
+                        .Some(mix) => {
+                            tt.members[mix] = MembershipRecord { user_id: user_id.trim(), role, joined_at_ms: now_ms }
+                        },
+                        .None => {
+                            tt.members.push(MembershipRecord { user_id: user_id.trim(), role, joined_at_ms: now_ms })
+                        },
+                    }
+                    updated[tix] = tt
+                    let payload = std.json.encode<Vec<TeamRecord>>(updated)
+                    if (payload.len() > MAX_TEAMS_BYTES) {
+                        fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "team_store_cap_exceeded", "archive_teams")
+                    }
+                    write_atomic(path, payload)?
+                    MembershipRecord { user_id: user_id.trim(), role, joined_at_ms: now_ms }
+                },
+            }
+        },
+        .None => { fail cosmos.contracts.AppError.new(.NotFound, "team_not_found", "verify_team_id") }
+    }
+}

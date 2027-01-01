@@ -1,0 +1,209 @@
+namespace cosmos.security
+
+fn make_key(seed: u8) -> [u8; 32] {
+    let k = [0u8; 32]
+    let i: u64 = 0u64
+    while (i < 32u64) {
+        // Deterministic test key material (NOT a secret; tests only).
+        k[i] = (seed + i.to_u8()) ^ 0x5au8
+        i = i + 1u64
+    }
+    k
+}
+
+fn flip_first_byte(src: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while (i < src.len()) {
+        let b = src[i]
+        if (i == 0u64) {
+            out.push(b ^ 0x01u8)
+        } else {
+            out.push(b)
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+fn clone_vec_u8(src: Vec<u8>) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let i: u64 = 0u64
+    while (i < src.len()) {
+        out.push(src[i])
+        i = i + 1u64
+    }
+    out
+}
+
+test "vault aead round-trip encrypt/decrypt passes" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(7u8)
+            let env = encrypt_secret_envelope(
+                key,
+                1u32,
+                "tenant-a/scope-1",
+                "OPENAI_API_KEY",
+                "sk-live-example-secret",
+            )?
+            assert env.key_version == 1u32
+            assert env.nonce.len() == 12u64
+            assert env.tag.len() == 16u64
+            assert env.ciphertext.len() == "sk-live-example-secret".len()
+
+            let plain = decrypt_secret_envelope(
+                key,
+                "tenant-a/scope-1",
+                "OPENAI_API_KEY",
+                env,
+            )?
+            assert plain == "sk-live-example-secret"
+        }
+    }
+}
+
+test "vault aead uses fresh CSPRNG nonce per encryption" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(9u8)
+            let a = encrypt_secret_envelope(key, 1u32, "s1", "TOKEN_A", "same-plaintext")?
+            let b = encrypt_secret_envelope(key, 1u32, "s1", "TOKEN_A", "same-plaintext")?
+            // Same plaintext+key but nonces must differ (CSPRNG); ciphertext/tags follow.
+            let same_nonce = a.nonce == b.nonce
+            assert !same_nonce
+        }
+    }
+}
+
+test "vault aead fails closed on wrong key" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(1u8)
+            let wrong = make_key(2u8)
+            let env = encrypt_secret_envelope(key, 3u32, "scope-x", "DB_PASSWORD", "hunter2")?
+            assert env.key_version == 3u32
+
+            let denied = false
+            let _r = decrypt_secret_envelope(wrong, "scope-x", "DB_PASSWORD", env) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .Forbidden
+                    denied = true
+                    ""
+                }
+            }
+            assert denied
+        }
+    }
+}
+
+test "vault aead fails closed on wrong scope_id AAD mismatch" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(11u8)
+            let env = encrypt_secret_envelope(key, 1u32, "tenant-a/scope-1", "API_KEY", "topsecret")?
+
+            let denied = false
+            let _r = decrypt_secret_envelope(key, "tenant-b/scope-1", "API_KEY", env) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .Forbidden
+                    denied = true
+                    ""
+                }
+            }
+            assert denied
+        }
+    }
+}
+
+test "vault aead fails closed on wrong secret name AAD mismatch" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(12u8)
+            let env = encrypt_secret_envelope(key, 1u32, "scope-1", "API_KEY", "topsecret")?
+
+            let denied = false
+            let _r = decrypt_secret_envelope(key, "scope-1", "OTHER_KEY", env) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .Forbidden
+                    denied = true
+                    ""
+                }
+            }
+            assert denied
+        }
+    }
+}
+
+test "vault aead fails closed on flipped ciphertext" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(21u8)
+            let env = encrypt_secret_envelope(key, 2u32, "scope-z", "GITHUB_TOKEN", "ghp_example_token")?
+
+            let bad_ct = VaultSecretEnvelope {
+                key_version: env.key_version,
+                nonce: clone_vec_u8(env.nonce),
+                ciphertext: flip_first_byte(env.ciphertext),
+                tag: clone_vec_u8(env.tag),
+            }
+            let ct_denied = false
+            let _r1 = decrypt_secret_envelope(key, "scope-z", "GITHUB_TOKEN", bad_ct) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .Forbidden
+                    ct_denied = true
+                    ""
+                }
+            }
+            assert ct_denied
+        }
+    }
+}
+
+test "vault aead fails closed on flipped tag" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(22u8)
+            let env = encrypt_secret_envelope(key, 2u32, "scope-z", "GITHUB_TOKEN", "ghp_example_token")?
+
+            let bad_tag = VaultSecretEnvelope {
+                key_version: env.key_version,
+                nonce: clone_vec_u8(env.nonce),
+                ciphertext: clone_vec_u8(env.ciphertext),
+                tag: flip_first_byte(env.tag),
+            }
+            let tag_denied = false
+            let _r2 = decrypt_secret_envelope(key, "scope-z", "GITHUB_TOKEN", bad_tag) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .Forbidden
+                    tag_denied = true
+                    ""
+                }
+            }
+            assert tag_denied
+        }
+    }
+}
+
+test "vault aead rejects invalid envelope metadata" {
+    provide { std.sys.Host } {
+        provide { VaultAeadNative } {
+            let key = make_key(33u8)
+            let bad = VaultSecretEnvelope {
+                key_version: 1u32,
+                nonce: [],
+                ciphertext: [],
+                tag: [],
+            }
+            let denied = false
+            let _r = decrypt_secret_envelope(key, "scope-1", "API_KEY", bad) catch {
+                cosmos.contracts.AppError { code, .. } => {
+                    assert code == .ValidationFailed
+                    denied = true
+                    ""
+                }
+            }
+            assert denied
+        }
+    }
+}

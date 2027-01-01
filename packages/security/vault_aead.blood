@@ -1,0 +1,189 @@
+namespace cosmos.security
+
+extern service VaultAeadNative {
+    fn aes256_gcm_encrypt(
+        key: [u8],
+        nonce: [u8],
+        aad: [u8],
+        plaintext: [u8],
+        mut ciphertext: [u8],
+        mut tag: [u8],
+    ) -> i32 = "cosmos_crypto_aes256_gcm_encrypt"
+
+    fn aes256_gcm_decrypt(
+        key: [u8],
+        nonce: [u8],
+        aad: [u8],
+        ciphertext: [u8],
+        tag: [u8],
+        mut plaintext: [u8],
+    ) -> i32 = "cosmos_crypto_aes256_gcm_decrypt"
+}
+
+pub const VAULT_AEAD_KEY_BYTES: u64 = 32u64
+pub const VAULT_AEAD_NONCE_BYTES: u64 = 12u64
+pub const VAULT_AEAD_TAG_BYTES: u64 = 16u64
+pub const VAULT_AEAD_MAX_SECRET_BYTES: u64 = 4096u64
+
+/// Envelope-encrypted secret (no plaintext). Safe to persist/log as metadata.
+@derive(Eq, Show)
+pub struct VaultSecretEnvelope {
+    pub key_version: u32
+    pub nonce: Vec<u8>
+    pub ciphertext: Vec<u8>
+    pub tag: Vec<u8>
+}
+
+fn vault_err(code: str, detail: str) -> cosmos.contracts.AppError {
+    cosmos.contracts.AppError.new(.InternalError, code, detail)
+}
+
+fn make_aad(scope_id: str, secret_name: str) -> std.bytes.Bytes {
+    // Binds ciphertext to scope + secret name so cross-scope decrypt fails.
+    let v = std.bytes.of_str("${scope_id}|${secret_name}")
+    std.bytes.Bytes.from_vec(move v)
+}
+
+fn bytes_from_vec(src: Vec<u8>) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(src.len())
+    for i in 0..src.len() {
+        out.push_byte(src[i])
+    }
+    out
+}
+
+fn bytes_from_fixed32(src: [u8; 32]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(32u64)
+    for i in 0..32u64 { out.push_byte(src[i]) }
+    out
+}
+
+fn bytes_from_fixed12(src: [u8; 12]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(12u64)
+    for i in 0..12u64 { out.push_byte(src[i]) }
+    out
+}
+
+fn bytes_from_fixed16(src: [u8; 16]) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(16u64)
+    for i in 0..16u64 { out.push_byte(src[i]) }
+    out
+}
+
+fn vec_from_fixed12(src: [u8; 12]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..12u64 { out.push(src[i]) }
+    out
+}
+
+fn vec_from_fixed16(src: [u8; 16]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..16u64 { out.push(src[i]) }
+    out
+}
+
+fn random_nonce_bytes() -> std.bytes.Bytes
+    needs { std.sys.Random }
+    fails { cosmos.contracts.AppError }
+{
+    let nonce_vec = std.sys.Random.bytes(VAULT_AEAD_NONCE_BYTES) catch {
+        std.os.Errno { .. } => { fail vault_err("vault_nonce_failed", "retry_operation") }
+    }
+    if (nonce_vec.len() != VAULT_AEAD_NONCE_BYTES) {
+        fail vault_err("vault_nonce_size", "retry_operation")
+    }
+    bytes_from_vec(nonce_vec)
+}
+
+/// Encrypt a secret with AES-256-GCM. Nonce is generated via CSPRNG per call.
+/// AAD binds to scope_id + secret_name to prevent cross-scope decryption.
+pub fn encrypt_secret_envelope(
+    key: [u8; 32],
+    key_version: u32,
+    scope_id: str,
+    secret_name: str,
+    plaintext: str,
+) -> VaultSecretEnvelope
+    needs { std.sys.Random, VaultAeadNative }
+    fails { cosmos.contracts.AppError }
+{
+    if (!is_valid_secret_name(secret_name)) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_secret_name", "use_upper_snake_case")
+    }
+    if (scope_id.trim().is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_scope_id", "provide_scope_id")
+    }
+    let pt_bytes = std.bytes.of_str(plaintext)
+    let pt_len = pt_bytes.len()
+    if (pt_len > VAULT_AEAD_MAX_SECRET_BYTES) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "secret_too_large", "reduce_secret_size")
+    }
+    let nonce_b = random_nonce_bytes()?
+    let aad = make_aad(scope_id, secret_name)
+    let key_b = bytes_from_fixed32(key)
+    let ct_buf = [0u8; 4096]
+    let tag = [0u8; 16]
+    let rc = VaultAeadNative.aes256_gcm_encrypt(
+        key_b.view_of(),
+        nonce_b.view_of(),
+        aad.view_of(),
+        pt_bytes.view_of(),
+        mut ct_buf,
+        mut tag,
+    )
+    if (rc != 0i32) {
+        fail vault_err("vault_encrypt_failed", "retry_operation")
+    }
+    let ct_vec: Vec<u8> = []
+    for i in 0..pt_len { ct_vec.push(ct_buf[i]) }
+    let nonce_vec: Vec<u8> = []
+    for i in 0..VAULT_AEAD_NONCE_BYTES { nonce_vec.push(nonce_b.byte(i)) }
+    VaultSecretEnvelope {
+        key_version,
+        nonce: nonce_vec,
+        ciphertext: ct_vec,
+        tag: vec_from_fixed16(tag),
+    }
+}
+
+/// Decrypt a secret envelope. Fails closed on tag mismatch, wrong key, or wrong scope/name (AAD).
+pub fn decrypt_secret_envelope(
+    key: [u8; 32],
+    scope_id: str,
+    secret_name: str,
+    envelope: VaultSecretEnvelope,
+) -> str
+    needs { VaultAeadNative }
+    fails { cosmos.contracts.AppError }
+{
+    if (envelope.nonce.len() != VAULT_AEAD_NONCE_BYTES) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_nonce", "reject_envelope")
+    }
+    if (envelope.tag.len() != VAULT_AEAD_TAG_BYTES) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "invalid_tag", "reject_envelope")
+    }
+    let ct_len = envelope.ciphertext.len()
+    if (ct_len > VAULT_AEAD_MAX_SECRET_BYTES) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "ciphertext_too_large", "reject_envelope")
+    }
+    let key_b = bytes_from_fixed32(key)
+    let nonce_b = bytes_from_vec(envelope.nonce)
+    let tag_b = bytes_from_vec(envelope.tag)
+    let aad = make_aad(scope_id, secret_name)
+    let ct_b = bytes_from_vec(envelope.ciphertext)
+    let pt_buf = [0u8; 4096]
+    let rc = VaultAeadNative.aes256_gcm_decrypt(
+        key_b.view_of(),
+        nonce_b.view_of(),
+        aad.view_of(),
+        ct_b.view_of(),
+        tag_b.view_of(),
+        mut pt_buf,
+    )
+    if (rc != 0i32) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "vault_decrypt_failed", "deny_access")
+    }
+    let out = std.bytes.Bytes.with_capacity(ct_len)
+    for i in 0..ct_len { out.push_byte(pt_buf[i]) }
+    std.text.from_utf8_lossy(out.view_of())
+}

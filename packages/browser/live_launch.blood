@@ -1,0 +1,116 @@
+namespace cosmos.browser
+
+/// Planned live launch (no process spawned).
+@derive(Eq, Show)
+pub struct LiveLaunchPlan {
+    pub binary: str
+    pub partition_dir: str
+    pub args: Vec<str>
+    pub clean_env: Vec<(str, str)>
+}
+
+pub fn is_forbidden_launch_env_key(key: str) -> bool {
+    let k = std.text.ascii_upper_str(key.trim())
+    if (k.is_empty()) { return false }
+    k == "COSMOS_AUTH_SECRET"
+        || k == "COSMOS_DB_URL"
+        || k == "COSMOS_DB_PASSWORD"
+        || k == "GH_TOKEN"
+        || k == "GITHUB_TOKEN"
+        || k == "OPENAI_API_KEY"
+        || k == "ANTHROPIC_API_KEY"
+        || k.contains("SECRET")
+        || k.contains("TOKEN")
+        || k.contains("PASSWORD")
+        || k.ends_with("_KEY")
+}
+
+pub fn clean_env_has_forbidden_keys(env: Vec<(str, str)>) -> bool {
+    for (k, _v) in env {
+        if (is_forbidden_launch_env_key(k.clone())) { return true }
+    }
+    false
+}
+
+fn args_has(args: Vec<str>, needle: str) -> bool {
+    for a in args {
+        if (a == needle) { return true }
+    }
+    false
+}
+
+/// Strict launch guard: loopback-only debug port, headless, no GPU, no secret env.
+pub fn validate_live_launch_plan(plan: LiveLaunchPlan) -> bool fails { cosmos.contracts.BrowserError } {
+    if (!args_has(plan.args.clone(), "--remote-debugging-port=0")) {
+        fail cosmos.contracts.BrowserError.UnsupportedCapability {
+            capability: "remote_debugging_port",
+            remediation_action: "use_remote_debugging_port_0",
+        }
+    }
+    if (!args_has(plan.args.clone(), "--headless=new")) {
+        fail cosmos.contracts.BrowserError.UnsupportedCapability {
+            capability: "headless",
+            remediation_action: "use_headless_new",
+        }
+    }
+    if (!args_has(plan.args.clone(), "--disable-gpu")) {
+        fail cosmos.contracts.BrowserError.UnsupportedCapability {
+            capability: "disable_gpu",
+            remediation_action: "use_disable_gpu",
+        }
+    }
+    if (clean_env_has_forbidden_keys(plan.clean_env.clone())) {
+        fail cosmos.contracts.BrowserError.UnsupportedCapability {
+            capability: "secret_env_forwarding",
+            remediation_action: "remove_secret_env",
+        }
+    }
+    true
+}
+
+/// Build a per-(user,scope,partition) launch plan with strict flags and clean env.
+pub fn plan_live_launch(
+    state_root: str,
+    owner_user_id: str,
+    scope_id: str,
+    partition_name: str,
+    binary_path: str,
+) -> LiveLaunchPlan fails { cosmos.contracts.BrowserError } {
+    let partition_dir = build_partition_dir(PartitionSpec {
+        state_root: state_root.clone(),
+        owner_user_id: owner_user_id.clone(),
+        scope_id: scope_id.clone(),
+        partition_name: partition_name.clone(),
+    })?
+    let plan = build_chromium_launch_plan(binary_path, partition_dir.clone(), LaunchFlags {
+        headless: true,
+        disable_gpu: true,
+    })
+    LiveLaunchPlan {
+        binary: plan.binary_path,
+        partition_dir: plan.partition_dir,
+        args: plan.args,
+        clean_env: plan.clean_env,
+    }
+}
+
+/// Ensure the partition directory exists on disk.
+pub fn ensure_partition_dir(
+    partition_dir: str,
+) -> str needs { std.sys.Fs } fails { cosmos.contracts.BrowserError } {
+    let dir = partition_dir.trim()
+    if (dir.is_empty() || !dir.starts_with("/")) {
+        fail cosmos.contracts.BrowserError.AdmissionLimitExceeded {
+            limit_name: "invalid_partition_dir",
+            cap_bytes: 0,
+        }
+    }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, path } => {
+            fail cosmos.contracts.BrowserError.TransportClosed {
+                detail: "partition_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}",
+            }
+        }
+    }
+    dir.clone()
+}

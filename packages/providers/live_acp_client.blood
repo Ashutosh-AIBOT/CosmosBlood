@@ -1,0 +1,166 @@
+namespace cosmos.providers
+
+/// Bridge capabilities parsed from an ACP initialize response.
+@derive(Eq, Show, std.Json)
+pub struct BridgeCapabilities {
+    pub server_name: str
+    pub server_version: str
+    pub protocol_version: str
+    pub capabilities: str
+}
+
+/// Result of launching and handshaking with the MCP bridge.
+@derive(Eq, Show)
+pub struct BridgeHandshakeResult {
+    pub ok: bool
+    pub capabilities: Option<BridgeCapabilities>
+    pub error: Option<str>
+}
+
+/// Build a safe `std.sys.Command` for `cosmos-mcp-bridge` using a resolved
+/// absolute binary path. Rejects CWD-relative paths and `..` traversal.
+pub fn build_bridge_command(
+    resolved_path: str,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+) -> std.sys.Command fails { cosmos.contracts.AppError } {
+    let prog = resolved_path.trim()
+    if (prog.is_empty()) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "bridge_path_empty", "provide_bridge_binary")
+    }
+    // Reject CWD-relative and traversal
+    if (prog.starts_with("./") || prog.starts_with(".\\") || prog == "cosmos-mcp-bridge") {
+        fail cosmos.contracts.AppError.new(.Forbidden, "bridge_cwd_rejected", "use_absolute_bridge_path")
+    }
+    if (prog.contains("..")) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "bridge_path_traversal", "use_absolute_bridge_path")
+    }
+    if (!prog.starts_with("/")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "bridge_not_absolute", "use_absolute_bridge_path")
+    }
+    if (prog.contains("\0")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "bridge_nul_in_path", "remove_nul")
+    }
+    // Scrub secrets from child env
+    let safe_env = filter_child_env(env_entries)
+    let env_strs: Vec<str> = []
+    let i: u64 = 0u64
+    while (i < safe_env.len()) {
+        let (k, v) = safe_env[i]
+        env_strs.push("${k}=${v}")
+        i = i + 1u64
+    }
+    let base = std.sys.command(prog)
+    std.sys.Command {
+        program: prog,
+        args: [],
+        cwd: base.cwd.clone(),
+        env: .Some(env_strs),
+        stdout: base.stdout,
+        stderr: base.stderr,
+        timeout_ns,
+        raw_win_args: .None,
+    }
+}
+
+/// Send an NDJSON `initialize` handshake to the bridge and parse the response.
+/// Timeout-bounded; env already scrubbed by caller.
+pub fn run_bridge_initialize(
+    cmd: std.sys.Command,
+) -> BridgeHandshakeResult needs { std.sys.Process } {
+    let result = try {
+        std.sys.Process.run(cmd)?
+    } catch {
+        std.sys.IoError { kind } => {
+            if (kind == .TimedOut) {
+                return BridgeHandshakeResult { ok: false, capabilities: .None, error: .Some("bridge_timeout") }
+            }
+            return BridgeHandshakeResult { ok: false, capabilities: .None, error: .Some(std.sys.IoKind.message(kind)) }
+        },
+        std.sys.Nonzero { output } => {
+            return BridgeHandshakeResult { ok: false, capabilities: .None, error: .Some("bridge_nonzero_exit") }
+        },
+    }
+    let stdout_text = std.text.from_utf8_lossy(result.stdout)
+    let caps = parse_initialize_response(stdout_text)
+    match caps {
+        .Some(c) => BridgeHandshakeResult { ok: true, capabilities: .Some(c), error: .None },
+        .None => BridgeHandshakeResult { ok: false, capabilities: .None, error: .Some("bridge_invalid_response") },
+    }
+}
+
+/// Parse the NDJSON initialize response from bridge stdout.
+pub fn parse_initialize_response(text: str) -> Option<BridgeCapabilities> {
+    let lines = text.lines()
+    let i: u64 = 0u64
+    while (i < lines.len()) {
+        let line = lines[i].trim()
+        if (line.is_empty() || line.starts_with(":")) {
+            i = i + 1u64
+            continue
+        }
+        if (line.starts_with("data:")) {
+            let json = line[5u64..line.len()].trim()
+            return parse_initialize_json(json)
+        }
+        // Try parsing the whole line as JSON
+        return parse_initialize_json(line)
+    }
+    .None
+}
+
+fn first_some_field(json: str, keys: Vec<str>, default: str) -> str {
+    let i: u64 = 0u64
+    while (i < keys.len()) {
+        let v = extract_json_string_field(json, keys[i])
+        match v {
+            .Some(s) => return s,
+            .None => {},
+        }
+        i = i + 1u64
+    }
+    default.clone()
+}
+
+fn parse_initialize_json(json: str) -> Option<BridgeCapabilities> {
+    let server_name = first_some_field(json, ["serverName", "server_name"], "unknown")
+    let server_version = first_some_field(json, ["serverVersion", "server_version"], "0.1.0")
+    let protocol_version = first_some_field(json, ["protocolVersion", "protocol_version"], "2024-11-05")
+    let capabilities = match extract_json_string_field(json, "capabilities") {
+        .Some(c) => c,
+        .None => "{}",
+    }
+    .Some(BridgeCapabilities {
+        server_name: server_name,
+        server_version: server_version,
+        protocol_version: protocol_version,
+        capabilities: capabilities,
+    })
+}
+
+/// Resolve and validate the bridge binary, returning a safe command or error.
+pub fn resolve_and_build_bridge(
+    env_override: Option<str>,
+    exe_sibling: Option<str>,
+    path_lookup: Option<str>,
+    env_entries: Vec<(str, str)>,
+    timeout_ns: u64,
+) -> Result<std.sys.Command, str> {
+    let resolution = resolve_bridge_locator(env_override, exe_sibling, path_lookup)
+    match resolution.source {
+        .RejectedCwd => return .Err("bridge_cwd_rejected".clone()),
+        .Missing => return .Err("bridge_missing".clone()),
+        _ => {}
+    }
+    match resolution.path {
+        .Some(p) => {
+            let cmd = try {
+                build_bridge_command(p, env_entries, timeout_ns)?
+            } catch {
+                cosmos.contracts.AppError { .. } => { return .Err("bridge_build_failed".clone()) }
+            }
+            .Ok(cmd)
+        },
+        .None => .Err("bridge_path_none".clone()),
+    }
+}

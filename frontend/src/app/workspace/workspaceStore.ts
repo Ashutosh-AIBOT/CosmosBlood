@@ -49,3 +49,18 @@ export function togglePalette(state: WorkspaceState, open?: boolean): WorkspaceS
 export function activeCard(state: WorkspaceState): CardState {
   return state.cards.find((c) => c.id === state.activeCardId) ?? state.cards[0];
 }
+
+export function addCard(state: WorkspaceState, card: CardState): WorkspaceState {
+  return {
+    ...state,
+    cards: [...state.cards, card],
+    activeCardId: card.id,
+  };
+}
+
+export function deleteCard(state: WorkspaceState, cardId: string): WorkspaceState {
+  const next = state.cards.filter((c) => c.id !== cardId);
+  if (next.length === 0) return { ...state, cards: [], activeCardId: '' };
+  const active = state.activeCardId === cardId ? next[0].id : state.activeCardId;
+  return { ...state, cards: next, activeCardId: active };
+}

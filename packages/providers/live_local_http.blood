@@ -1,0 +1,169 @@
+namespace cosmos.providers
+
+/// Strict validation result for a local model endpoint URL.
+@derive(Eq, Show)
+pub struct LocalUrlCheck {
+    pub ok: bool
+    pub reason: str
+}
+
+/// Validate a local model endpoint URL with strict SSRF and framing checks.
+/// Only plain `http://` to loopback hosts (127.0.0.1, localhost, [::1]) with a
+/// numeric port is allowed. Rejects spoofed host prefixes, credentials, and
+/// non-http schemes.
+pub fn validate_local_model_url(url: str) -> LocalUrlCheck {
+    let u = url.trim()
+    if (u.is_empty()) {
+        return LocalUrlCheck { ok: false, reason: "empty_url" }
+    }
+    let lower = u.lower()
+    if (!lower.starts_with("http://")) {
+        return LocalUrlCheck { ok: false, reason: "non_http_scheme" }
+    }
+    if (lower.contains("https://") || lower.contains("ws://") || lower.contains("wss://")) {
+        return LocalUrlCheck { ok: false, reason: "unsafe_scheme_in_url" }
+    }
+    let after_scheme = u[7u64..u.len()]
+    if (after_scheme.contains("@")) {
+        return LocalUrlCheck { ok: false, reason: "credentials_in_url" }
+    }
+    let slash_idx = try { after_scheme.find("/")? } catch { std.NotFound {} => after_scheme.len() }
+    let authority = after_scheme[0u64..slash_idx]
+    if (authority.is_empty()) {
+        return LocalUrlCheck { ok: false, reason: "empty_host" }
+    }
+    let is_loopback_host = (
+        authority == "127.0.0.1"
+        || authority == "localhost"
+        || authority == "[::1]"
+        || authority.starts_with("127.0.0.1:")
+        || authority.starts_with("localhost:")
+        || authority.starts_with("[::1]:")
+    )
+    if (!is_loopback_host) {
+        return LocalUrlCheck { ok: false, reason: "non_loopback_host" }
+    }
+    let host_port = if (authority.contains(":")) {
+        let colon = try { authority.rfind(":")? } catch { std.NotFound {} => 0u64 }
+        authority[(colon + 1u64)..authority.len()]
+    } else {
+        ""
+    }
+    if (!host_port.is_empty()) {
+        let i: u64 = 0u64
+        while (i < host_port.len()) {
+            let b = host_port.byte(i)
+            if (b < 48u8 || b > 57u8) {
+                return LocalUrlCheck { ok: false, reason: "non_numeric_port" }
+            }
+            i = i + 1u64
+        }
+    }
+    let path_part = after_scheme[slash_idx..after_scheme.len()]
+    if (path_part.contains("..")) {
+        return LocalUrlCheck { ok: false, reason: "path_traversal" }
+    }
+    LocalUrlCheck { ok: true, reason: "ok" }
+}
+
+/// Maximum prompt bytes allowed in a chat completions request.
+pub const MAX_CHAT_PROMPT_BYTES: u64 = 4096u64
+
+/// Build an HTTP/1.1 POST /v1/chat/completions request for a local model.
+/// Returns the raw request string. Prompt is truncated to
+/// MAX_CHAT_PROMPT_BYTES to bound memory usage.
+pub fn build_chat_completions_request(
+    base_url: str,
+    model: str,
+    prompt: str,
+    max_tokens: u64,
+) -> str {
+    let url = base_url.trim()
+    let target = if (url.ends_with("/v1/chat/completions")) {
+        url.clone()
+    } else if (url.ends_with("/")) {
+        "${url}v1/chat/completions"
+    } else {
+        "${url}/v1/chat/completions"
+    }
+    let after_scheme = target[7u64..target.len()]
+    let slash_idx = try { after_scheme.find("/")? } catch { std.NotFound {} => after_scheme.len() }
+    let authority = after_scheme[0u64..slash_idx]
+    let truncated = if (prompt.len() > MAX_CHAT_PROMPT_BYTES) {
+        prompt[0u64..MAX_CHAT_PROMPT_BYTES].clone()
+    } else {
+        prompt.clone()
+    }
+    let escaped = json_escape_str(truncated)
+    let body = "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"${escaped}\"}],\"max_tokens\":${max_tokens},\"stream\":true}"
+    let content_len = body.len()
+    "POST /v1/chat/completions HTTP/1.1\r\nHost: ${authority}\r\nContent-Type: application/json\r\nContent-Length: ${content_len}\r\nConnection: keep-alive\r\n\r\n${body}"
+}
+
+/// JSON-escape a string for safe inclusion in a JSON payload.
+pub fn json_escape_str(s: str) -> str {
+    let out = ""
+    let i: u64 = 0u64
+    while (i < s.len()) {
+        let b = s.byte(i)
+        if (b == 34u8) {
+            out.push("\\\"")
+        } else if (b == 92u8) {
+            out.push("\\\\")
+        } else if (b == 10u8) {
+            out.push("\\n")
+        } else if (b == 13u8) {
+            out.push("\\r")
+        } else if (b == 9u8) {
+            out.push("\\t")
+        } else {
+            out.push(s[i..(i + 1u64)])
+        }
+        i = i + 1u64
+    }
+    out
+}
+
+/// Parse an SSE chunk into ProviderStreamEvent items, carrying over any
+/// incomplete trailing line as `remainder`. Reuses stream_events.blood types.
+pub fn parse_sse_chunk(chunk: str, remainder: str) -> StreamParseResult {
+    let combined = if (remainder.is_empty()) { chunk.clone() } else { "${remainder}${chunk}" }
+    let lines = combined.lines()
+    let events: Vec<ProviderStreamEvent> = []
+    let i: u64 = 0u64
+    while (i < lines.len()) {
+        let line = lines[i]
+        let data_line = if (line.starts_with("data:")) {
+            line[5u64..line.len()].trim()
+        } else {
+            line.trim()
+        }
+        if (!data_line.is_empty()) {
+            let event = parse_one_line(data_line.clone())
+            match event {
+                .Some(ev) => {
+                    let _ = events.push(ev)
+                },
+                .None => {},
+            }
+        }
+        i = i + 1u64
+    }
+    let ends_with_newline = (!combined.is_empty()) && (combined.byte(combined.len() - 1u64) == 10u8 || combined.byte(combined.len() - 1u64) == 13u8)
+    let final_rem = if (ends_with_newline || combined.is_empty()) {
+        ""
+    } else {
+        let last_nl = try { combined.rfind("\n")? } catch { std.NotFound {} => 0u64 }
+        if (last_nl == 0u64) { combined.clone() } else { combined[(last_nl + 1u64)..combined.len()].clone() }
+    }
+    StreamParseResult { events: events, remainder: final_rem }
+}
+
+/// Check if a ProviderStreamEvent is a terminal event.
+pub fn is_terminal_stream_event(ev: ProviderStreamEvent) -> bool {
+    match ev {
+        ProviderStreamEvent.Done => true
+        ProviderStreamEvent.ErrorLine { .. } => true
+        _ => false,
+    }
+}

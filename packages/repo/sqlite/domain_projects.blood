@@ -1,0 +1,176 @@
+namespace cosmos.repo.sqlite
+
+@derive(Eq, Show, std.Json)
+pub struct ProjectRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub title: str
+    pub revision: u64
+    pub updated_at_ms: u64
+}
+
+@derive(Eq, Show, std.Json)
+pub struct CardRecord {
+    pub id: str
+    pub tenant_id: str
+    pub scope_id: str
+    pub project_id: str
+    pub title: str
+    pub mode: str
+    pub split_enabled: bool
+    pub split_ratio: u64
+    pub revision: u64
+    pub updated_at_ms: u64
+}
+
+pub fn upsert_project_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str,
+    id: str,
+    title: str,
+    expected_rev: u64,
+    now_ms: u64
+) -> () needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let id_b = std.bytes.of_str(id)
+    let title_b = std.bytes.of_str(title)
+    let rc = SqliteDomainNative.domain_upsert_project(
+        db.handle,
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        id_b.view_of(),
+        title_b.view_of(),
+        expected_rev.to_i64(),
+        now_ms.to_i64()
+    )
+    if (rc == 1) {
+        let actual = SqliteDomainNative.domain_project_current_rev(
+            db.handle,
+            tenant_b.view_of(),
+            scope_b.view_of(),
+            id_b.view_of()
+        )
+        fail cosmos.repo.RepoError.Conflict { expected_rev, actual_rev: actual.to_u64() }
+    }
+    if (rc != 0) {
+        fail cosmos.repo.RepoError.Driver { detail: "upsert project failed (rc=${rc})" }
+    }
+}
+
+pub fn list_projects_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str
+) -> Vec<ProjectRecord> needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let buf = [0u8; 65536]
+    let written = SqliteDomainNative.domain_list_projects(
+        db.handle,
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        mut buf
+    )
+    if (written < 0i64) {
+        fail cosmos.repo.RepoError.Driver { detail: "list projects failed" }
+    }
+    let n = written.to_u64()
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(buf[i]) }
+    let json = std.text.from_utf8_lossy(out.view_of())
+    if (json.trim().is_empty() || json == "[]") {
+        return []
+    }
+    let parsed: Vec<ProjectRecord> = try {
+        cosmos.contracts.decode_bounded_json(std.bytes.of_str(json), cosmos.contracts.DEFAULT_MAX_JSON_BYTES)?
+    } catch {
+        cosmos.contracts.AppError { .. } => fail cosmos.repo.RepoError.Driver { detail: "json decode failed" }
+    }
+    parsed
+}
+
+pub fn upsert_card_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str,
+    project_id: str,
+    id: str,
+    title: str,
+    mode: str,
+    split_enabled: bool,
+    split_ratio: u64,
+    expected_rev: u64,
+    now_ms: u64
+) -> () needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    let m = mode.trim()
+    if (m != "normal" && m != "code" && m != "system" && m != "incognito") {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "invalid card mode: ${m}" }
+    }
+    if (split_ratio < 20u64 || split_ratio > 80u64) {
+        fail cosmos.repo.RepoError.ConstraintViolation { detail: "split ratio must be 20..80" }
+    }
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let project_b = std.bytes.of_str(project_id)
+    let id_b = std.bytes.of_str(id)
+    let title_b = std.bytes.of_str(title)
+    let mode_b = std.bytes.of_str(m)
+    let se = if (split_enabled) { 1i32 } else { 0i32 }
+    let sr = split_ratio.to_i64()
+    let rc = SqliteDomainNative.domain_upsert_card(
+        db.handle,
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        project_b.view_of(),
+        id_b.view_of(),
+        title_b.view_of(),
+        mode_b.view_of(),
+        se,
+        sr,
+        now_ms.to_i64()
+    )
+    if (rc == 1) {
+        let actual = SqliteDomainNative.domain_card_current_rev(
+            db.handle,
+            tenant_b.view_of(),
+            scope_b.view_of(),
+            project_b.view_of(),
+            id_b.view_of()
+        )
+        fail cosmos.repo.RepoError.Conflict { expected_rev, actual_rev: actual.to_u64() }
+    }
+    if (rc != 0) {
+        fail cosmos.repo.RepoError.Driver { detail: "upsert card failed (rc=${rc})" }
+    }
+}
+
+pub fn delete_project_scoped(
+    db: LiveSqliteDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant: str,
+    scope_id: str,
+    id: str
+) -> () needs { SqliteDomainNative } fails { cosmos.repo.RepoError } {
+    scoped_tenant_key(auth, target_tenant)?;
+    let tenant_b = std.bytes.of_str(target_tenant)
+    let scope_b = std.bytes.of_str(scope_id)
+    let id_b = std.bytes.of_str(id)
+    let rc = SqliteDomainNative.domain_delete_project(
+        db.handle,
+        tenant_b.view_of(),
+        scope_b.view_of(),
+        id_b.view_of()
+    )
+    if (rc != 0) {
+        fail cosmos.repo.RepoError.Driver { detail: "delete project failed (rc=${rc})" }
+    }
+}

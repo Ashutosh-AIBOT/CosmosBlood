@@ -26,10 +26,10 @@ test "auto routing picks lowest-priority ready account and pinned respects id" {
         ProviderAccount { id: "a2", cli: .Opencode, label: "OC 1", health: .Ready, accent: .Moss, priority: 20, model_id: .None, last_worked_at_ms: .None, home_path: .None },
         ProviderAccount { id: "a3", cli: .Claude, label: "Claude 1", health: .Ready, accent: .Clay, priority: 10, model_id: .None, last_worked_at_ms: .None, home_path: .None },
     ]
-    let .Some(auto_pick) = select_account(accounts.clone(), .Auto, .None) else { assert false }
+    let .Some(auto_pick) = select_account(accounts, .Auto, .None) else { assert false }
     assert auto_pick.id == "a3"
 
-    let .Some(pinned_ok) = select_account(accounts.clone(), .Pinned, .Some("a2")) else { assert false }
+    let .Some(pinned_ok) = select_account(accounts, .Pinned, .Some("a2")) else { assert false }
     assert pinned_ok.id == "a2"
 
     assert select_account(accounts, .Pinned, .Some("a1")) is .None
@@ -128,7 +128,7 @@ test "auto failover orders by priority then last_worked_at then id" {
         mk_account("c", .Claude, .Ready, 5, .Some(1)),
         mk_account("d", .Claude, .Paused, 1, .Some(999)),
     ]
-    let ordered = failover_order(accounts.clone(), .Auto, .None)
+    let ordered = failover_order(accounts, .Auto, .None)
     assert ordered.len() == 3
     assert ordered[0].id == "c"
     assert ordered[1].id == "a"
@@ -143,10 +143,10 @@ test "pinned mode has no failover to other accounts" {
         mk_account("a", .Kilo, .Ready, 1, .Some(10)),
         mk_account("b", .Kilo, .Ready, 2, .Some(20)),
     ]
-    let ordered = failover_order(accounts.clone(), .Pinned, .Some("b"))
+    let ordered = failover_order(accounts, .Pinned, .Some("b"))
     assert ordered.len() == 1
     assert ordered[0].id == "b"
-    assert next_failover_account(accounts.clone(), .Pinned, .Some("b"), "b") is .None
+    assert next_failover_account(accounts, .Pinned, .Some("b"), "b") is .None
     let empty = failover_order(accounts, .Pinned, .Some("missing"))
     assert empty.len() == 0
 }

@@ -1,0 +1,92 @@
+namespace cosmos.server
+
+/// Read `COSMOS_REQUIRE_AUTH` (default: `true`).
+/// When set to `false` or `0`, authentication is bypassed with full local Owner access.
+pub fn is_auth_required() -> bool needs { std.sys.Env } {
+    let raw = (std.sys.Env.var("COSMOS_REQUIRE_AUTH") ?? "true").trim().lower()
+    raw != "false" && raw != "0"
+}
+
+pub fn local_owner_lookup() -> SessionLookup {
+    let user = cosmos.repo.sqlite.LiveUserRow {
+        id: "local-owner".clone(),
+        tenant_id: "tenant-local".clone(),
+        email: "local@cosmos.local".clone(),
+        display_name: "Local Owner".clone(),
+        role: "Owner".clone(),
+        password_hash: "".clone(),
+        created_at_ms: 0i64,
+    }
+    let session = cosmos.repo.sqlite.LiveSessionRow {
+        id: "local-session".clone(),
+        tenant_id: "tenant-local".clone(),
+        user_id: "local-owner".clone(),
+        token_hash: "".clone(),
+        expires_at_ms: 4102444800000i64,
+        revoked_at_ms: .None,
+        world_epoch: 0i64,
+    }
+    SessionLookup { raw_token: "local-noauth".clone(), session, user }
+}
+
+pub fn lookup_session_active(db: cosmos.repo.sqlite.LiveSqliteDb, req: HttpRequest) -> Option<SessionLookup>
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    match lookup_session(db, req) {
+        .Some(s) => .Some(s),
+        .None => if (!is_auth_required()) { .Some(local_owner_lookup()) } else { .None },
+    }
+}
+
+pub struct ResolvedSession {
+    pub lookup: SessionLookup
+    pub auth: cosmos.repo.AuthContext
+    pub scope: cosmos.identity.AccessScope
+}
+
+pub fn resolve_session_scope(
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    req: HttpRequest,
+) -> Option<ResolvedSession>
+    needs { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, std.sys.Env }
+{
+    let lookup = match lookup_session_active(db, req) {
+        .Some(s) => s,
+        .None => return .None,
+    }
+    let scope_key = "session_scope:${lookup.session.id}"
+    let t_b = std.bytes.of_str(lookup.user.tenant_id.clone())
+    let k_b = std.bytes.of_str(scope_key)
+    let buf = [0u8; 4096]
+    let got = cosmos.repo.sqlite.SqliteNative.kv_get(db.handle, t_b.view_of(), k_b.view_of(), mut buf)
+    let raw_scope = if (got > 0i64) {
+        let n = got.to_u64()
+        let out = std.bytes.Bytes.with_capacity(n)
+        for i in 0..n { out.push_byte(buf[i]) }
+        std.text.from_utf8_lossy(out.view_of())
+    } else {
+        "".clone()
+    }
+    let scope = if (raw_scope.is_empty()) {
+        cosmos.identity.default_access_scope(.Some(lookup.user.id.clone()))
+    } else {
+        std.json.decode<cosmos.identity.AccessScope>(raw_scope) catch {
+            _ => cosmos.identity.default_access_scope(.Some(lookup.user.id.clone()))
+        }
+    }
+    let auth = auth_ctx_from_row(lookup.user.clone(), lookup.session.id.clone())
+    match scope {
+        .Absolute => {
+            auth.active_level = "Absolute".clone()
+            auth.active_scope_id = "absolute".clone()
+        }
+        .Level { level, scope_id, .. } => {
+            auth.active_level = cosmos.identity.level_code(level).clone()
+            auth.active_scope_id = match scope_id {
+                .Some(id) => id.clone(),
+                .None => auth.user_id.clone(),
+            }
+        }
+    }
+    .Some(ResolvedSession { lookup, auth, scope })
+}

@@ -18,7 +18,7 @@ pub fn handle_settings_get(
     }
     match (got) {
         .Some(row) => HttpReply { status: 200u16, content_type: "application/json", body: setting_json(row, section), set_cookie: .None },
-        .None => HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "setting_not_found"), set_cookie: .None },
+        .None => HttpReply { status: 200u16, content_type: "application/json", body: "{\\\"section\\\":\\\"${json_escape(section)}\\\",\\\"revision\\\":0,\\\"payload\\\":{},\\\"saved\\\":false}", set_cookie: .None },
     }
 }
 

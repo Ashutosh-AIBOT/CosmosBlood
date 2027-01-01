@@ -1,0 +1,151 @@
+@layer components {
+  :where(.cosmos-profile-mode) {
+    display: flex; flex-direction: column; height: calc(100vh - 48px);
+    background: var(--page); color: var(--text); overflow: hidden;
+  }
+  :where(.cosmos-profile-subnav) {
+    height: 44px; display: flex; align-items: center; gap: 8px;
+    padding: 0 16px; border-bottom: 1px solid var(--line);
+    background: var(--surface); color: var(--text); overflow-x: auto;
+  }
+  :where(.cosmos-profile-tab) {
+    padding: 6px 12px; border: 0; border-radius: var(--r-md, 8px);
+    background: transparent; color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 13px); cursor: pointer;
+    white-space: nowrap;
+  }
+  :where(.cosmos-profile-tab:hover) {
+    background: var(--hover); color: var(--text);
+  }
+  :where(.cosmos-profile-search) { margin-left: auto; width: 200px; }
+  :where(.cosmos-profile-search input) {
+    width: 100%; padding: 6px 10px; border-radius: var(--r-md, 8px);
+    border: 1px solid var(--line); background: var(--page);
+    color: var(--text); font-size: calc(var(--ui-scale, 1) * 13px);
+    outline: none;
+  }
+  :where(.cosmos-profile-body) {
+    flex: 1; display: flex; min-height: 0; overflow: hidden;
+  }
+  :where(.cosmos-profile-sidebar) {
+    width: 232px; border-right: 1px solid var(--line);
+    background: var(--surface); color: var(--text);
+    padding: 16px; overflow-y: auto; flex-shrink: 0;
+  }
+  :where(.cosmos-profile-avatar) {
+    width: 40px; height: 40px; border-radius: var(--r-pill, 9999px);
+    background: var(--primary); color: var(--page);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 600; font-size: 18px; margin-bottom: 8px;
+  }
+  :where(.cosmos-profile-name) {
+    font-size: calc(var(--ui-scale, 1) * 18px); font-weight: 600;
+    margin-bottom: 2px;
+  }
+  :where(.cosmos-profile-handle) {
+    font-size: calc(var(--ui-scale, 1) * 12px); color: var(--muted);
+    margin-bottom: 16px;
+  }
+  :where(.cosmos-profile-links) {
+    display: flex; flex-direction: column; gap: 6px; margin-bottom: 16px;
+  }
+  :where(.cosmos-profile-link) {
+    width: 100%; padding: 8px 12px; border: 0;
+    border-radius: var(--r-md, 8px); background: transparent;
+    color: var(--text); font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer; text-align: left;
+  }
+  :where(.cosmos-profile-link:hover) { background: var(--hover); }
+  :where(.cosmos-profile-btn) {
+    width: 100%; padding: 8px 12px; border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px); background: var(--page);
+    color: var(--text); font-size: calc(var(--ui-scale, 1) * 13px);
+    cursor: pointer;
+  }
+  :where(.cosmos-profile-main) {
+    flex: 1; padding: 24px; overflow-y: auto; min-width: 0;
+  }
+  :where(.cosmos-profile-hero) {
+    display: flex; gap: 20px; padding: 24px;
+    border-radius: var(--r-lg, 12px); border: 1px solid var(--line);
+    background: var(--surface); margin-bottom: 20px;
+  }
+  :where(.cosmos-profile-avatar-large) {
+    width: 64px; height: 64px; border-radius: var(--r-pill, 9999px);
+    background: var(--primary); color: var(--page);
+    display: flex; align-items: center; justify-content: center;
+    font-weight: 700; font-size: 24px; flex-shrink: 0;
+  }
+  :where(.cosmos-profile-hero-content h1) {
+    margin: 0 0 4px; font-size: calc(var(--ui-scale, 1) * 24px);
+    font-weight: 600;
+  }
+  :where(.cosmos-profile-headline) {
+    margin: 0 0 8px; color: var(--muted);
+    font-size: calc(var(--ui-scale, 1) * 14px);
+  }
+  :where(.cosmos-profile-badge) {
+    display: inline-block; padding: 2px 8px; border: 1px solid var(--line);
+    border-radius: var(--r-pill, 9999px);
+    font-size: calc(var(--ui-scale, 1) * 11px); color: var(--muted);
+    margin-bottom: 12px;
+  }
+  :where(.cosmos-profile-stats) {
+    display: flex; gap: 20px; margin-top: 16px;
+  }
+  :where(.cosmos-profile-stat) { text-align: center; }
+  :where(.cosmos-profile-stat-value) {
+    display: block; font-size: calc(var(--ui-scale, 1) * 18px);
+    font-weight: 600;
+  }
+  :where(.cosmos-profile-stat-label) {
+    font-size: calc(var(--ui-scale, 1) * 11px); color: var(--muted);
+    text-transform: uppercase;
+  }
+  :where(.cosmos-profile-life-goal) {
+    margin-top: 16px; font-size: calc(var(--ui-scale, 1) * 14px);
+    color: var(--text); line-height: var(--lh-body);
+  }
+  :where(.cosmos-profile-directory) { margin-bottom: 20px; }
+  :where(.cosmos-profile-directory h2) {
+    margin: 0 0 12px; font-size: calc(var(--ui-scale, 1) * 16px);
+    font-weight: 600;
+  }
+  :where(.cosmos-profile-grid) {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+    gap: 12px;
+  }
+  :where(.cosmos-profile-dir-card) {
+    padding: 12px; border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px); background: var(--page);
+  }
+  :where(.cosmos-profile-dir-card h3) {
+    margin: 0 0 4px; font-size: calc(var(--ui-scale, 1) * 14px);
+  }
+  :where(.cosmos-profile-empty) {
+    color: var(--muted); font-size: calc(var(--ui-scale, 1) * 13px);
+  }
+  :where(.cosmos-profile-alerts) { margin-bottom: 20px; }
+  :where(.cosmos-profile-alerts h2) {
+    margin: 0 0 12px; font-size: calc(var(--ui-scale, 1) * 16px);
+    font-weight: 600;
+  }
+  :where(.cosmos-profile-alert) {
+    padding: 12px; border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px); background: var(--page);
+  }
+  :where(.cosmos-profile-alert strong) {
+    display: block; margin-bottom: 4px;
+    font-size: calc(var(--ui-scale, 1) * 13px);
+  }
+  :where(.cosmos-profile-alert-actions) {
+    display: flex; gap: 8px; margin-top: 8px;
+  }
+  :where(.cosmos-profile-btn-small) {
+    padding: 4px 10px; border: 1px solid var(--line);
+    border-radius: var(--r-md, 8px); background: var(--page);
+    color: var(--text); font-size: calc(var(--ui-scale, 1) * 12px);
+    cursor: pointer;
+  }
+  :where(.cosmos-profile-btn-small:hover) { background: var(--hover); }
+}

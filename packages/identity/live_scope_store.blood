@@ -95,7 +95,8 @@ pub fn save_scope_node(state_root: str, scope_id: str, node: ScopeEntity) -> () 
     if (text.len() > MAX_SCOPE_BYTES) {
         fail cosmos.contracts.AppError.new(.ResourceLimitExceeded, "scope_cap_exceeded", "shrink_scope_node")
     }
-    scope_write_atomic(path, text)?
+    scope_write_atomic(path, text)?;
+    scope_index_add(state_root, node.tenant_id.clone(), scope_id)?;
 }
 
 /// Load a scope node by scope_id. Refuses cross-tenant reads (Forbidden).
@@ -112,4 +113,27 @@ pub fn load_scope_node(state_root: str, tenant_id: str, scope_id: str) -> ScopeE
         fail cosmos.contracts.AppError.new(.Forbidden, "scope_tenant_forbidden", "switch_to_authorized_scope")
     }
     node
+}
+
+/// Delete a scope node by scope_id. Removes from index and deletes the directory tree.
+pub fn delete_scope_node(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let node = load_scope_node(state_root, tenant_id, scope_id.clone())?
+    let dir = scope_dir(state_root, scope_id)?
+    let st = std.sys.Fs.lstat(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "scope_dir_stat_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    if (st.kind != .Dir) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "scope_dir_not_dir", "use_valid_scope_dir")
+    }
+    let file = scope_path(state_root, scope_id.clone())?
+    let file_exists = std.sys.Fs.exists(file) catch { std.sys.IoError { .. } => false }
+    if (file_exists) {
+        std.sys.Fs.remove(file) catch {
+            std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "scope_file_remove_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+        }
+    }
+    std.sys.Fs.remove(dir) catch {
+        std.sys.IoError { kind, path } => { fail cosmos.contracts.AppError.new(.InternalError, "scope_dir_remove_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions") }
+    }
+    scope_index_remove(state_root, tenant_id, scope_id)?;
 }

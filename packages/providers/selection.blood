@@ -43,9 +43,9 @@ pub fn select_account_with_scope(
     for group in scoped {
         let rank = scope_rank(group.scope)
         let pick = select_account(
-            group.accounts.clone(),
+            group.accounts,
             group.policy.mode,
-            group.policy.pinned_id.clone(),
+            group.policy.pinned_id,
         )
         if (pick is .Some(found)) {
             if (rank > best_scope_rank) {
@@ -79,7 +79,7 @@ pub fn failover_order(
     // collect ready
     let ready: Vec<ProviderAccount> = []
     for acct in accounts {
-        if (account_is_usable(acct.clone())) {
+        if (account_is_usable(acct)) {
             ready.push(acct.clone())
         }
     }

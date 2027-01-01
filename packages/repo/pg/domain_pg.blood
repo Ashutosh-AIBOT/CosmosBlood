@@ -1,0 +1,226 @@
+namespace cosmos.repo.pg
+
+extern service PgDomainNative {
+    fn domain_bootstrap(handle: u64) -> i32 = "cosmos_pg_domain_bootstrap"
+    fn user_insert(handle: u64, id: [u8], tenant: [u8], email: [u8], display_name: [u8], role: [u8], password_hash: [u8], created_at_ms: i64) -> i32 = "cosmos_pg_user_insert"
+    fn user_get_by_email(handle: u64, tenant: [u8], email: [u8], mut out: [u8]) -> i64 = "cosmos_pg_user_get_by_email"
+    fn session_insert(handle: u64, id: [u8], tenant: [u8], user_id: [u8], token_hash: [u8], expires_at_ms: i64, revoked_at_ms: i64, world_epoch: i64) -> i32 = "cosmos_pg_session_insert"
+    fn session_revoke(handle: u64, id: [u8], tenant: [u8], now_ms: i64) -> i32 = "cosmos_pg_session_revoke"
+    fn session_purge_expired(handle: u64, tenant: [u8], now_ms: i64) -> i32 = "cosmos_pg_session_purge_expired"
+    fn project_upsert(handle: u64, id: [u8], tenant: [u8], scope_id: [u8], title: [u8], revision: i64, updated_at_ms: i64, expected_rev: i64) -> i32 = "cosmos_pg_project_upsert"
+    fn project_delete(handle: u64, id: [u8], tenant: [u8], revision: i64) -> i32 = "cosmos_pg_project_delete"
+    fn cost_append(handle: u64, id: [u8], tenant: [u8], scope_id: [u8], billing: [u8], amount_cents: i64, currency: [u8], recorded_at_ms: i64) -> i32 = "cosmos_pg_cost_append"
+    fn cost_sum_totals(handle: u64, tenant: [u8], mut out: [u8]) -> i64 = "cosmos_pg_cost_sum_totals"
+    fn skill_upsert(handle: u64, id: [u8], tenant: [u8], user_id: [u8], name: [u8], level: [u8], updated_at_ms: i64) -> i32 = "cosmos_pg_skill_upsert"
+}
+
+fn driver_err(op: str, rc: i32) -> cosmos.repo.RepoError {
+    cosmos.repo.RepoError.Driver { detail: "${op} failed (rc=${rc})" }
+}
+
+fn buf_of(n: u64, buf: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(n)
+    for i in 0..n { out.push_byte(buf[i]) }
+    std.text.from_utf8_lossy(out.view_of())
+}
+
+pub fn domain_bootstrap_pg(db: LivePgDb) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    let rc = PgDomainNative.domain_bootstrap(db.handle)
+    if (rc != 0i32) { fail driver_err("domain bootstrap", rc) }
+}
+
+pub fn user_insert_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    email: str,
+    display_name: str,
+    role: str,
+    password_hash: str,
+    created_at_ms: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let email_b = std.bytes.of_str(email)
+    let dn_b = std.bytes.of_str(display_name)
+    let role_b = std.bytes.of_str(role)
+    let ph_b = std.bytes.of_str(password_hash)
+    let rc = PgDomainNative.user_insert(db.handle, id_b.view_of(), t_b.view_of(), email_b.view_of(), dn_b.view_of(), role_b.view_of(), ph_b.view_of(), created_at_ms)
+    if (rc != 0i32) { fail driver_err("user_insert", rc) }
+}
+
+pub fn user_get_by_email_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    email: str,
+) -> Option<str> needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let email_b = std.bytes.of_str(email)
+    let buf = [0u8; 256]
+    let got = PgDomainNative.user_get_by_email(db.handle, t_b.view_of(), email_b.view_of(), mut buf)
+    if (got == -4i64) { return .None }
+    if (got < 0i64) { fail driver_err("user_get_by_email", got.to_i32()) }
+    .Some(buf_of(got.to_u64(), buf))
+}
+
+pub fn session_insert_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    user_id: str,
+    token_hash: str,
+    expires_at_ms: i64,
+    revoked_at_ms: i64,
+    world_epoch: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let uid_b = std.bytes.of_str(user_id)
+    let th_b = std.bytes.of_str(token_hash)
+    let rc = PgDomainNative.session_insert(db.handle, id_b.view_of(), t_b.view_of(), uid_b.view_of(), th_b.view_of(), expires_at_ms, revoked_at_ms, world_epoch)
+    if (rc != 0i32) { fail driver_err("session_insert", rc) }
+}
+
+pub fn session_revoke_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    now_ms: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let rc = PgDomainNative.session_revoke(db.handle, id_b.view_of(), t_b.view_of(), now_ms)
+    if (rc != 0i32) { fail driver_err("session_revoke", rc) }
+}
+
+pub fn session_purge_expired_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    now_ms: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let rc = PgDomainNative.session_purge_expired(db.handle, t_b.view_of(), now_ms)
+    if (rc != 0i32) { fail driver_err("session_purge_expired", rc) }
+}
+
+pub fn project_upsert_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    scope_id: str,
+    title: str,
+    revision: i64,
+    updated_at_ms: i64,
+    expected_rev: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let scope_b = std.bytes.of_str(scope_id)
+    let title_b = std.bytes.of_str(title)
+    let rc = PgDomainNative.project_upsert(db.handle, id_b.view_of(), t_b.view_of(), scope_b.view_of(), title_b.view_of(), revision, updated_at_ms, expected_rev)
+    if (rc == 1i32) {
+        fail cosmos.repo.RepoError.Conflict { expected_rev: expected_rev.to_u64(), actual_rev: revision.to_u64() }
+    }
+    if (rc != 0i32) { fail driver_err("project_upsert", rc) }
+}
+
+pub fn project_delete_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    revision: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let rc = PgDomainNative.project_delete(db.handle, id_b.view_of(), t_b.view_of(), revision)
+    if (rc != 0i32) { fail driver_err("project_delete", rc) }
+}
+
+pub fn cost_append_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    scope_id: str,
+    billing: str,
+    amount_cents: i64,
+    currency: str,
+    recorded_at_ms: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let scope_b = std.bytes.of_str(scope_id)
+    let billing_b = std.bytes.of_str(billing)
+    let currency_b = std.bytes.of_str(currency)
+    let rc = PgDomainNative.cost_append(db.handle, id_b.view_of(), t_b.view_of(), scope_b.view_of(), billing_b.view_of(), amount_cents, currency_b.view_of(), recorded_at_ms)
+    if (rc != 0i32) { fail driver_err("cost_append", rc) }
+}
+
+pub fn cost_sum_totals_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+) -> str needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let buf = [0u8; 4096]
+    let got = PgDomainNative.cost_sum_totals(db.handle, t_b.view_of(), mut buf)
+    if (got == -4i64) { return "" }
+    if (got < 0i64) { fail driver_err("cost_sum_totals", got.to_i32()) }
+    buf_of(got.to_u64(), buf)
+}
+
+pub fn skill_upsert_pg(
+    db: LivePgDb,
+    auth: cosmos.repo.AuthContext,
+    target_tenant_id: str,
+    id: str,
+    user_id: str,
+    name: str,
+    level: str,
+    updated_at_ms: i64,
+) -> () needs { PgDomainNative } fails { cosmos.repo.RepoError } {
+    cosmos.repo.assert_tenant_access(auth, target_tenant_id)?
+    let t_b = std.bytes.of_str(target_tenant_id)
+    let id_b = std.bytes.of_str(id)
+    let uid_b = std.bytes.of_str(user_id)
+    let name_b = std.bytes.of_str(name)
+    let level_b = std.bytes.of_str(level)
+    let rc = PgDomainNative.skill_upsert(db.handle, id_b.view_of(), t_b.view_of(), uid_b.view_of(), name_b.view_of(), level_b.view_of(), updated_at_ms)
+    if (rc != 0i32) { fail driver_err("skill_upsert", rc) }
+}
+
+/// Returns true if `input` contains raw SQL interpolation markers that must
+/// never be concatenated into a query string. All user values in this package
+/// are bound via PQexecParams instead; this is defense-in-depth for identifiers
+/// and log-safe display strings.
+pub fn has_sql_injection_markers(input: str) -> bool {
+    if (str_contains(input, ";")) { return true }
+    if (str_contains(input, "--")) { return true }
+    if (str_contains(input, "/*")) { return true }
+    if (str_contains(input, "*/")) { return true }
+    if (str_contains(input, "DROP")) { return true }
+    if (str_contains(input, "DELETE")) { return true }
+    if (str_contains(input, "UPDATE")) { return true }
+    if (str_contains(input, "INSERT")) { return true }
+    if (str_contains(input, "SELECT")) { return true }
+    if (str_contains(input, "UNION")) { return true }
+    false
+}
+
+fn str_contains(haystack: str, needle: str) -> bool { haystack.contains(needle) }

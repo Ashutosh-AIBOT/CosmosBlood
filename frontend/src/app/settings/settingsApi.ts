@@ -2,6 +2,7 @@ export interface SettingsSectionPayload {
   section: string;
   values: Record<string, unknown>;
   updated_at_ms?: number;
+  saved?: boolean;
 }
 
 export interface SettingsSaveResult {
@@ -27,7 +28,7 @@ export function buildSettingsHeaders(
 
 function parseSectionPayload(data: unknown, section: string): SettingsSectionPayload {
   if (data && typeof data === 'object' && 'values' in data) {
-    const record = data as { section?: unknown; values?: unknown; updated_at_ms?: unknown };
+    const record = data as { section?: unknown; values?: unknown; updated_at_ms?: unknown; saved?: unknown };
     return {
       section: typeof record.section === 'string' ? record.section : section,
       values:
@@ -35,6 +36,7 @@ function parseSectionPayload(data: unknown, section: string): SettingsSectionPay
           ? (record.values as Record<string, unknown>)
           : {},
       updated_at_ms: typeof record.updated_at_ms === 'number' ? record.updated_at_ms : undefined,
+      saved: typeof record.saved === 'boolean' ? record.saved : undefined,
     };
   }
   if (data && typeof data === 'object' && 'data' in data) {
@@ -43,7 +45,18 @@ function parseSectionPayload(data: unknown, section: string): SettingsSectionPay
       return parseSectionPayload(env.data, section);
     }
   }
-  return { section, values: {} };
+  if (data && typeof data === 'object' && 'payload' in data) {
+    const record = data as { section?: unknown; payload?: unknown; saved?: unknown };
+    return {
+      section: typeof record.section === 'string' ? record.section : section,
+      values: record.payload && typeof record.payload === 'object' && !Array.isArray(record.payload)
+        ? (record.payload as Record<string, unknown>)
+        : {},
+      updated_at_ms: undefined,
+      saved: typeof record.saved === 'boolean' ? record.saved : undefined,
+    };
+  }
+  return { section, values: {}, saved: false };
 }
 
 async function readErrorMessage(res: Response): Promise<string> {

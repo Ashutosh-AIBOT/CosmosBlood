@@ -1,0 +1,23 @@
+namespace cosmos.agent_backend_blood
+
+/// Logger — Backend logging configuration.
+@derive(Eq, Show, std.Json)
+pub struct Logger {
+    pub level: str
+    pub output: str
+    pub enable_rotation: bool
+    pub max_file_size_mb: u64
+}
+
+pub fn logger() -> Logger {
+    Logger {
+        level: "info".clone(),
+        output: "stdout".clone(),
+        enable_rotation: true,
+        max_file_size_mb: 100u64,
+    }
+}
+
+pub fn logger_description() -> str {
+    "Logger: Backend logging configuration."
+}

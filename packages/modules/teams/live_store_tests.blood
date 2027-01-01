@@ -1,0 +1,147 @@
+namespace cosmos.modules.teams
+
+test "teams live store creates team and records owner membership" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let t = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        assert t.id == "team-1"
+        assert t.tenant_id == "tenant-a"
+        assert t.scope_id == "scope-a"
+        assert t.owner_user_id == "u-owner"
+        assert t.created_at_ms == now
+        assert t.members.len() == 1u64
+        assert t.members[0].user_id == "u-owner"
+        assert t.members[0].role == .Owner
+
+        let got = get_team(root, "tenant-a", "scope-a", "team-1")?
+        match got {
+            .Some(g) => {
+                assert g.id == "team-1"
+                assert g.members.len() == 1u64
+            },
+            .None => { assert false }
+        }
+
+        // cross-tenant read returns None
+        let other = get_team(root, "tenant-b", "scope-a", "team-1")?
+        assert other is .None
+    }
+}
+
+test "teams live store invite issue and redeem single-use" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-invite-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        let inv = issue_invite(
+            root, "tenant-a", "scope-a", "team-1", "inv-1", "u-invitee", .Member,
+            "invite-token-abc123-secret", now + 86400000u64, "u-owner", now,
+        )?
+        assert inv.id == "inv-1"
+        assert inv.invitee_user_id == "u-invitee"
+        assert inv.role == .Member
+        assert inv.status == .Pending
+        assert inv.token_prefix == "invite-t"
+        // raw token must not be stored
+        assert inv.token_digest != "invite-token-abc123-secret"
+        assert inv.consumed_at_ms is .None
+
+        let mem = redeem_invite(root, "tenant-a", "scope-a", "team-1", "inv-1", "invite-token-abc123-secret", "u-invitee", now + 1000u64)?
+        assert mem.user_id == "u-invitee"
+        assert mem.role == .Member
+
+        // second redeem rejected (already consumed)
+        let second = match (try { redeem_invite(root, "tenant-a", "scope-a", "team-1", "inv-1", "invite-token-abc123-secret", "u-invitee", now + 2000u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Conflict
+        }
+        assert second
+    }
+}
+
+test "teams live store rejects expired and tampered invite tokens" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-expire-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        let _ = issue_invite(
+            root, "tenant-a", "scope-a", "team-1", "inv-2", "u-invitee", .Member,
+            "invite-token-expired", now, "u-owner", now,
+        )?
+        // already expired at issue (expires_at_ms == now)
+        let expired = match (try { redeem_invite(root, "tenant-a", "scope-a", "team-1", "inv-2", "invite-token-expired", "u-invitee", now + 1u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Conflict
+        }
+        assert expired
+
+        // issue a fresh invite, then redeem with a tampered token -> Forbidden
+        let _ = issue_invite(
+            root, "tenant-a", "scope-a", "team-1", "inv-3", "u-invitee", .Member,
+            "invite-token-valid", now + 86400000u64, "u-owner", now,
+        )?
+        let bad = match (try { redeem_invite(root, "tenant-a", "scope-a", "team-1", "inv-3", "wrong-token", "u-invitee", now + 1000u64)? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert bad
+    }
+}
+
+test "teams live store enforces role hierarchy on invite and promote" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-role-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        let _ = add_member(root, "tenant-a", "scope-a", "team-1", "u-admin", .Admin, "u-owner", now)?
+        let _ = add_member(root, "tenant-a", "scope-a", "team-1", "u-member", .Member, "u-owner", now)?
+
+        // non-admin (Member) cannot invite
+        let nonadmin_invite = match (try { issue_invite(
+            root, "tenant-a", "scope-a", "team-1", "inv-3", "u-x", .Member, "tok-a-long-enough", now + 86400000u64, "u-member", now,
+        )? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert nonadmin_invite
+
+        // Admin cannot promote to Owner
+        let admin_promote = match (try { add_member(
+            root, "tenant-a", "scope-a", "team-1", "u-admin", .Owner, "u-admin", now,
+        )? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert admin_promote
+
+        // Owner can promote Admin to Owner
+        let ok = add_member(root, "tenant-a", "scope-a", "team-1", "u-admin", .Owner, "u-owner", now)?
+        assert ok.role == .Owner
+    }
+}
+
+test "teams live store refuses cross-tenant mutation" {
+    provide { std.sys.Host } {
+        let tmp = std.r#test.TempDir.with_prefix("cosmos-teams-xtenant-")?
+        defer { tmp.close() ?? () }
+        let root = tmp.path()
+        let now: u64 = 1_700_000_000_000u64
+        let _ = create_team(root, "tenant-a", "scope-a", "team-1", "Alpha", "u-owner", now)?
+        let refused = match (try { add_member(
+            root, "tenant-b", "scope-a", "team-1", "u-x", .Member, "u-owner", now,
+        )? }) {
+            .Ok(_) => false
+            .Err(e) => e.code == .Forbidden
+        }
+        assert refused
+    }
+}
