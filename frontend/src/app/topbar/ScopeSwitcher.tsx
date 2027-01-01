@@ -24,7 +24,6 @@ const GROUP_ORDER: readonly string[] = [
   'Cosmos',
   'Personal',
   'Organizations',
-  'Profiles',
   'Projects',
 ];
 
@@ -39,9 +38,7 @@ const LEVEL_ICONS: Record<Level, string> = {
   L7: '📍',
   L8: '👤',
   L9: '🏢',
-  L10: '📄',
-  L11: '🏠',
-  L12: '📋',
+  L10: '◫',
 };
 
 function groupLabel(group: string): string {
@@ -56,7 +53,7 @@ export function ScopeSwitcher({
   creatorUnlocked = false,
   onOpen,
   onClose,
-}: ScopeSwitcherProps): JSX.Element {
+}: ScopeSwitcherProps): React.JSX.Element {
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null);
