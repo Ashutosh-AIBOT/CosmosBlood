@@ -273,4 +273,22 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });
+
+  test('tools: follow-ups round-trip through the AI tool panel', async ({ page }) => {
+    const { consoleErrors, pageErrors } = trackErrors(page);
+    await uiLogin(page);
+    await page.getByTestId('topbar-agent-orb').click();
+    await expect(page.getByTestId('tool-open-followups')).toBeVisible();
+    await page.getByTestId('tool-open-followups').click();
+    await page.getByTestId('followup-add-input').fill('E2E follow-up round trip');
+    await page.getByTestId('followup-add-btn').click();
+    await expect(page.getByTestId('followup-row').first()).toContainText('E2E follow-up round trip');
+    // Toggle done flips the item styling through the PATCH route (click +
+    // auto-retrying assertion: the controlled checkbox re-renders after the
+    // async patch completes).
+    await page.getByTestId('followup-row').first().locator('input[type="checkbox"]').click();
+    await expect(page.getByTestId('followup-row').first()).toHaveClass(/is-done/);
+    expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
+    expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+  });
 });
