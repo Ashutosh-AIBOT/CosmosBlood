@@ -202,6 +202,58 @@ export async function deleteFollowup(id: string, csrfToken?: string | null): Pro
   return res.ok;
 }
 
+export interface BrowserPreviewResult {
+  ok: boolean;
+  url: string;
+  width: number;
+  height: number;
+  byte_len: number;
+  png_base64: string;
+}
+
+export interface WorkspaceExecResult {
+  ok: boolean;
+  exit_code: number;
+  timed_out: boolean;
+  stdout: string;
+  stderr: string;
+  truncated: boolean;
+  duration_ms: number;
+}
+
+export async function browserPreview(
+  url: string,
+  csrfToken?: string | null,
+  signal?: AbortSignal,
+): Promise<BrowserPreviewResult | null> {
+  const res = await fetch('/api/v1/browser/preview', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: buildAgentJsonHeaders(csrfToken),
+    signal,
+    body: JSON.stringify({ url }),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as BrowserPreviewResult;
+}
+
+export async function workspaceExec(
+  command: string,
+  args: string[],
+  csrfToken?: string | null,
+  signal?: AbortSignal,
+): Promise<WorkspaceExecResult | null> {
+  const res = await fetch('/api/v1/workspace/exec', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: buildAgentJsonHeaders(csrfToken),
+    signal,
+    body: JSON.stringify({ command, args }),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as WorkspaceExecResult;
+}
+
 export async function askSidechat(
   threadId: string,
   question: string,

@@ -21,4 +21,97 @@
   :where(.cosmos-tool-terminal-prompt) {
     color: var(--text);
   }
+
+  :where(.cosmos-tool-terminal-form) {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
+
+  :where(.cosmos-tool-terminal-command),
+  :where(.cosmos-tool-terminal-args) {
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--page);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+  }
+
+  :where(.cosmos-tool-terminal-command) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  :where(.cosmos-tool-terminal-args) {
+    flex: 1;
+    min-width: 0;
+  }
+
+  :where(.cosmos-tool-terminal-run) {
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-tool-terminal-run:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  :where(.cosmos-tool-terminal-output) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--page);
+  }
+
+  :where(.cosmos-tool-terminal-meta) {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  :where(.cosmos-aw-pill-inline.is-bad) {
+    color: var(--danger);
+  }
+
+  :where(.cosmos-tool-terminal-pre) {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: var(--r-sm, 6px);
+    border: 1px solid var(--line);
+    background: var(--surface);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--text);
+    overflow-x: auto;
+    white-space: pre-wrap;
+    max-height: 240px;
+    overflow-y: auto;
+  }
+
+  :where(.cosmos-tool-terminal-pre.is-stderr) {
+    color: var(--danger);
+  }
+
+  :where(.cosmos-tool-terminal-note) {
+    padding: 8px;
+    border-radius: var(--r-md);
+    border: 1px dashed var(--line);
+    background: var(--surface);
+    font-size: calc(var(--ui-scale, 1) * 12px);
+    color: var(--muted);
+  }
+
+  :where(.cosmos-tool-terminal-note strong) {
+    color: var(--text);
+  }
 }

@@ -30,12 +30,12 @@ export interface ToolRuntimeContext {
 export type RegisteredToolComponent = ComponentType<ToolRuntimeContext>;
 
 const TOOL_COMPONENTS: Record<AgentToolId, RegisteredToolComponent> = {
-  browser: () => createElement(BrowserTool),
+  browser: (ctx) => createElement(BrowserTool, { csrfToken: ctx.csrfToken }),
   files: (ctx) => createElement(FilesTool, { csrfToken: ctx.csrfToken }),
   review: (ctx) => createElement(ReviewTool, { csrfToken: ctx.csrfToken }),
   followups: (ctx) =>
     createElement(FollowupsTool, { csrfToken: ctx.csrfToken, threadId: ctx.threadId }),
-  terminal: () => createElement(TerminalTool),
+  terminal: (ctx) => createElement(TerminalTool, { csrfToken: ctx.csrfToken }),
   context: (ctx) =>
     createElement(ContextTool, {
       mcpMode: ctx.mcpMode,

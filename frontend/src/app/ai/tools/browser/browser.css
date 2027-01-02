@@ -41,4 +41,42 @@
   :where(.cosmos-tool-browser-note strong) {
     color: var(--text);
   }
+
+  :where(.cosmos-tool-browser-form) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+
+  :where(.cosmos-tool-browser-btn) {
+    align-self: flex-start;
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-tool-browser-btn:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  :where(.cosmos-tool-browser-preview) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    background: var(--page);
+  }
+
+  :where(.cosmos-tool-browser-preview img) {
+    width: 100%;
+    height: auto;
+    border-radius: var(--r-sm, 6px);
+    border: 1px solid var(--line);
+  }
 }

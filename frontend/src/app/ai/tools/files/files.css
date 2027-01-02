@@ -180,7 +180,7 @@
     border-color: var(--accent, var(--line));
   }
   :where(.cosmos-tool-files-btn.is-danger) {
-    color: var(--danger, #b4544a);
+    color: var(--danger);
   }
   :where(.cosmos-tool-files-textarea) {
     width: 100%;
