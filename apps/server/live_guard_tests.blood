@@ -48,3 +48,38 @@ test "mutating routes enforce origin and csrf guards" {
         assert guard_csrf_for_raw(ok_req, raw.clone()) is .None
     }
 }
+
+test "loopback origin tolerance accepts ephemeral-port desktop origins (ticket 124)" {
+    provide { cosmos.security.CryptoNative } {
+        let trusted: Vec<str> = ["http://127.0.0.1"]
+        // Portless trusted origin + ported loopback Origin -> accepted.
+        let ported = req("POST", "/api/v1/auth/login", [
+            HttpHeader { name: "origin", value: "http://127.0.0.1:49152" },
+        ], "{}")
+        assert guard_live_origin(ported, trusted.clone()) is .None
+
+        // localhost variant with a matching trusted entry.
+        let localhost = req("POST", "/api/v1/auth/login", [
+            HttpHeader { name: "origin", value: "http://localhost:8080" },
+        ], "{}")
+        let trusted_local: Vec<str> = ["http://localhost"]
+        assert guard_live_origin(localhost, trusted_local) is .None
+
+        // Remote origins stay rejected even when a loopback origin is trusted.
+        let remote = req("POST", "/api/v1/auth/login", [
+            HttpHeader { name: "origin", value: "https://evil.example" },
+        ], "{}")
+        let denied = guard_live_origin(remote, trusted.clone())
+        assert denied is .Some(_)
+        let r = denied ?? HttpReply { status: 0u16, content_type: "", body: "", set_cookie: .None }
+        assert r.status == 403u16
+        assert r.body.contains("untrusted_origin")
+
+        // A different loopback hostname is NOT tolerated (127.0.0.1 vs localhost).
+        let mismatch = req("POST", "/api/v1/auth/login", [
+            HttpHeader { name: "origin", value: "http://localhost:8080" },
+        ], "{}")
+        let denied2 = guard_live_origin(mismatch, trusted.clone())
+        assert denied2 is .Some(_)
+    }
+}

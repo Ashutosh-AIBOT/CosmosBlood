@@ -15,6 +15,29 @@ pub fn resolve_trusted_origins(public_origin: str) -> Vec<str>
     out
 }
 
+// Ticket 124: the authority (host[:port]) of an origin URL, path stripped.
+fn origin_authority(origin: str) -> str {
+    let o = origin.trim()
+    let authority = try { o[(o.find("://")? + 3)..o.len()].clone() } catch {
+        std.NotFound { .. } => o.clone(),
+    }
+    let slash = try { authority.find("/")? } catch {
+        std.NotFound { .. } => authority.len(),
+    }
+    authority[0..slash].clone()
+}
+
+// Ticket 124: the loopback hostname of an authority, ignoring any port, or
+// .None when the authority is not loopback. Covers 127.0.0.1, localhost and
+// the bracketed/bare IPv6 loopback.
+fn loopback_hostname(authority: str) -> Option<str> {
+    let a = authority.trim()
+    if (a.starts_with("127.0.0.1")) { .Some("127.0.0.1") }
+    else if (a.starts_with("localhost")) { .Some("localhost") }
+    else if (a.starts_with("[::1]")) { .Some("[::1]") }
+    else { .None }
+}
+
 pub fn guard_live_origin(
     req: HttpRequest,
     trusted: Vec<str>,
@@ -25,12 +48,33 @@ pub fn guard_live_origin(
         .None => return .None,
     }
     let ok = try {
-        cosmos.security.check_ws_origin(.Some(origin), trusted, false)?
+        cosmos.security.check_ws_origin(.Some(origin.clone()), trusted.clone(), false)?
         true
     } catch {
         cosmos.contracts.AppError { .. } => false,
     }
     if (ok) { return .None }
+    // Ticket 124: the desktop launcher binds an ephemeral loopback port it
+    // cannot know at spawn time, so the configured public origin may be
+    // portless ("http://127.0.0.1") while the browser sends
+    // "http://127.0.0.1:<port>". A loopback Origin whose hostname matches a
+    // trusted loopback entry is same-machine and safe to accept: remote CSRF
+    // and DNS-rebinding Origins are never loopback, so they remain rejected.
+    // This widens trust only to other local processes, which already have
+    // local access on a desktop.
+    match loopback_hostname(origin_authority(origin)) {
+        .Some(origin_host) => {
+            for t in trusted {
+                match loopback_hostname(origin_authority(t)) {
+                    .Some(trusted_host) => {
+                        if (trusted_host == origin_host) { return .None }
+                    },
+                    .None => { },
+                }
+            }
+        },
+        .None => { },
+    }
     .Some(HttpReply { status: 403u16, content_type: "application/json", body: json_error("untrusted_origin", "use_trusted_origin"), set_cookie: .None })
 }
 
