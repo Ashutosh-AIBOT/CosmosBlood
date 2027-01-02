@@ -114,4 +114,58 @@
   :where(.cosmos-tool-terminal-note strong) {
     color: var(--text);
   }
+
+  :where(.cosmos-tool-terminal-session-input) {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+  }
+
+  :where(.cosmos-tool-terminal-session-input:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  :where(.cosmos-tool-terminal-session-btn) {
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
+  }
+
+  :where(.cosmos-tool-terminal-session-btn:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+
+  :where(.cosmos-tool-terminal-session-log) {
+    margin: 0;
+    padding: 8px;
+    min-height: 96px;
+    max-height: 280px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    white-space: pre-wrap;
+    overflow-x: auto;
+    overflow-y: auto;
+  }
+
+  :where(.cosmos-tool-terminal-session-ended) {
+    margin: 0;
+    color: var(--muted);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+  }
 }

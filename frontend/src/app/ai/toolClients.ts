@@ -295,3 +295,5 @@ export async function askSidechat(
   if (!res.ok) return null;
   return (await res.json()) as SideChatResult;
 }
+
+export { type PtyOutput, type PtySessionSpawn, ptyEnd, ptyInput, ptyOutput, ptySpawn } from './ptyClients.ts';
