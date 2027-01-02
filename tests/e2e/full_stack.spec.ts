@@ -291,4 +291,31 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });
+
+  test('tools: workspace console runs a real command end-to-end', async ({ page }) => {
+    const { consoleErrors, pageErrors } = trackErrors(page);
+    await uiLogin(page);
+    await page.getByTestId('topbar-agent-orb').click();
+    await page.getByTestId('tool-open-terminal').click();
+    await page.getByTestId('terminal-command').fill('echo');
+    await page.getByTestId('terminal-args').fill('cosmos-console-ok');
+    await page.getByTestId('terminal-run').click();
+    await expect(page.getByTestId('terminal-output')).toBeVisible();
+    await expect(page.getByTestId('terminal-stdout')).toContainText('cosmos-console-ok');
+    expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
+    expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+  });
+
+  test('tools: browser preview captures a real headless page', async ({ page }) => {
+    const { consoleErrors, pageErrors } = trackErrors(page);
+    await uiLogin(page);
+    await page.getByTestId('topbar-agent-orb').click();
+    await page.getByTestId('tool-open-browser').click();
+    await page.getByTestId('browser-url').fill('https://example.com');
+    await page.getByTestId('browser-preview-btn').click();
+    // Real headless chromium render + capture: allow a generous timeout.
+    await expect(page.getByTestId('browser-preview-img')).toBeVisible({ timeout: 45000 });
+    expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
+    expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
+  });
 });
