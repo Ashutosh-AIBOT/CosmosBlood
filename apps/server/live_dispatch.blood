@@ -223,8 +223,8 @@ pub fn dispatch_live(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_o
                     if (is_auth_required()) {
                         if (guard_csrf_for_raw(req, s.raw_token.clone()) is .Some(reply)) { return .Some(reply) }
                     }
-                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? ""
                     let auth = auth_ctx_from_row(s.user.clone(), s.session.id.clone())
+                    let scope_id = parse_json_string_field(req.body, "scope_id") ?? auth.active_scope_id.clone()
                     let state = cosmos.modules.toolbox.ToolboxScopeState { tenant_id: s.user.tenant_id.clone(), scope_id, enabled: true, default_tools: [], card_overrides: [], indexed_at_ms: 0u64, catalog: [] }
                     return .Some(handle_post_toolbox_check(auth, state, req.body.clone()))
                 },

@@ -1,0 +1,197 @@
+namespace cosmos.server
+
+@derive(Eq, Show, std.Json)
+pub struct SjProbe {
+    pub section: str
+    pub revision: i64
+}
+
+fn sj_probe(body: str) -> Option<SjProbe> {
+    try { .Some(std.json.decode<SjProbe>(body)?) } catch {
+        std.json.Bad { .. } => .None,
+    }
+}
+
+fn sj_str_eq(o: Option<str>, want: str) -> bool {
+    match o { .Some(v) => v == want, .None => false }
+}
+
+fn sj_num_eq(o: Option<i64>, want: i64) -> bool {
+    match o { .Some(v) => v == want, .None => false }
+}
+
+test "parse_json_string_field unescapes quotes backslashes and newlines" {
+    assert sj_str_eq(parse_json_string_field("{\"email\":\"a@b.c\"}", "email"), "a@b.c")
+
+    assert sj_str_eq(parse_json_string_field("{\"password\":\"p\\\"w\"}", "password"), "p\"w")
+
+    assert sj_str_eq(parse_json_string_field("{\"path\":\"a\\\\b\"}", "path"), "a\\b")
+
+    assert sj_str_eq(parse_json_string_field("{\"note\":\"x\\ny\"}", "note"), "x\ny")
+
+    assert sj_str_eq(parse_json_string_field("{\"t\":\"x\\ty\"}", "t"), "x\ty")
+
+    assert sj_str_eq(parse_json_string_field("{\"payload_json\":\"{\\\"theme\\\":\\\"light\\\"}\"}", "payload_json"), "{\"theme\":\"light\"}")
+}
+
+test "parse_json_string_field fails closed on unsupported escapes and malformed input" {
+    let unicode = parse_json_string_field("{\"a\":\"\\u0041\"}", "a")
+    assert unicode is .None
+
+    let backspace = parse_json_string_field("{\"a\":\"x\\by\"}", "a")
+    assert backspace is .None
+
+    let unterminated = parse_json_string_field("{\"a\":\"x}", "a")
+    assert unterminated is .None
+
+    let non_string = parse_json_string_field("{\"a\":5}", "a")
+    assert non_string is .None
+
+    let missing = parse_json_string_field("{\"a\":1}", "b")
+    assert missing is .None
+}
+
+test "parse_json_number_field reads numeric and negative integers" {
+    assert sj_num_eq(parse_json_number_field("{\"expected_revision\":7}", "expected_revision"), 7i64)
+
+    assert sj_num_eq(parse_json_number_field("{\"expected_revision\":0}", "expected_revision"), 0i64)
+
+    assert sj_num_eq(parse_json_number_field("{\"expected_revision\":12,\"x\":1}", "expected_revision"), 12i64)
+
+    assert sj_num_eq(parse_json_number_field("{\"v\":-3}", "v"), 0i64 - 3i64)
+
+    assert parse_json_number_field("{\"v\":\"3\"}", "v") is .None
+
+    assert parse_json_number_field("{\"a\":1}", "b") is .None
+}
+
+test "settings put with nested-quote payload roundtrips as valid JSON" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-sj-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let user = cosmos.repo.sqlite.LiveUserRow {
+                            id: "u-sj",
+                            tenant_id: "t-sj",
+                            email: "sj@example.com",
+                            display_name: "SJ",
+                            role: "Owner",
+                            password_hash: "x",
+                            created_at_ms: now_ms(),
+                        }
+
+                        let put_body = "{\"payload_json\":\"{\\\"theme\\\":\\\"light\\\"}\",\"expected_revision\":0}"
+                        let put = handle_settings_put(db.clone(), req("PUT", "/api/v1/settings/appearance", [], put_body), user.clone())
+                        assert put.status == 200u16
+                        assert put.body.contains("\"ok\":true")
+
+                        let get = handle_settings_get(db.clone(), req("GET", "/api/v1/settings/appearance", [], ""), user.clone())
+                        assert get.status == 200u16
+                        let probe = sj_probe(get.body.clone())
+                        assert probe is .Some(_)
+                        match probe {
+                            .Some(p) => {
+                                assert p.section == "appearance"
+                                assert p.revision > 0i64
+                            },
+                            .None => assert false,
+                        }
+                        assert get.body.contains("\"payload\":{\"theme\":\"light\"}")
+
+                        let conflict = handle_settings_put(db.clone(), req("PUT", "/api/v1/settings/appearance", [], "{\"expected_revision\":99}"), user.clone())
+                        assert conflict.status == 409u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "settings second save with numeric expected_revision succeeds" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-sj2-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let user = cosmos.repo.sqlite.LiveUserRow {
+                            id: "u-sj2",
+                            tenant_id: "t-sj2",
+                            email: "sj2@example.com",
+                            display_name: "SJ2",
+                            role: "Owner",
+                            password_hash: "x",
+                            created_at_ms: now_ms(),
+                        }
+
+                        let first = handle_settings_put(db.clone(), req("PUT", "/api/v1/settings/appearance", [], "{\"payload_json\":\"{\\\"a\\\":1}\",\"expected_revision\":0}"), user.clone())
+                        assert first.status == 200u16
+
+                        let second = handle_settings_put(db.clone(), req("PUT", "/api/v1/settings/appearance", [], "{\"payload_json\":\"{\\\"a\\\":2}\",\"expected_revision\":1}"), user.clone())
+                        assert second.status == 200u16
+                        assert second.body.contains("\"revision\":2")
+
+                        let get = handle_settings_get(db.clone(), req("GET", "/api/v1/settings/appearance", [], ""), user.clone())
+                        assert get.status == 200u16
+                        let probe = sj_probe(get.body.clone())
+                        match probe {
+                            .Some(p) => assert p.revision == 2i64,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "settings get without a stored row returns valid JSON defaults" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-sj0-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let user = cosmos.repo.sqlite.LiveUserRow {
+                            id: "u-sj0",
+                            tenant_id: "t-sj0",
+                            email: "sj0@example.com",
+                            display_name: "SJ0",
+                            role: "Owner",
+                            password_hash: "x",
+                            created_at_ms: now_ms(),
+                        }
+
+                        let get = handle_settings_get(db.clone(), req("GET", "/api/v1/settings/about", [], ""), user.clone())
+                        assert get.status == 200u16
+                        assert get.body.contains("\"saved\":false")
+                        assert get.body.contains("\"revision\":0")
+                        let probe = sj_probe(get.body.clone())
+                        assert probe is .Some(_)
+                        match probe {
+                            .Some(p) => {
+                                assert p.section == "about"
+                                assert p.revision == 0i64
+                            },
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

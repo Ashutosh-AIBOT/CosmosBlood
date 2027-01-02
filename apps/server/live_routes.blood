@@ -18,7 +18,7 @@ pub fn handle_settings_get(
     }
     match (got) {
         .Some(row) => HttpReply { status: 200u16, content_type: "application/json", body: setting_json(row, section), set_cookie: .None },
-        .None => HttpReply { status: 200u16, content_type: "application/json", body: "{\\\"section\\\":\\\"${json_escape(section)}\\\",\\\"revision\\\":0,\\\"payload\\\":{},\\\"saved\\\":false}", set_cookie: .None },
+        .None => HttpReply { status: 200u16, content_type: "application/json", body: "{\"section\":\"${json_escape(section)}\",\"revision\":0,\"payload\":{},\"saved\":false}", set_cookie: .None },
     }
 }
 
@@ -33,12 +33,14 @@ pub fn handle_settings_put(
         .Some(s) => s,
         .None => return HttpReply { status: 400u16, content_type: "application/json", body: json_error("bad_request", "invalid_settings_section"), set_cookie: .None },
     }
-    let expected = try {
-        let s = parse_json_string_field(req.body, "expected_revision") ?? "0"
-        std.num.parse_i64(s.trim())?
-    } catch {
-        std.Malformed { .. } => 0i64,
-        std.Overflow {} => 0i64,
+    // expected_revision may arrive as a JSON string (legacy tests) or a JSON
+    // number (the frontend settings client); accept both, default 0.
+    let expected = match parse_json_string_field(req.body, "expected_revision") {
+        .Some(s) => try { std.num.parse_i64(s.trim())? } catch {
+            std.Malformed { .. } => parse_json_number_field(req.body, "expected_revision") ?? 0i64,
+            std.Overflow {} => 0i64,
+        },
+        .None => parse_json_number_field(req.body, "expected_revision") ?? 0i64,
     }
     let payload = parse_json_string_field(req.body, "payload_json") ?? req.body.trim().clone()
     let auth = auth_ctx_from_row(user.clone(), "session")
