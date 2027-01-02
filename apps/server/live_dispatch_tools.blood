@@ -53,6 +53,12 @@ pub fn dispatch_live_tools(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb
             let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
             return .Some(handle_git_diff(root, req, db))
         }
+        if (p == "/api/v1/workspace/exec") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let root = try { resolve_workspace_root()? } catch { _ => return .Some(tools_workspace_error()) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_workspace_exec(state_root, root, req, db))
+        }
         if (p == "/api/v1/followups") {
             if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }

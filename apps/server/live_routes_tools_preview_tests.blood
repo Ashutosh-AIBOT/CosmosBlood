@@ -1,0 +1,85 @@
+namespace cosmos.server
+
+test "workspace exec validates commands and runs echo with audit trail" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-exec-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+
+                        let un = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", [], "{\"command\":\"echo\"}"), db.clone())
+                        assert un.status == 401u16
+
+                        let no_csrf = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", tools_cookie_vec(raw_token.clone()), "{\"command\":\"echo\"}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let injected = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", auth, "{\"command\":\"echo; rm\"}"), db.clone())
+                        assert injected.status == 400u16
+
+                        let ok = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", auth, "{\"command\":\"echo\",\"args\":[\"hello-exec\"]}"), db.clone())
+                        assert ok.status == 200u16
+                        assert ok.body.contains("hello-exec")
+                        assert ok.body.contains("\"exit_code\":0")
+
+                        let audit_text = try {
+                            std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded_nofollow("${state_root}/audit/exec.jsonl", 65536)?.view_of())
+                        } catch {
+                            std.sys.IoError { .. } => "",
+                        }
+                        assert audit_text.contains("echo")
+
+                        let missing = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", auth, "{\"command\":\"definitely-not-a-program-xyz\"}"), db.clone())
+                        assert missing.status == 404u16
+
+                        let bad_arg = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", auth, "{\"command\":\"echo\",\"args\":[\"a\\nb\"]}"), db.clone())
+                        assert bad_arg.status == 400u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "browser preview validates scheme blocks ssrf and requires auth" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-preview-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+
+                        let un = handle_browser_preview(state_root, req("POST", "/api/v1/browser/preview", [], "{\"url\":\"https://example.com\"}"), db.clone())
+                        assert un.status == 401u16
+
+                        let bad_json = handle_browser_preview(state_root, req("POST", "/api/v1/browser/preview", auth, "not json"), db.clone())
+                        assert bad_json.status == 400u16
+
+                        let bad_scheme = handle_browser_preview(state_root, req("POST", "/api/v1/browser/preview", auth, "{\"url\":\"ftp://example.com\"}"), db.clone())
+                        assert bad_scheme.status == 400u16
+
+                        let ssrf = handle_browser_preview(state_root, req("POST", "/api/v1/browser/preview", auth, "{\"url\":\"http://127.0.0.1:8080/x\"}"), db.clone())
+                        assert ssrf.status == 403u16
+
+                        let metadata = handle_browser_preview(state_root, req("POST", "/api/v1/browser/preview", auth, "{\"url\":\"http://169.254.169.254/latest/meta-data\"}"), db.clone())
+                        assert metadata.status == 403u16
+                    }
+                }
+            }
+        }
+    }
+}

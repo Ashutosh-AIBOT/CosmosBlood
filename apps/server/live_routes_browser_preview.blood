@@ -1,0 +1,146 @@
+namespace cosmos.server
+
+// Browser tool backend — one-shot headless capture preview.
+// Renders the URL in a real headless Chromium and returns the captured PNG.
+// Interactive CDP sessions (navigate/click/type within a live session) need
+// the native WebSocket binding declared in packages/browser/cdp_native.blood
+// (ChromeCdpNative extern service) — ticketed separately; research found no
+// Blood-written CDP browser in the ecosystem (closest analogs: BloodDesk's
+// embedded viewer, bloodmotion's browser-free HTML engine).
+
+pub const PREVIEW_MAX_URL: u64 = 2048u64
+pub const PREVIEW_TIMEOUT_NS: u64 = 20_000_000_000u64 // 20s
+pub const PREVIEW_MAX_PNG_BYTES: u64 = 10485760u64 // 10 MiB
+pub const PREVIEW_DEFAULT_WIDTH: u64 = 1280u64
+pub const PREVIEW_DEFAULT_HEIGHT: u64 = 800u64
+pub const PREVIEW_MIN_WIDTH: u64 = 320u64
+pub const PREVIEW_MIN_HEIGHT: u64 = 240u64
+pub const PREVIEW_MAX_WIDTH: u64 = 2560u64
+pub const PREVIEW_MAX_HEIGHT: u64 = 1600u64
+
+@derive(Eq, Show, std.Json)
+pub struct PreviewInput {
+    pub url: str
+    pub width: Option<u64> = .None
+    pub height: Option<u64> = .None
+}
+
+fn preview_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+fn preview_unavailable(kind: str) -> HttpReply {
+    HttpReply { status: 503u16, content_type: "application/json", body: json_error("upstream_unavailable", kind), set_cookie: .None }
+}
+
+fn preview_clamp(value: u64, min_v: u64, max_v: u64) -> u64 {
+    if (value < min_v) { min_v } else if (value > max_v) { max_v } else { value }
+}
+
+/// Discover a headless Chromium binary: COSMOS_BROWSER_BIN, then the
+/// Playwright browser cache, then PATH.
+pub fn browser_discover_binary() -> Option<str>
+    needs { std.sys.Env, std.sys.Fs }
+{
+    let explicit = (std.sys.Env.var("COSMOS_BROWSER_BIN") ?? "").trim()
+    if (!explicit.is_empty()) {
+        if (exec_file_exists(explicit)) { return .Some(explicit) }
+        return .None
+    }
+    let home = std.sys.Env.var("HOME") ?? "/tmp"
+    let cache = "${home}/.cache/ms-playwright"
+    let entries = std.sys.Fs.list(cache) catch { std.sys.IoError { .. } => [] }
+    for e in entries {
+        if (!e.name.starts_with("chromium-")) { continue }
+        let base = "${cache}/${e.name}"
+        let cand1 = "${base}/chrome-linux/chrome"
+        if (exec_file_exists(cand1.clone())) { return .Some(cand1) }
+        let cand2 = "${base}/chrome-linux64/chrome"
+        if (exec_file_exists(cand2.clone())) { return .Some(cand2) }
+        let cand3 = "${base}/chrome-headless-shell-linux64/chrome-headless-shell"
+        if (exec_file_exists(cand3.clone())) { return .Some(cand3) }
+    }
+    let names: Vec<str> = ["chromium", "chromium-browser", "google-chrome", "chrome"]
+    for name in names {
+        let found = exec_resolve_binary(name)
+        match found {
+            .Some(b) => return .Some(b),
+            .None => { },
+        }
+    }
+    .None
+}
+
+/// POST /api/v1/browser/preview — render one URL headlessly, return the PNG.
+pub fn handle_browser_preview(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let input = std.json.decode<PreviewInput>(req.body.clone()) catch {
+        _ => return preview_bad("invalid_preview_json"),
+    }
+    let url = input.url.trim()
+    if (url.is_empty() || url.len() > PREVIEW_MAX_URL) { return preview_bad("url_invalid") }
+    // SSRF guard: public http/https origins only (shared scraper validator).
+    try { cosmos.modules.scraper.validate_target_url(url, false)? } catch {
+        e => return app_error_reply(e),
+    }
+    let width = preview_clamp(match input.width { .Some(v) => v, .None => PREVIEW_DEFAULT_WIDTH }, PREVIEW_MIN_WIDTH, PREVIEW_MAX_WIDTH)
+    let height = preview_clamp(match input.height { .Some(v) => v, .None => PREVIEW_DEFAULT_HEIGHT }, PREVIEW_MIN_HEIGHT, PREVIEW_MAX_HEIGHT)
+    let binary = match browser_discover_binary() {
+        .Some(b) => b,
+        .None => return preview_unavailable("browser_binary_not_found"),
+    }
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        return HttpReply { status: 500u16, content_type: "application/json", body: json_error("config_error", "state_root_must_be_absolute"), set_cookie: .None }
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    let tenant = resolved.auth.tenant_id.clone()
+    if (!chat_msg_safe_segment(tenant)) { return preview_bad("tenant_invalid") }
+    let work_dir = "${clean}/browser/preview-${tenant}"
+    let ensured = exec_ensure_dir(work_dir) catch {
+        cosmos.contracts.AppError { .. } => false,
+    }
+    if (!ensured) { return preview_unavailable("browser_workdir_failed") }
+    let png_path = "${work_dir}/preview.png"
+    let args: Vec<str> = [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--hide-scrollbars",
+        "--virtual-time-budget=4000",
+        "--window-size=${width}x${height}",
+        "--screenshot=${png_path}",
+        url.clone(),
+    ]
+    let env_entries: Vec<(str, str)> = []
+    env_entries.push(("PATH".clone(), std.sys.Env.var("PATH") ?? "/usr/bin:/bin"))
+    env_entries.push(("HOME".clone(), std.sys.Env.var("HOME") ?? "/tmp"))
+    let result = try {
+        cosmos.providers.run_resolved_binary(binary, args, work_dir, env_entries, PREVIEW_TIMEOUT_NS, 0u64)?
+    } catch {
+        e => return app_error_reply(e),
+    }
+    if (result.timed_out) { return preview_unavailable("browser_capture_timeout") }
+    if (result.exit_code != 0) { return preview_unavailable("browser_capture_failed") }
+    let png = std.sys.Fs.read_regular_bounded_nofollow(png_path, PREVIEW_MAX_PNG_BYTES) catch {
+        std.sys.IoError { .. } => return preview_unavailable("browser_capture_no_output"),
+    }
+    let png_len = png.len()
+    if (png_len == 0u64) { return preview_unavailable("browser_capture_empty") }
+    let b64 = std.enc.base64_str(png.view_of(), std.enc.Base64.Standard)
+    let body = "{\"ok\":true,\"url\":\"${json_escape(url)}\",\"width\":${width},\"height\":${height},\"byte_len\":${png_len},\"png_base64\":\"${b64}\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}

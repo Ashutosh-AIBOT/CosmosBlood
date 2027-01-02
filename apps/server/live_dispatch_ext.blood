@@ -180,6 +180,10 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_query_submit_live(state_root, req, db))
         }
+        if (p == "/api/v1/browser/preview") {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_browser_preview(state_root, req, db))
+        }
         if (p == "/api/v1/teams") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_teams_create(state_root, req, db))

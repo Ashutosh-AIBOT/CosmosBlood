@@ -1,0 +1,217 @@
+namespace cosmos.server
+
+// Workspace one-shot console (terminal tool backend).
+// Conservative contract (research: vasilvestre/blood-shell's deterministic
+// non-executing parser): single command, argv-direct (no shell), no shell
+// metacharacters in the command, workspace cwd, minimal explicit env (never
+// the server's secrets), bounded output, timeout, appended audit trail.
+// Interactive PTY sessions are a separate ticketed effort (openpty C shim;
+// research: 0x7C2f/BloodShell, bloodr socket API, bloodkit virtual bash).
+
+pub const EXEC_MAX_COMMAND: u64 = 128u64
+pub const EXEC_MAX_ARGS: u64 = 32u64
+pub const EXEC_MAX_ARG_LEN: u64 = 1024u64
+pub const EXEC_MAX_OUTPUT_BYTES: u64 = 65536u64
+pub const EXEC_TIMEOUT_NS: u64 = 10_000_000_000u64 // 10s
+pub const EXEC_AUDIT_MAX_BYTES: u64 = 1048576u64 // 1 MiB audit file cap
+
+@derive(Eq, Show, std.Json)
+pub struct ExecInput {
+    pub command: str
+    pub args: Vec<str> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct ExecResultBody {
+    pub ok: bool
+    pub exit_code: i32
+    pub timed_out: bool
+    pub stdout: str
+    pub stderr: str
+    pub truncated: bool
+    pub duration_ms: u64
+}
+
+fn exec_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+/// Conservative single-command guard: no shell metacharacters or control bytes.
+/// Args are literal to the program (no shell parses them), so they only need
+/// NUL/newline/length limits.
+fn exec_command_safe(tok: str) -> bool {
+    if (tok.is_empty() || tok.contains("\0") || tok.contains("\n") || tok.contains("\r")) { return false }
+    if (tok.contains("|") || tok.contains(";") || tok.contains("&") || tok.contains("`")
+        || tok.contains("$") || tok.contains("(") || tok.contains(")") || tok.contains("<")
+        || tok.contains(">") || tok.contains("{") || tok.contains("}")) { return false }
+    true
+}
+
+fn exec_file_exists(p: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(p) catch { std.sys.IoError { .. } => false }
+}
+
+/// Absolute path (must exist) or PATH lookup; .None when unresolvable.
+pub fn exec_resolve_binary(command: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let c = command.trim()
+    if (c.is_empty()) { return .None }
+    if (c.starts_with("/")) {
+        if (exec_file_exists(c)) { .Some(c) } else { .None }
+    } else {
+        let path_var = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+        for entry in path_var.split(":") {
+            let e = entry.trim()
+            if (e.is_empty()) { continue }
+            let cand = "${e}/${c}"
+            if (exec_file_exists(cand.clone())) { return .Some(cand) }
+        }
+        .None
+    }
+}
+
+fn exec_ensure_dir(dir: str) -> bool needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "exec_dir_create_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    true
+}
+
+/// Best-effort append-only audit trail under <state_root>/audit/exec.jsonl.
+/// P0 cap behaviour: when the file would exceed 1 MiB it is rotated to just
+/// the new line (a proper bounded audit store is ticketed).
+fn exec_audit_append(
+    state_root: str,
+    user_id: str,
+    tenant_id: str,
+    command: str,
+    args: Vec<str>,
+    cwd: str,
+    exit_code: i32,
+    timed_out: bool,
+) -> ()
+    needs { std.sys.Fs, ServerNative }
+{
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) { return }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    let dir = "${clean}/audit"
+    let ensured = exec_ensure_dir(dir) catch {
+        cosmos.contracts.AppError { .. } => false,
+    }
+    if (!ensured) { return }
+    let path = "${dir}/exec.jsonl"
+    let now = ServerNative.now_ms()
+    let line = "{\"ts_ms\":${now},\"user_id\":\"${json_escape(user_id)}\",\"tenant_id\":\"${json_escape(tenant_id)}\",\"command\":\"${json_escape(command)}\",\"args\":${std.json.encode<Vec<str>>(args)},\"exit_code\":${exit_code},\"timed_out\":${timed_out},\"cwd\":\"${json_escape(cwd)}\"}\n"
+    let existing_text = try {
+        std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded_nofollow(path, EXEC_AUDIT_MAX_BYTES)?.view_of())
+    } catch {
+        std.sys.IoError { .. } => "",
+    }
+    let payload = if (existing_text.len() + line.len() > EXEC_AUDIT_MAX_BYTES) {
+        line.clone()
+    } else {
+        "${existing_text}${line}"
+    }
+    exec_audit_write(path, payload) catch {
+        cosmos.contracts.AppError { .. } => {
+            // Best-effort: an audit write failure must not fail the console response.
+        },
+    }
+}
+
+fn exec_audit_write(path: str, payload: str) -> () needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let af = std.sys.AtomicFile.create(path, 384u32) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "exec_audit_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.write_all(std.bytes.of_str(payload).view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "exec_audit_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "exec_audit_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}
+
+/// POST /api/v1/workspace/exec — run one guarded command in the workspace root.
+pub fn handle_workspace_exec(
+    state_root: str,
+    workspace_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let input = std.json.decode<ExecInput>(req.body.clone()) catch {
+        _ => return exec_bad("invalid_exec_json"),
+    }
+    let command = input.command.trim()
+    if (!exec_command_safe(command) || command.len() > EXEC_MAX_COMMAND) { return exec_bad("command_invalid") }
+    if (input.args.len() > EXEC_MAX_ARGS) { return exec_bad("too_many_args") }
+    let args: Vec<str> = []
+    for a in input.args {
+        if (a.len() > EXEC_MAX_ARG_LEN || a.contains("\0") || a.contains("\n") || a.contains("\r")) {
+            return exec_bad("arg_invalid")
+        }
+        args.push(a.clone())
+    }
+    let binary = match exec_resolve_binary(command) {
+        .Some(b) => b,
+        .None => return HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "program_not_found"), set_cookie: .None },
+    }
+    let root = workspace_root.trim()
+    if (root.is_empty() || !root.starts_with("/")) {
+        return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "workspace_root_failed"), set_cookie: .None }
+    }
+    // Minimal explicit env — never forwards the server's secrets.
+    let env_entries: Vec<(str, str)> = []
+    env_entries.push(("PATH".clone(), std.sys.Env.var("PATH") ?? "/usr/bin:/bin"))
+    env_entries.push(("HOME".clone(), std.sys.Env.var("HOME") ?? "/tmp"))
+    env_entries.push(("LANG".clone(), std.sys.Env.var("LANG") ?? "C.UTF-8"))
+    let started = ServerNative.now_ms()
+    let result = try {
+        cosmos.providers.run_resolved_binary(binary, args, root, env_entries, EXEC_TIMEOUT_NS, EXEC_MAX_OUTPUT_BYTES)?
+    } catch {
+        e => return app_error_reply(e),
+    }
+    let duration = if (ServerNative.now_ms() > started) { (ServerNative.now_ms() - started).to_u64() } else { 0u64 }
+    exec_audit_append(
+        state_root,
+        resolved.auth.user_id.clone(),
+        resolved.auth.tenant_id.clone(),
+        command.clone(),
+        args.clone(),
+        root.clone(),
+        result.exit_code,
+        result.timed_out,
+    )
+    let truncated = result.stdout_text.len() >= EXEC_MAX_OUTPUT_BYTES || result.stderr_text.len() >= EXEC_MAX_OUTPUT_BYTES
+    let body = std.json.encode<ExecResultBody>(ExecResultBody {
+        ok: true,
+        exit_code: result.exit_code,
+        timed_out: result.timed_out,
+        stdout: result.stdout_text,
+        stderr: result.stderr_text,
+        truncated,
+        duration_ms: duration,
+    })
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
