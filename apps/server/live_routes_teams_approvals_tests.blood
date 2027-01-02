@@ -1,7 +1,7 @@
 namespace cosmos.server
 
 test "teams routes roundtrip create list get invite" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -66,7 +66,7 @@ test "teams routes roundtrip create list get invite" {
 }
 
 test "approvals routes roundtrip create list get decide" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -142,7 +142,7 @@ test "approvals routes roundtrip create list get decide" {
 }
 
 test "approvals persist across handler invocations in TempDir" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -181,7 +181,7 @@ test "approvals persist across handler invocations in TempDir" {
 }
 
 test "teams approvals dispatch gate unauthenticated with 401" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {

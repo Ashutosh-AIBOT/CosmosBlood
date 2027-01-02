@@ -113,7 +113,8 @@ pub fn main() -> u8
     // cdp.Host: the upstream-sanctioned host layer bundling the CDP chain's
     // service deps (TLS + DNS + sys). Loopback ws:// CDP performs no handshake;
     // wss:// would need the unaudited TLS layer (ticket 127 note).
-    provide { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, cdp.Host, tls.Disabled } {
+    let oauth_fetch_cfg = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, cdp.Host, tls.Disabled, http.ClientFetch(oauth_fetch_cfg) } {
         run_server()
     }
 }

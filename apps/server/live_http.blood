@@ -112,3 +112,7 @@ pub fn files_rename_response(path: str, new_path: str) -> str {
 pub fn files_delete_response(path: str) -> str {
     "{\"ok\":true,\"path\":\"${json_escape(path)}\",\"action\":\"delete\"}"
 }
+
+/// Shared ClientFetch config for tests (and any local-HTTP seam): cleartext +
+/// private IPs allowed, matching the desktop loopback deployment.
+pub const oauth_test_cfg: http.ClientFetchConfig = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }

@@ -176,7 +176,7 @@ pub fn dispatch_live_guarded(
     secure_cookie: bool,
     p: str,
 ) -> HttpReply
-    needs { std.sys.Clock, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls,  std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Net, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Clock, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, http.Client, http.ClientFetchCtrl,  std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Net, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     match header_value(req, "x-cosmos-scope-id") {
         .Some(raw) => {

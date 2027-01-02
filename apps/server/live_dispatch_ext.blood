@@ -40,7 +40,7 @@ fn ext_bad_json() -> HttpReply {
 
 /// Extended dispatch for new routes (Wave C). Returns `.None` if no route matches.
 pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> Option<HttpReply>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, http.Client, http.ClientFetchCtrl, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let m = req.method.trim().upper()
     let p = req.path.trim()
@@ -112,7 +112,7 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
             let slash_idx = rest.find("/") ?? rest.len()
             if (slash_idx < rest.len()) {
                 let provider = rest[0..slash_idx]
-                return .Some(handle_oauth_callback(provider, req.query, db))
+                return .Some(handle_oauth_callback_exchange(provider, req.query, db))
             }
             return .Some(handle_oauth_config())
         }

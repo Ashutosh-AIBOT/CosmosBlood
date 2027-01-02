@@ -1,7 +1,7 @@
 namespace cosmos.server
 
 test "mcp surface status catalog and servers" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -54,7 +54,7 @@ test "mcp surface status catalog and servers" {
 }
 
 test "mcp surface routes are wired in dispatch" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {

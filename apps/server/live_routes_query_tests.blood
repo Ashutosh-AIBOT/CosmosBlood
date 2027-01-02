@@ -31,7 +31,7 @@ fn q_tests_ev_req(cursor: Option<str>, headers: Vec<HttpHeader>) -> HttpRequest 
 }
 
 test "query submit starts turn publishes frame and events drain by cursor" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -75,7 +75,7 @@ test "query submit starts turn publishes frame and events drain by cursor" {
 }
 
 test "query queue mode enqueues and thread queue lists item" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -111,7 +111,7 @@ test "query queue mode enqueues and thread queue lists item" {
 }
 
 test "steer on active turn publishes steered frame" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -146,7 +146,7 @@ test "steer on active turn publishes steered frame" {
 }
 
 test "query and events require auth valid idempotency key and cursor" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -186,7 +186,7 @@ test "query and events require auth valid idempotency key and cursor" {
 }
 
 test "chat sse drains hub frames before canned turn ready" {
-    provide { cdp.Host, tls.Disabled } {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {

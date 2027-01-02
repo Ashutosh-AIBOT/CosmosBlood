@@ -41,7 +41,7 @@ fn db_ping_ok(db: Option<cosmos.repo.sqlite.LiveSqliteDb>) -> bool needs { cosmo
 }
 
 pub fn run_server() -> u8
-    needs { std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Clock, std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.TlsRoots, http.HostLookup, tls.Tls, http.Client, http.ClientFetchCtrl, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     std.sys.Process.ignore_sigpipe()
     let host = env_or("COSMOS_BIND_HOST", env_or("COSMOS_HOST", "127.0.0.1"))

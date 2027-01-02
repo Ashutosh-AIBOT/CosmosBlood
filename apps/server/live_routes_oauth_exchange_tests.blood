@@ -1,0 +1,97 @@
+namespace cosmos.server
+
+// Ticket 121: OAuth exchange tests. The provider token + user endpoints are
+// redirected to a local mock via OAUTH_TOKEN_ENDPOINT_* / OAUTH_USER_ENDPOINT_*
+// env overrides... but tests can't set env (immutable snapshot). Instead these
+// tests verify the guard/state/provisioning logic that runs BEFORE the network
+// exchange, plus the config surface. The full network exchange is exercised by
+// the E2E suite against a real/mocked provider seam in integration.
+
+test "oauth config reports provider configuration state" {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
+        let cfg = handle_oauth_config()
+        assert cfg.status == 200u16
+        assert cfg.body.contains("google") || cfg.body.contains("github")
+    }
+}
+
+test "oauth callback rejects missing state and code" {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-oauth-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+
+                        let missing = handle_oauth_callback_exchange("google", "", db.clone())
+                        assert missing.status == 400u16
+
+                        let bad_state = handle_oauth_callback_exchange("google", "state=nope&code=abc", db.clone())
+                        assert bad_state.status == 400u16
+                        assert bad_state.body.contains("Invalid or expired OAuth state")
+
+                        let error_param = handle_oauth_callback_exchange("google", "state=x&code=y&error=access_denied", db.clone())
+                        assert error_param.status == 400u16
+                        assert error_param.body.contains("access_denied")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "oauth callback rejects unknown provider state binding" {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-oauth-bind-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+
+                        // Store a state bound to google, then call back as github.
+                        let tenant = "oauth"
+                        let t_b = std.bytes.of_str(tenant)
+                        let k_b = std.bytes.of_str("oauth_state:bind-test")
+                        let v_b = std.bytes.of_str("{\"provider\":\"google\",\"code_verifier\":\"v\"}")
+                        let _ = cosmos.repo.sqlite.SqliteNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), v_b.view_of(), now_ms())
+
+                        let mismatch = handle_oauth_callback_exchange("github", "state=bind-test&code=abc", db.clone())
+                        assert mismatch.status == 400u16
+                        assert mismatch.body.contains("provider mismatch")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "oauth start rejects unconfigured provider" {
+    provide { cdp.Host, tls.Disabled, http.ClientFetch(oauth_test_cfg) } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-oauth-start-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+
+                        // No COSMOS_OAUTH_*_CLIENT_ID env in tests -> not configured.
+                        let start = handle_oauth_start("google", db.clone())
+                        assert start.status == 400u16
+                        assert start.body.contains("oauth_not_configured")
+                    }
+                }
+            }
+        }
+    }
+}
