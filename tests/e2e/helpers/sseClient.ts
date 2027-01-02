@@ -13,7 +13,7 @@ export interface SseResult {
  * Falls back to failing on timeout (5s) or transport error.
  */
 export async function assertSseConnected(page: Page, url: string, timeoutMs = 5000): Promise<SseResult> {
-  return page.evaluate(async (url, timeoutMs) => {
+  return page.evaluate(async ({ url, timeoutMs }) => {
     return new Promise<SseResult>((resolve) => {
       let resolved = false;
       const finish = (result: SseResult) => {
@@ -31,5 +31,5 @@ export async function assertSseConnected(page: Page, url: string, timeoutMs = 50
         if (!resolved) finish({ ok: false, error: 'error' });
       };
     });
-  }, url, timeoutMs);
+  }, { url, timeoutMs });
 }

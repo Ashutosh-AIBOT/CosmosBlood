@@ -7,7 +7,7 @@ const OWNER = {
   password: 'CosmosOwner!234',
 };
 
-const MODE_LABELS = ['Workspace', 'Profile', 'AI', 'Settings'] as const;
+const MODE_MENU_IDS = ['workspace', 'profile', 'ai', 'settings'] as const;
 const EXPECTED_SECTION_COUNT = 17;
 const SETTINGS_SECTIONS = [
   'Profile',
@@ -42,7 +42,8 @@ async function uiLogin(page: Page) {
   await identifier.fill(OWNER.email);
   await page.getByTestId('auth-password-input').fill(OWNER.password);
   await page.getByTestId('auth-submit-btn').click();
-  await expect(page.getByRole('navigation', { name: 'Cosmos modes' })).toBeVisible();
+  // Post-login shell: the topbar (mode switcher + agent orb + hierarchy orbs).
+  await expect(page.getByTestId('cosmos-topbar')).toBeVisible();
 }
 
 function trackErrors(page: Page) {
@@ -165,16 +166,21 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
     const { consoleErrors, pageErrors } = trackErrors(page);
     await uiLogin(page);
 
-    const themeToggle = page.getByRole('button', { name: /^(Dark|Light)$/ });
-    await expect(themeToggle).toBeVisible();
+    // Theme lives in Settings → Appearance (select cascades instantly).
+    await page.getByTestId('topbar-mode-btn').click();
+    await page.getByTestId('mode-menu-settings').click();
+    const settings = page.getByLabel('Global Settings Hub');
+    await expect(settings).toBeVisible();
+    await settings.getByRole('button', { name: 'Appearance', exact: true }).click();
+    const appearance = page.locator('section[aria-label="Appearance"]');
+    await expect(appearance).toBeVisible();
+    const themeSelect = appearance.getByLabel('Theme');
+    await expect(themeSelect).toBeVisible();
     const before = await page.evaluate(() => document.documentElement.dataset.theme ?? '');
-    const labelBefore = (await themeToggle.textContent())?.trim() ?? '';
-    await themeToggle.click();
+    await themeSelect.selectOption('light');
     const after = await page.evaluate(() => document.documentElement.dataset.theme ?? '');
-    const labelAfter = (await themeToggle.textContent())?.trim() ?? '';
+    expect(after).toBe('light');
     expect(after).not.toBe(before);
-    expect(labelAfter).not.toBe(labelBefore);
-    expect(['dark', 'light']).toContain(after);
 
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
@@ -192,11 +198,11 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
 
     const input = page.getByPlaceholder('Jump to a mode, setting, or action...');
     await input.fill('Appearance');
-    await expect(page.getByRole('option', { name: /^Appearance Settings ·/ })).toBeVisible();
+    await expect(page.getByRole('option', { name: /^Appearance/ }).first()).toBeVisible();
     await input.press('Enter');
 
     await expect(page.getByLabel('Global Settings Hub')).toBeVisible();
-    await expect(page.getByRole('heading', { name: 'Appearance' })).toBeVisible();
+    await expect(page.locator('.cosmos-settings-heading', { hasText: 'Appearance' })).toBeVisible();
     await expect(
       settingsSectionButton(page, 'Appearance'),
     ).toHaveAttribute('aria-current', 'page');
@@ -237,26 +243,31 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
       });
     }, csrfToken);
 
-    const nav = page.getByRole('navigation', { name: 'Cosmos modes' });
-    await expect(nav).toBeVisible();
-    for (const label of MODE_LABELS) {
-      await expect(nav.getByRole('button', { name: label, exact: true })).toBeVisible();
+    // The 4 modes live in the topbar mode switcher popover.
+    await page.getByTestId('topbar-mode-btn').click();
+    const popover = page.getByTestId('workspace-view-popover');
+    await expect(popover).toBeVisible();
+    for (const id of MODE_MENU_IDS) {
+      await expect(popover.getByTestId(`mode-menu-${id}`)).toBeVisible();
     }
+    await popover.getByTestId('mode-menu-settings').click();
 
-    await expect(page.getByText('AI CLI Registry')).toBeVisible();
-    await expect(page.getByText('8 detected entries')).toBeVisible();
-    // 8 canonical CLI entries render as direct rows within the CLI registry section.
-    await expect(
-      page.getByLabel('Registered CLIs').locator('.cosmos-list > .cosmos-row.cosmos-card'),
-    ).toHaveCount(8);
-
-    await nav.getByRole('button', { name: 'Settings', exact: true }).click();
     const settings = page.getByLabel('Global Settings Hub');
     await expect(settings).toBeVisible();
+
+    // CLI registry: the AI accounts section renders one card per detected CLI.
+    await settings.getByRole('button', { name: 'AI accounts', exact: true }).click();
+    const aiSection = page.locator('section[aria-label="AI accounts"]');
+    await expect(aiSection).toBeVisible();
+    await expect(aiSection.locator('.cli-card')).toHaveCount(8);
+    await expect(aiSection.getByText(/CLIs detected/)).toBeVisible();
+
+    // All 17 settings sections render in the hub nav.
+    await settings.getByRole('button', { name: 'Profile', exact: true }).click();
     for (const name of SETTINGS_SECTIONS) {
       await expect(settings.getByRole('button', { name, exact: true })).toBeVisible();
     }
-    const sectionButtons = settings.locator('.cosmos-settings-nav button');
+    const sectionButtons = settings.locator('.cosmos-settings-nav-item');
     await expect(sectionButtons).toHaveCount(EXPECTED_SECTION_COUNT);
 
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
