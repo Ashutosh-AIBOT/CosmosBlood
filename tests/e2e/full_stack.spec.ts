@@ -292,16 +292,17 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });
 
-  test('tools: workspace console runs a real command end-to-end', async ({ page }) => {
+  test('tools: terminal session runs a real command end-to-end', async ({ page }) => {
     const { consoleErrors, pageErrors } = trackErrors(page);
     await uiLogin(page);
     await page.getByTestId('topbar-agent-orb').click();
     await page.getByTestId('tool-open-terminal').click();
-    await page.getByTestId('terminal-command').fill('echo');
-    await page.getByTestId('terminal-args').fill('cosmos-console-ok');
-    await page.getByTestId('terminal-run').click();
-    await expect(page.getByTestId('terminal-output')).toBeVisible();
-    await expect(page.getByTestId('terminal-stdout')).toContainText('cosmos-console-ok');
+    await page.getByTestId('terminal-session-start').click();
+    await page.getByTestId('terminal-session-input').fill('echo pty-session-e2e');
+    await page.getByTestId('terminal-session-send').click();
+    // Real detached sh -i session: command executes, output drains via cursor.
+    await expect(page.getByTestId('terminal-output')).toContainText('pty-session-e2e', { timeout: 20000 });
+    await page.getByTestId('terminal-session-end').click();
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });
