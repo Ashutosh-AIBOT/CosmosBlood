@@ -64,7 +64,7 @@ test "find_browser rejects a missing explicit path" {
 }
 
 test "launch fails fast when the browser exits during startup and removes its profile" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         let exe = "/usr/bin/false"
         let exists: Option<bool> = try std.sys.Fs.exists(exe)
         if exists != .Some(true) { return }

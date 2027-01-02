@@ -7,6 +7,7 @@ priv fn live_close(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } {
     let res = try Browser.close(move b)
     assert res.is_ok()
@@ -38,7 +39,7 @@ priv fn live_options() -> LaunchOptions needs { std.sys.Env } {
 
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser.
 test "live: launch, navigate, type, click, read, screenshot and pdf" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let b = Browser.launch(live_options())?
         defer live_close(move b)
@@ -73,7 +74,7 @@ test "live: launch, navigate, type, click, read, screenshot and pdf" {
 
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser.
 test "live: network events, extra headers, blocked urls and cookie lifecycle" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let b = Browser.launch(live_options())?
         defer live_close(move b)
@@ -113,7 +114,7 @@ test "live: network events, extra headers, blocked urls and cookie lifecycle" {
 
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser.
 test "live: console messages, uncaught errors, dialogs and download behavior" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let b = Browser.launch(live_options())?
         defer live_close(move b)
@@ -154,7 +155,7 @@ test "live: console messages, uncaught errors, dialogs and download behavior" {
 
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser.
 test "live: init scripts, wait_for_url, wait_for_function, hover, scroll and select" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let b = Browser.launch(live_options())?
         defer live_close(move b)
@@ -252,6 +253,7 @@ priv fn stop_loopback(port: u16) needs { std.sys.Net } {
 
 priv fn run_loopback_client(base: str, upload_path: str) needs {
     cdp.Host,
+    tls.Tls,
 } fails { Error } {
     let b = Browser.launch(live_options())?
     defer live_close(move b)
@@ -305,7 +307,7 @@ priv fn run_loopback_client(base: str, upload_path: str) needs {
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser against a local
 // loopback HTTP server.
 test "live: loopback HTTP headers, blocking, body, contexts and file upload" {
-    provide { cdp.Host, std.tasks.PoolTasks } {
+    provide { cdp.Host, std.tasks.PoolTasks, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let tmp = std.r#test.TempDir.with_prefix("cdp-upload-")?
         defer std.r#test.TempDir.close_quiet(move tmp)
@@ -332,7 +334,7 @@ test "live: loopback HTTP headers, blocking, body, contexts and file upload" {
 
 // Runs only with CDP_LIVE=1 because it launches a real Chromium-based browser.
 test "live: Fetch interception fulfills mock response and fails aborted request" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_LIVE") is .None { return }
         let b = Browser.launch(live_options())?
         defer live_close(move b)
@@ -367,7 +369,7 @@ test "live: Fetch interception fulfills mock response and fails aborted request"
 // Runs only with CDP_ENDPOINT=host:port pointing at a browser started with
 // --remote-debugging-port. Closing must leave that external browser running.
 test "live: connect_endpoint attaches to a running browser without owning it" {
-    provide { cdp.Host } {
+    provide { cdp.Host, tls.Disabled } {
         if std.sys.Env.var("CDP_ENDPOINT") is .None { return }
         let endpoint = std.sys.Env.var("CDP_ENDPOINT") ?? ""
         let b = Browser.connect_endpoint(endpoint)?

@@ -84,3 +84,38 @@ test "browser preview validates scheme blocks ssrf and requires auth" {
         }
     }
 }
+test "browser capture validates auth csrf scheme and ssrf" {
+    // cdp.Host: the capture route's CDP chain resolves through the bundled host layer.
+    provide { cdp.Host, tls.Disabled } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-capture-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+
+                        let un = handle_browser_capture(req("POST", "/api/v1/browser/capture", [], "{\"url\":\"https://example.com\"}"), db.clone())
+                        assert un.status == 401u16
+
+                        let no_csrf = handle_browser_capture(req("POST", "/api/v1/browser/capture", tools_cookie_vec(raw_token.clone()), "{\"url\":\"https://example.com\"}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let bad_json = handle_browser_capture(req("POST", "/api/v1/browser/capture", auth, "not json"), db.clone())
+                        assert bad_json.status == 400u16
+
+                        let bad_scheme = handle_browser_capture(req("POST", "/api/v1/browser/capture", auth, "{\"url\":\"ftp://example.com\"}"), db.clone())
+                        assert bad_scheme.status == 400u16
+
+                        let ssrf = handle_browser_capture(req("POST", "/api/v1/browser/capture", auth, "{\"url\":\"http://127.0.0.1:9222/x\"}"), db.clone())
+                        assert ssrf.status == 403u16
+                    }
+                }
+            }
+        }
+    }
+}

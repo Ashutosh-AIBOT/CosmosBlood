@@ -7,6 +7,7 @@ priv fn net_close(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } {
     let res = try Browser.close(move b)
     assert res.is_ok()
@@ -73,7 +74,7 @@ test "response body handles plain text, base64 text, binary and malformed payloa
 }
 
 test "wait_response skips non-matching responses and keeps them buffered" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = net_mock()
         m.push_incoming("{\"method\":\"Network.responseReceived\",\"sessionId\":\"S1\",\"params\":{\"requestId\":\"R1\",\"response\":{\"url\":\"https://cdn.example.com/app.js\",\"status\":200}}}")
         m.push_incoming("{\"method\":\"Network.responseReceived\",\"sessionId\":\"S2\",\"params\":{\"requestId\":\"ROTHER\",\"response\":{\"url\":\"https://api.example.com/prices\",\"status\":200}}}")
@@ -96,7 +97,7 @@ test "wait_response skips non-matching responses and keeps them buffered" {
 }
 
 test "wait_loading_finished correlates requestId and fails fast on loadingFailed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = net_mock()
         m.push_incoming("{\"method\":\"Network.loadingFinished\",\"sessionId\":\"S1\",\"params\":{\"requestId\":\"R_OTHER\",\"encodedDataLength\":10}}")
         m.push_incoming("{\"method\":\"Network.loadingFinished\",\"sessionId\":\"S1\",\"params\":{\"requestId\":\"R_OK\",\"encodedDataLength\":512}}")
@@ -125,7 +126,7 @@ test "wait_loading_finished correlates requestId and fails fast on loadingFailed
 }
 
 test "response_body, headers, block_urls and cookie helpers encode commands and validate input" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = net_mock()
         m.on_method("Network.getResponseBody", "{\"body\":\"ok\",\"base64Encoded\":false}")
         m.on_method("Network.setExtraHTTPHeaders", "{}")

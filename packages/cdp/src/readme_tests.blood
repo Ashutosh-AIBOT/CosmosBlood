@@ -2,7 +2,7 @@ namespace cdp
 
 // Mirrors the "Testing without a browser" snippet in README.md so it stays compilable.
 fn check_title(mut b: cdp.Browser) needs {
-    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random,
+    std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, tls.Tls,
 } fails { cdp.Error } {
     let page = b.new_page()?
     assert b.title(page)? == "Hi"
@@ -10,7 +10,7 @@ fn check_title(mut b: cdp.Browser) needs {
 }
 
 test "readme: title" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = cdp.MockTransport.new()
         m.on_method("Target.createTarget", "{\"targetId\":\"T1\"}")
         m.on_method("Target.attachToTarget", "{\"sessionId\":\"S1\"}")

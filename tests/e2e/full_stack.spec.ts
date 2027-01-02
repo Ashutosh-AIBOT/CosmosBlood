@@ -306,15 +306,18 @@ test.describe.serial('full stack live UI (real Chromium, zero route mocks)', () 
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });
 
-  test('tools: browser preview captures a real headless page', async ({ page }) => {
+  test('tools: browser capture runs a real CDP session', async ({ page }) => {
     const { consoleErrors, pageErrors } = trackErrors(page);
     await uiLogin(page);
     await page.getByTestId('topbar-agent-orb').click();
     await page.getByTestId('tool-open-browser').click();
     await page.getByTestId('browser-url').fill('https://example.com');
     await page.getByTestId('browser-preview-btn').click();
-    // Real headless chromium render + capture: allow a generous timeout.
-    await expect(page.getByTestId('browser-preview-img')).toBeVisible({ timeout: 45000 });
+    // Real headless chromium CDP session (launch → navigate → screenshot/title →
+    // close): allow a generous timeout for chromium startup + fetch.
+    await expect(page.getByTestId('browser-preview-img')).toBeVisible({ timeout: 60000 });
+    // The title arrives over CDP — proof this is a real session, not a stub.
+    await expect(page.getByTestId('browser-title')).toContainText('Example Domain');
     expect(consoleErrors, `console errors: ${consoleErrors.join(' | ')}`).toEqual([]);
     expect(pageErrors, `page errors: ${pageErrors.join(' | ')}`).toEqual([]);
   });

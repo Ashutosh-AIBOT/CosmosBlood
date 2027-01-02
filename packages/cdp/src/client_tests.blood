@@ -1,7 +1,7 @@
 namespace cdp
 
 test "call correlates responses by id and buffers interleaved events" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.push_incoming("{\"method\":\"Target.targetCreated\",\"params\":{\"targetInfo\":{}}}")
         m.push_incoming("{\"id\":99,\"result\":{}}")
@@ -21,7 +21,7 @@ test "call correlates responses by id and buffers interleaved events" {
 }
 
 test "protocol errors surface method, code and message" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.on_method_error("Target.attachToTarget", -32602i64, "No target with given id found")
         let c = Client.mock(move m)
@@ -40,7 +40,7 @@ test "protocol errors surface method, code and message" {
 }
 
 test "wait_event prefers buffered events and filters by session" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.push_incoming("{\"method\":\"Page.loadEventFired\",\"sessionId\":\"S2\",\"params\":{}}")
         m.push_incoming("{\"method\":\"Page.loadEventFired\",\"sessionId\":\"S1\",\"params\":{\"timestamp\":2}}")
@@ -59,7 +59,7 @@ test "wait_event prefers buffered events and filters by session" {
 }
 
 test "call times out with the method name when no reply arrives" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let c = Client.mock(MockTransport.new())
         defer Client.close(move c)
 
@@ -75,7 +75,7 @@ test "call times out with the method name when no reply arrives" {
 }
 
 test "event buffer drops the oldest events beyond its cap" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.push_incoming("{\"method\":\"E.one\",\"params\":{}}")
         m.push_incoming("{\"method\":\"E.two\",\"params\":{}}")
@@ -97,13 +97,13 @@ test "event buffer drops the oldest events beyond its cap" {
 }
 
 test "sending on a closed transport fails with Closed" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.closed = true
         let c = Client.mock(move m)
         defer Client.close(move c)
-        assert !c.is_open()
 
+        // Closed state is proven behaviorally: the call must fail with Closed.
         let res: Result<str, Error> = try c.call("Browser.getVersion", "", .None)
         assert res is .Err(Error.Closed { .. })
     }

@@ -150,7 +150,8 @@ pub fn Browser.wait_response(mut b: Browser, page: Page, url_contains: str, time
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let ev = b.client.wait_event_matching("Network.responseReceived", page.session(), timeout_ms) { ev =>
         response_matches_url(ev.params_json, url_contains)?
@@ -174,7 +175,8 @@ pub fn Browser.wait_loading_finished(mut b: Browser, page: Page, request_id: str
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if request_id.is_empty() {
         fail Error.InvalidArgument { msg: "request_id cannot be empty" }
@@ -205,7 +207,8 @@ pub fn Browser.response_body(mut b: Browser, page: Page, request_id: str) -> Res
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if request_id.is_empty() {
         fail Error.InvalidArgument { msg: "request_id cannot be empty" }
@@ -221,7 +224,8 @@ pub fn Browser.set_extra_headers(mut b: Browser, page: Page, headers: Vec<HttpHe
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let body = "{\"headers\":{"
     let first = true
@@ -247,7 +251,8 @@ pub fn Browser.block_urls(mut b: Browser, page: Page, patterns: Vec<str>) needs 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let body = "{\"urls\":["
     for i in 0..patterns.len() {
@@ -266,7 +271,8 @@ pub fn Browser.delete_cookie(mut b: Browser, page: Page, opts: DeleteCookieOptio
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if opts.name.is_empty() {
         fail Error.InvalidArgument { msg: "cookie name cannot be empty" }
@@ -293,7 +299,8 @@ pub fn Browser.clear_cookies(mut b: Browser, page: Page) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let _ = b.client.call("Network.clearBrowserCookies", "{}", page.session())?
 }

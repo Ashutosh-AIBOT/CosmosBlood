@@ -7,6 +7,7 @@ priv fn fetch_close(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } {
     let res = try Browser.close(move b)
     assert res.is_ok()
@@ -38,7 +39,7 @@ test "parse_paused_request decodes request details, headers and optional status"
 }
 
 test "fetch enable, wait, continue, fulfill, fail and disable encode CDP frames and validate" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = fetch_mock()
         m.on_method("Fetch.enable", "{}")
         m.on_method("Fetch.disable", "{}")

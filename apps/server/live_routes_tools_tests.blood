@@ -59,7 +59,7 @@ fn tools_auth_vec(raw_token: str, csrf: str) -> Vec<HttpHeader> {
 }
 
 test "tools followups CRUD conflict and workspace revision roundtrip" {
-    provide { std.sys.Host } {
+    provide { cdp.Host, tls.Disabled } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -134,7 +134,7 @@ test "tools followups CRUD conflict and workspace revision roundtrip" {
 }
 
 test "tools thread messages usage btw compact roundtrip keeps main thread untouched" {
-    provide { std.sys.Host } {
+    provide { cdp.Host, tls.Disabled } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -183,7 +183,7 @@ test "tools thread messages usage btw compact roundtrip keeps main thread untouc
 }
 
 test "tools dispatch gates unauthenticated routes with 401 and falls through unknown subpaths" {
-    provide { std.sys.Host } {
+    provide { cdp.Host, tls.Disabled } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {

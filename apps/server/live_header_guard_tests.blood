@@ -44,7 +44,7 @@ test "scope epoch and idempotency pure helpers" {
 }
 
 test "guarded dispatch enforces scope and epoch headers" {
-    provide { std.sys.Host } {
+    provide { cdp.Host, tls.Disabled } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {
@@ -87,7 +87,7 @@ test "guarded dispatch enforces scope and epoch headers" {
 }
 
 test "guarded dispatch replays keyed mutations and rejects key reuse" {
-    provide { std.sys.Host } {
+    provide { cdp.Host, tls.Disabled } {
         provide { cosmos.repo.sqlite.SqliteNative } {
             provide { cosmos.repo.sqlite.SqliteAuthNative } {
                 provide { cosmos.security.CryptoNative } {

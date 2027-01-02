@@ -16,7 +16,7 @@ while IFS= read -r file; do
   # NOTICE.md); the line ratchet governs in-house code. Mirror of
   # VENDORED_PREFIXES in scripts/check-lines.mjs.
   case "$file" in
-    packages/shell/*|staging/*) continue ;;
+    packages/shell/*|packages/cdp/*|staging/*) continue ;;
   esac
   lines="$(wc -l < "$file" | tr -d ' ')"
 

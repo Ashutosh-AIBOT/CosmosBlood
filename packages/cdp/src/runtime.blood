@@ -136,7 +136,8 @@ pub fn Browser.wait_dialog(mut b: Browser, page: Page, timeout_ms: u64) -> Dialo
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let ev = b.client.wait_event("Page.javascriptDialogOpening", page.session(), timeout_ms)?
     parse_dialog(ev.params_json)?
@@ -147,7 +148,8 @@ pub fn Browser.handle_dialog(mut b: Browser, page: Page, accept: bool, prompt_te
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let accept_s = if accept { "true" } else { "false" }
     let params = "{\"accept\":$accept_s"
@@ -188,7 +190,8 @@ pub fn Browser.set_download_behavior(
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let needs_path = behavior == .Allow || behavior == .AllowAndName
     if needs_path {
