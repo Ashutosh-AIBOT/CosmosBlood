@@ -171,6 +171,7 @@ export function CosmosAgentPanel({
             contextPercent: s.contextPercent,
             tokenEstimate: s.tokenEstimate,
             csrfToken: s.csrfToken,
+            threadId: s.activeThreadId,
             onOpenSettingsSection,
           }}
         />

@@ -23,6 +23,7 @@ export interface ToolRuntimeContext {
   contextPercent: number;
   tokenEstimate: number;
   csrfToken?: string | null;
+  threadId?: string | null;
   onOpenSettingsSection?: (section: 'ai-accounts' | 'mcp-servers') => void;
 }
 
@@ -31,8 +32,9 @@ export type RegisteredToolComponent = ComponentType<ToolRuntimeContext>;
 const TOOL_COMPONENTS: Record<AgentToolId, RegisteredToolComponent> = {
   browser: () => createElement(BrowserTool),
   files: (ctx) => createElement(FilesTool, { csrfToken: ctx.csrfToken }),
-  review: () => createElement(ReviewTool),
-  followups: () => createElement(FollowupsTool),
+  review: (ctx) => createElement(ReviewTool, { csrfToken: ctx.csrfToken }),
+  followups: (ctx) =>
+    createElement(FollowupsTool, { csrfToken: ctx.csrfToken, threadId: ctx.threadId }),
   terminal: () => createElement(TerminalTool),
   context: (ctx) =>
     createElement(ContextTool, {
@@ -45,7 +47,8 @@ const TOOL_COMPONENTS: Record<AgentToolId, RegisteredToolComponent> = {
       tokenEstimate: ctx.tokenEstimate,
       onOpenSettingsSection: ctx.onOpenSettingsSection,
     }),
-  sidechat: () => createElement(SideChatTool),
+  sidechat: (ctx) =>
+    createElement(SideChatTool, { csrfToken: ctx.csrfToken, threadId: ctx.threadId }),
 };
 
 export function listRegisteredTools(): readonly AgentToolDescriptor[] {

@@ -9,4 +9,61 @@
     gap: 6px;
     font-size: calc(var(--ui-scale, 1) * 12px);
   }
+  :where(.cosmos-tool-followups-form) {
+    display: flex;
+    gap: 6px;
+  }
+  :where(.cosmos-tool-followups-input) {
+    flex: 1;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+  }
+  :where(.cosmos-tool-followups-btn) {
+    padding: 5px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+    cursor: pointer;
+  }
+  :where(.cosmos-tool-followups-btn:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+  :where(.cosmos-tool-followups-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  :where(.cosmos-tool-followups-item) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+  }
+  :where(.cosmos-tool-followups-item.is-done .cosmos-tool-followups-text) {
+    text-decoration: line-through;
+    opacity: 0.6;
+  }
+  :where(.cosmos-tool-followups-text) {
+    flex: 1;
+    word-break: break-word;
+  }
+  :where(.cosmos-tool-followups-pin),
+  :where(.cosmos-tool-followups-delete) {
+    border: none;
+    background: transparent;
+    color: var(--text-muted, var(--text));
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+  :where(.cosmos-tool-followups-pin.is-pinned) {
+    color: var(--accent, currentColor);
+  }
 }

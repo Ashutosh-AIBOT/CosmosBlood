@@ -73,6 +73,7 @@ export function ToolLauncher({ onSelectTool }: ToolLauncherProps): React.JSX.Ele
             key={tool.id}
             type="button"
             className="cosmos-tool-card"
+            data-testid={`tool-open-${tool.id}`}
             onClick={() => onSelectTool(tool.id)}
           >
             <span className="cosmos-tool-card-left">

@@ -9,4 +9,59 @@
     gap: 6px;
     font-size: calc(var(--ui-scale, 1) * 12px);
   }
+  :where(.cosmos-tool-sidechat-form) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  :where(.cosmos-tool-sidechat-input) {
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+    resize: vertical;
+    font: inherit;
+  }
+  :where(.cosmos-tool-sidechat-btn) {
+    align-self: flex-end;
+    padding: 5px 12px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+    cursor: pointer;
+  }
+  :where(.cosmos-tool-sidechat-btn:disabled) {
+    opacity: 0.5;
+    cursor: default;
+  }
+  :where(.cosmos-tool-sidechat-result) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+  }
+  :where(.cosmos-tool-sidechat-recent) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  :where(.cosmos-tool-sidechat-snippet) {
+    display: flex;
+    gap: 6px;
+    padding: 4px 6px;
+    border-left: 2px solid var(--line);
+    word-break: break-word;
+  }
+  :where(.cosmos-tool-sidechat-reply) {
+    padding: 6px 8px;
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface);
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
 }

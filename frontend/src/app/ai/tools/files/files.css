@@ -90,4 +90,108 @@
     gap: 4px;
     font-size: calc(var(--ui-scale, 1) * 12px);
   }
+  :where(.cosmos-tool-files-tabs) {
+    display: flex;
+    gap: 4px;
+  }
+  :where(.cosmos-tool-files-tab) {
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: transparent;
+    color: var(--text-muted, var(--text));
+    cursor: pointer;
+  }
+  :where(.cosmos-tool-files-tab.is-active) {
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+  }
+  :where(.cosmos-tool-files-newform) {
+    display: flex;
+    gap: 6px;
+  }
+  :where(.cosmos-tool-files-crumbs) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  :where(.cosmos-tool-files-crumb) {
+    border: none;
+    background: transparent;
+    color: var(--text-muted, var(--text));
+    cursor: pointer;
+    padding: 2px 4px;
+  }
+  :where(.cosmos-tool-files-crumb[aria-current='page']) {
+    color: var(--text);
+    font-weight: 600;
+  }
+  :where(.cosmos-tool-files-entries) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 260px;
+    overflow-y: auto;
+  }
+  :where(.cosmos-tool-files-entry) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 6px;
+    border: 1px solid transparent;
+    border-radius: var(--r-sm, 6px);
+    background: transparent;
+    color: var(--text);
+    cursor: pointer;
+    text-align: left;
+  }
+  :where(.cosmos-tool-files-entry:hover:not(:disabled)) {
+    border-color: var(--line);
+    background: var(--surface-2, var(--surface));
+  }
+  :where(.cosmos-tool-files-entry:disabled) {
+    opacity: 0.45;
+    cursor: default;
+  }
+  :where(.cosmos-tool-files-entry-name) {
+    flex: 1;
+    word-break: break-all;
+  }
+  :where(.cosmos-tool-files-entry-size) {
+    font-size: calc(var(--ui-scale, 1) * 10px);
+  }
+  :where(.cosmos-tool-files-editor) {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  :where(.cosmos-tool-files-editor-head) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  :where(.cosmos-tool-files-editor-path) {
+    flex: 1;
+    word-break: break-all;
+  }
+  :where(.cosmos-tool-files-btn.is-primary) {
+    border-color: var(--accent, var(--line));
+  }
+  :where(.cosmos-tool-files-btn.is-danger) {
+    color: var(--danger, #b4544a);
+  }
+  :where(.cosmos-tool-files-textarea) {
+    width: 100%;
+    min-height: 160px;
+    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--page, var(--surface));
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    resize: vertical;
+  }
 }

@@ -42,4 +42,42 @@
     overflow-x: auto;
     white-space: pre-wrap;
   }
+  :where(.cosmos-tool-review-branches) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  :where(.cosmos-tool-review-branch-list) {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  :where(.cosmos-tool-review-branch) {
+    font-family: var(--font-mono);
+    font-size: calc(var(--ui-scale, 1) * 11px);
+    color: var(--text-muted, var(--text));
+  }
+  :where(.cosmos-tool-review-branch.is-current) {
+    color: var(--text);
+    font-weight: 600;
+  }
+  :where(.cosmos-tool-review-diffform) {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  :where(.cosmos-tool-review-diffinput) {
+    flex: 1;
+    padding: 4px 8px;
+    border: 1px solid var(--line);
+    border-radius: var(--r-sm, 6px);
+    background: var(--surface-2, var(--surface));
+    color: var(--text);
+  }
+  :where(.cosmos-tool-review-staged) {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--text-muted, var(--text));
+  }
 }

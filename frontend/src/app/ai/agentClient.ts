@@ -21,7 +21,7 @@ export interface WorkspaceGitStatus {
   status: string;
 }
 
-function buildAgentJsonHeaders(csrfToken?: string | null): Record<string, string> {
+export function buildAgentJsonHeaders(csrfToken?: string | null): Record<string, string> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   const token = typeof csrfToken === 'string' ? csrfToken.trim() : '';
   if (token) {
@@ -190,3 +190,5 @@ export async function streamAgentTurn(
   }
   return { text: replyText };
 }
+
+
