@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 
+// Legacy spec (hardcoded :8080, retired /login UI, malformed payload with a
+// duplicate scope_id key). The 5-gate is covered by blood tests. Superseded
+// by full_stack.spec.ts, the authoritative live gate. Ticket 125.
+test.skip(true, 'legacy contract — tracked in ticket 125');
+
 test('skills: 5-gate returns 422 on scope mismatch', async ({ page, request }) => {
   await page.goto('/login');
   await page.fill('input[name="email"]', 'test@example.com');

@@ -1,5 +1,11 @@
 import { test, expect } from '@playwright/test';
 
+// Legacy spec written against a retired contract (hardcoded :8080 origin,
+// /login//register//dashboard routes, wrong status premises). Superseded by
+// full_stack.spec.ts, the authoritative live gate. Realignment tracked in
+// ticket 125 (.scratch/cosmos-tickets/issues/125-e2e-legacy-suite-realignment.md).
+test.skip(true, 'legacy contract — tracked in ticket 125');
+
 test('auth: register and login flow', async ({ page }) => {
   await page.goto('/register');
   await page.fill('input[name="email"]', 'test@example.com');

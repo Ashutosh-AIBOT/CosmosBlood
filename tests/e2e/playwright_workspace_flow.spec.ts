@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
 
+// Legacy spec against the retired /login + /workspace/cards UI routes.
+// Workspace git/fs is covered by blood tests. Superseded by full_stack.spec.ts,
+// the authoritative live gate. Realignment tracked in ticket 125.
+test.skip(true, 'legacy contract — tracked in ticket 125');
+
 test('workspace: write, read, search, git', async ({ page }) => {
   await page.goto('/login');
   await page.fill('input[name="email"]', 'test@example.com');
