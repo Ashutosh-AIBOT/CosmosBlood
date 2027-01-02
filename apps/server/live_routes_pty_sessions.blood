@@ -1,0 +1,235 @@
+namespace cosmos.server
+
+// Ticket 128 handlers: interactive terminal session routes (see live_pty_store.blood).
+// POST   /api/v1/pty/sessions              spawn a detached shell session
+// GET    /api/v1/pty/sessions              list sessions (id + pid + alive)
+// GET    /api/v1/pty/sessions/:id/output   drain output from a cursor
+// POST   /api/v1/pty/sessions/:id/input    write a line to the session FIFO
+// DELETE /api/v1/pty/sessions/:id          signal the group and remove the session
+
+fn pty_unauthorized() -> HttpReply {
+    HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None }
+}
+
+fn pty_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+fn pty_missing() -> HttpReply {
+    HttpReply { status: 404u16, content_type: "application/json", body: json_error("not_found", "session_not_found"), set_cookie: .None }
+}
+
+fn pty_resolve(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb) -> Option<ResolvedSession>
+    needs {
+        std.sys.Env,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    match resolve_session_scope(db, req) {
+        .Some(r) => .Some(r),
+        .None => .None,
+    }
+}
+
+/// POST /api/v1/pty/sessions — spawn a detached interactive shell session.
+pub fn handle_pty_spawn(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Random,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match pty_resolve(req, db) {
+        .Some(r) => r,
+        .None => return pty_unauthorized(),
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let tenant = resolved.auth.tenant_id.clone()
+    let existing = pty_list_ids(state_root, tenant)
+    if (existing.len() >= PTY_SESSIONS_PER_TENANT) {
+        return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "sessions_limit_reached"), set_cookie: .None }
+    }
+    let now = now_ms().to_u64()
+    let rand = try { random_hex_16()? } catch { cosmos.contracts.AppError { .. } => "${now}".clone() }
+    let sid = "s-${now}-${rand}"
+    match pty_spawn(state_root, tenant, sid) {
+        .Ok(pid) => HttpReply {
+            status: 201u16,
+            content_type: "application/json",
+            body: "{\"ok\":true,\"id\":\"${json_escape(sid)}\",\"pid\":${pid}}",
+            set_cookie: .None,
+        },
+        .Err(kind) => HttpReply { status: 503u16, content_type: "application/json", body: json_error("upstream_unavailable", kind), set_cookie: .None },
+    }
+}
+
+/// GET /api/v1/pty/sessions — list this tenant's sessions with liveness.
+pub fn handle_pty_list(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match pty_resolve(req, db) {
+        .Some(r) => r,
+        .None => return pty_unauthorized(),
+    }
+    let tenant = resolved.auth.tenant_id.clone()
+    let ids = pty_list_ids(state_root, tenant)
+    let items: Vec<str> = []
+    for sid in ids {
+        let dir_opt = pty_dir_safe(state_root, tenant, sid)
+        match dir_opt {
+            .None => { },
+            .Some(dir) => {
+                match pty_read_pid(dir) {
+                    .Some(pid) => {
+                        let alive = pty_pid_alive(pid)
+                        items.push("{\"id\":\"${json_escape(sid)}\",\"pid\":${pid},\"alive\":${alive}}".clone())
+                    },
+                    .None => {
+                        items.push("{\"id\":\"${json_escape(sid)}\",\"pid\":0,\"alive\":false}".clone())
+                    },
+                }
+            },
+        }
+    }
+    HttpReply {
+        status: 200u16,
+        content_type: "application/json",
+        body: "{\"ok\":true,\"sessions\":[${std.text.join(items, ",")}]}",
+        set_cookie: .None,
+    }
+}
+
+/// GET /api/v1/pty/sessions/:id/output?cursor=N — drain output from a byte cursor.
+pub fn handle_pty_output(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    sid: str,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match pty_resolve(req, db) {
+        .Some(r) => r,
+        .None => return pty_unauthorized(),
+    }
+    let tenant = resolved.auth.tenant_id.clone()
+    let dir = try { pty_dir(state_root, tenant, sid.trim())? } catch {
+        cosmos.contracts.AppError { .. } => return pty_missing(),
+    }
+    let log_path = "${dir}/out.log"
+    let exists = std.sys.Fs.exists(log_path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return pty_missing() }
+    let raw = std.sys.Fs.read_regular_bounded_nofollow(log_path, PTY_MAX_OUTPUT_BYTES) catch {
+        std.sys.IoError { .. } => return pty_missing(),
+    }
+    let total = raw.len()
+    let cursor_q = query_param(req.query, "cursor") ?? "0"
+    let cursor_raw = try { std.num.parse_u64(cursor_q.trim())? } catch {
+        std.Malformed { .. } => 0u64,
+        std.Overflow {} => 0u64,
+    }
+    let cursor = if (cursor_raw > total) { total } else { cursor_raw }
+    let chunk = std.text.from_utf8_lossy(raw.view_of()[cursor..total])
+    let pid = match pty_read_pid(dir) { .Some(v) => v, .None => 0u64 }
+    let alive = if (pid > 0u64) { pty_pid_alive(pid) } else { false }
+    HttpReply {
+        status: 200u16,
+        content_type: "application/json",
+        body: "{\"ok\":true,\"next_cursor\":${total},\"alive\":${alive},\"chunk\":\"${json_escape(chunk)}\"}",
+        set_cookie: .None,
+    }
+}
+
+/// POST /api/v1/pty/sessions/:id/input — write one line to the session FIFO.
+pub fn handle_pty_input(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    sid: str,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match pty_resolve(req, db) {
+        .Some(r) => r,
+        .None => return pty_unauthorized(),
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let input = std.json.decode<PtyInputInput>(req.body.clone()) catch {
+        _ => return pty_bad("invalid_input_json"),
+    }
+    let line = input.text
+    if (line.contains("\0") || line.len() > PTY_MAX_INPUT_LINE) { return pty_bad("input_invalid") }
+    let tenant = resolved.auth.tenant_id.clone()
+    let dir = try { pty_dir(state_root, tenant, sid.trim())? } catch {
+        cosmos.contracts.AppError { .. } => return pty_missing(),
+    }
+    let fifo = "${dir}/in.fifo"
+    let exists = std.sys.Fs.exists(fifo) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return pty_missing() }
+    // ReadWrite open on a FIFO never blocks: a live session's held reader
+    // receives the bytes; a dead session drops them instead of hanging us.
+    let fd = std.sys.Fs.open(fifo, std.sys.OpenHow.ReadWrite) catch {
+        std.sys.IoError { .. } => return pty_missing(),
+    }
+    let payload = std.bytes.of_str("${line}\n")
+    let wrote = try { { std.sys.Fs.write_all(fd, payload.view_of())?; true } } catch {
+        std.sys.IoError { .. } => false,
+    }
+    std.sys.Fs.close(fd) catch { std.sys.IoError { .. } => {} }
+    if (!wrote) { return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "input_write_failed"), set_cookie: .None } }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true}", set_cookie: .None }
+}
+
+/// DELETE /api/v1/pty/sessions/:id — signal the session group and remove it.
+pub fn handle_pty_kill(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    sid: str,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs, std.sys.Process,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match pty_resolve(req, db) {
+        .Some(r) => r,
+        .None => return pty_unauthorized(),
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let tenant = resolved.auth.tenant_id.clone()
+    let ok = pty_kill(state_root, tenant, sid.trim())
+    if (!ok) { return pty_missing() }
+    HttpReply { status: 200u16, content_type: "application/json", body: "{\"ok\":true}", set_cookie: .None }
+}

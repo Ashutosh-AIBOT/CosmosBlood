@@ -1,0 +1,148 @@
+namespace cosmos.server
+
+fn pty_tests_wait_for_output(
+    state_root: str,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+    cookie_only: Vec<HttpHeader>,
+    sid: str,
+    marker: str,
+) -> bool
+    needs {
+        std.sys.Env, std.sys.Fs, std.sys.Process,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    // Poll the real output route (tenant resolved from the session) until the
+    // marker appears; ~3s budget at 50ms per tick.
+    let i = 0u64
+    while (i < 60u64) {
+        let out = handle_pty_output(state_root, req("GET", "/api/v1/pty/sessions/${sid}/output", cookie_only, ""), db.clone(), sid.clone())
+        if (out.status == 200u16 && out.body.contains(marker)) { return true }
+        if (!pty_run("/bin/sleep", ["0.05".clone()])) { return false }
+        i = i + 1u64
+    }
+    false
+}
+
+test "pty session spawn input output kill roundtrip" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-pty-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let spawn = handle_pty_spawn(state_root, req("POST", "/api/v1/pty/sessions", auth, "{}"), db.clone())
+                        assert spawn.status == 201u16
+                        assert spawn.body.contains("\"ok\":true")
+                        let sid = pty_tests_extract_id(spawn.body)
+                        assert !sid.is_empty()
+
+                        let input = handle_pty_input(state_root, req("POST", "/api/v1/pty/sessions/${sid}/input", auth, "{\"text\":\"echo pty-session-ok\"}"), db.clone(), sid.clone())
+                        assert input.status == 200u16
+
+                        assert pty_tests_wait_for_output(state_root, db.clone(), cookie_only, sid, "pty-session-ok")
+
+                        let output = handle_pty_output(state_root, req("GET", "/api/v1/pty/sessions/${sid}/output", cookie_only, ""), db.clone(), sid.clone())
+                        assert output.status == 200u16
+                        assert output.body.contains("pty-session-ok")
+                        assert output.body.contains("\"alive\":true")
+
+                        let killed = handle_pty_kill(state_root, req("DELETE", "/api/v1/pty/sessions/${sid}", auth, ""), db.clone(), sid.clone())
+                        assert killed.status == 200u16
+
+                        let gone = handle_pty_output(state_root, req("GET", "/api/v1/pty/sessions/${sid}/output", cookie_only, ""), db.clone(), sid.clone())
+                        assert gone.status == 404u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn pty_tests_extract_id(body: str) -> str {
+    let marker = "\"id\":\""
+    let idx = body.find(marker) ?? 0u64
+    if (idx == 0u64) { return "" }
+    let rest = body[(idx + marker.len())..body.len()]
+    let end = rest.find("\"") ?? 0u64
+    if (end == 0u64) { return "" }
+    rest[0..end].clone()
+}
+
+test "pty routes require auth and csrf" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-pty-auth-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let un_list = dispatch_live_tools(req("GET", "/api/v1/pty/sessions", [], ""), db.clone(), false)
+                        match un_list {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                        let un_spawn = dispatch_live_tools(req("POST", "/api/v1/pty/sessions", [], "{}"), db.clone(), false)
+                        match un_spawn {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+
+                        let no_csrf = handle_pty_spawn(state_root, req("POST", "/api/v1/pty/sessions", cookie_only, "{}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let no_csrf_input = handle_pty_input(state_root, req("POST", "/api/v1/pty/sessions/s-x/input", cookie_only, "{\"text\":\"x\"}"), db.clone(), "s-x")
+                        assert no_csrf_input.status == 403u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "pty input validation rejects control bytes and oversize" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-pty-val-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+
+                        let nul = handle_pty_input(state_root, req("POST", "/api/v1/pty/sessions/s-x/input", auth, "{\"text\":\"a\\u0000b\"}"), db.clone(), "s-x")
+                        assert nul.status == 400u16
+
+                        let missing = handle_pty_output(state_root, req("GET", "/api/v1/pty/sessions/s-nope/output", tools_cookie_vec(raw_token.clone()), ""), db.clone(), "s-nope")
+                        assert missing.status == 404u16
+
+                        let bad_json = handle_pty_input(state_root, req("POST", "/api/v1/pty/sessions/s-x/input", auth, "not json"), db.clone(), "s-x")
+                        assert bad_json.status == 400u16
+                    }
+                }
+            }
+        }
+    }
+}

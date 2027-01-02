@@ -1,0 +1,188 @@
+namespace cosmos.server
+
+// Ticket 128 store: FIFO-backed interactive terminal sessions that survive
+// across stateless HTTP requests. Each session lives at
+// <state_root>/pty/<tenant>/<sid>/ with in.fifo (input), out.log (output) and
+// pid.txt (session shell pid). Spawn: /bin/sh -c 'echo $$ >pid.txt;
+// exec 3<>in.fifo; exec sh -i <&3' with stdout/stderr appended to out.log
+// (Stream.File) and own_group; the child is DETACHED so it outlives the
+// request. Pid survives exec; liveness via /proc/<pid>; teardown via
+// /bin/kill group signal. Input opens the FIFO ReadWrite — an rdwr FIFO open
+// never blocks, so a dead session drops input instead of hanging the server.
+// NOTE: line-based (non-TTY) session — no prompt/line-editing; a real PTY
+// (first-party `pty` package, locked as a dep) awaits the in-process session
+// broker design. Documented in ticket 128.
+
+pub const PTY_SESSIONS_PER_TENANT: u64 = 4u64
+pub const PTY_MAX_OUTPUT_BYTES: u64 = 1048576u64 // 1 MiB drain window
+pub const PTY_MAX_INPUT_LINE: u64 = 4096u64
+pub const PTY_SPAWN_WAIT_MS: i64 = 2000i64
+
+@derive(Eq, Show, std.Json)
+pub struct PtyInputInput {
+    pub text: str
+}
+
+fn pty_dir(state_root: str, tenant_id: str, sid: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!chat_msg_safe_segment(tenant_id) || !chat_msg_safe_segment(sid)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "pty_path_invalid", "use_safe_identifiers")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/pty/${tenant_id.trim()}/${sid.trim()}"
+}
+
+/// Non-raising path resolution for list scans (invalid roots yield .None).
+fn pty_dir_safe(state_root: str, tenant_id: str, sid: str) -> Option<str> {
+    let dir_r = try { pty_dir(state_root, tenant_id, sid)? } catch {
+        cosmos.contracts.AppError { .. } => "",
+    }
+    if (dir_r.is_empty()) { .None } else { .Some(dir_r) }
+}
+
+fn pty_ensure_dir(dir: str) -> bool needs { std.sys.Fs } fails { cosmos.contracts.AppError } {
+    let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+    if (!exists) {
+        std.sys.Fs.make_dir_all(dir) catch {
+            std.sys.IoError { kind, path } => {
+                fail cosmos.contracts.AppError.new(.InternalError, "pty_dir_failed:${path}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+            }
+        }
+    }
+    true
+}
+
+fn pty_run(program: str, args: Vec<str>) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        program: program.clone(),
+        args: args.clone(),
+        cwd: "/".clone(),
+        env: .None,
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    try { { std.sys.Process.run(cmd)?; true } } catch {
+        std.sys.IoError { .. } => false,
+        std.sys.Nonzero { .. } => false,
+    }
+}
+
+pub fn pty_pid_alive(pid: u64) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists("/proc/${pid}") catch { std.sys.IoError { .. } => false }
+}
+
+fn pty_read_pid(dir: str) -> Option<u64> needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text("${dir}/pid.txt") catch { std.sys.IoError { .. } => "", std.Malformed { .. } => "" }
+    let t = raw.trim()
+    if (t.is_empty()) { return .None }
+    let parsed = try { std.num.parse_u64(t)? } catch {
+        std.Malformed { .. } => 0u64,
+        std.Overflow {} => 0u64,
+    }
+    if (parsed == 0u64) { .None } else { .Some(parsed) }
+}
+
+/// Spawn a detached interactive shell session. Returns the pid, or an error kind.
+/// The session shell runs under `setsid ... &` (new session + process group),
+/// so it survives the request, is killable via kill(-pid), and no IoChild
+/// handle crosses the stateless request boundary.
+pub fn pty_spawn(state_root: str, tenant_id: str, sid: str) -> Result<u64, str>
+    needs { std.sys.Fs, std.sys.Process, ServerNative }
+{
+    let dir = try { pty_dir(state_root, tenant_id, sid)? } catch {
+        cosmos.contracts.AppError { .. } => return .Err("pty_path_invalid"),
+    }
+    let ensured = try { pty_ensure_dir(dir)? } catch {
+        cosmos.contracts.AppError { .. } => false,
+    }
+    if (!ensured) {
+        return .Err("pty_dir_failed")
+    }
+    let setsid_ok = std.sys.Fs.exists("/usr/bin/setsid") catch { std.sys.IoError { .. } => false }
+    if (!setsid_ok) { return .Err("setsid_unavailable") }
+    // Line-buffered stdout so command output reaches out.log immediately
+    // (a non-TTY sh -i block-buffers until the next prompt cycle).
+    let stdbuf_ok = std.sys.Fs.exists("/usr/bin/stdbuf") catch { std.sys.IoError { .. } => false }
+    let sh_exec = if (stdbuf_ok) { "stdbuf -oL sh -i" } else { "sh -i" }
+    let fifo = "${dir}/in.fifo"
+    let has_fifo = std.sys.Fs.exists(fifo) catch { std.sys.IoError { .. } => false }
+    if (!has_fifo) {
+        if (!pty_run("/usr/bin/mkfifo", [fifo.clone()])) { return .Err("mkfifo_failed") }
+    }
+    // The inner shell writes its own pid (preserved across exec), opens the
+    // FIFO read-write on fd 3 (never blocks), and execs sh -i reading from it.
+    // fd 3 is opened BEFORE pid.txt is written: a reader exists by the time
+    // the handler sees the pid, so input writes land in the FIFO queue
+    // instead of being discarded when no reader is present.
+    let wrapper = "/usr/bin/setsid sh -c 'exec 3<>\"$$PTY_DIR/in.fifo\"; echo $$$$ >\"$$PTY_DIR/pid.txt\"; exec ${sh_exec} <&3 >>\"$$PTY_DIR/out.log\" 2>&1' >/dev/null 2>&1 &"
+    let env_vars: Vec<str> = ["PTY_DIR=${dir}", "TERM=dumb"]
+    let cmd = std.sys.Command {
+        program: "/bin/sh",
+        args: ["-c".clone(), wrapper],
+        cwd: dir.clone(),
+        env: .Some(env_vars),
+        stdout: std.sys.Stream.Null,
+        stderr: std.sys.Stream.Null,
+        timeout_ns: 0u64,
+        raw_win_args: .None,
+    }
+    let launched = try { std.sys.Process.run(cmd)? } catch {
+        std.sys.IoError { .. } => return .Err("spawn_failed"),
+        std.sys.Nonzero { .. } => return .Err("spawn_failed"),
+    }
+    let _ = launched
+    // Wait for the pid file (the shell writes it before exec'ing sh -i).
+    let deadline = ServerNative.now_ms() + PTY_SPAWN_WAIT_MS
+    let pid = 0u64
+    while (ServerNative.now_ms() < deadline) {
+        match pty_read_pid(dir) {
+            .Some(v) => {
+                pid = v
+                break
+            },
+            .None => {
+                if (!pty_run("/bin/sleep", ["0.05".clone()])) { return .Err("wait_failed") }
+            },
+        }
+    }
+    if (pid == 0u64 || !pty_pid_alive(pid)) { return .Err("session_not_started") }
+    .Ok(pid)
+}
+
+/// Signal the session's process group and remove the session directory.
+pub fn pty_kill(state_root: str, tenant_id: str, sid: str) -> bool
+    needs { std.sys.Fs, std.sys.Process }
+{
+    let dir = try { pty_dir(state_root, tenant_id, sid)? } catch {
+        cosmos.contracts.AppError { .. } => return false,
+    }
+    match pty_read_pid(dir) {
+        .Some(pid) => {
+            let _ = pty_run("/bin/kill", ["-TERM".clone(), "-${pid}".clone()])
+        },
+        .None => { },
+    }
+    std.sys.Fs.remove_tree(dir) catch { std.sys.IoError { .. } => {} }
+    true
+}
+
+/// List session ids for a tenant (directory scan; liveness checked by caller).
+pub fn pty_list_ids(state_root: str, tenant_id: str) -> Vec<str> needs { std.sys.Fs } {
+    let root_t = state_root.trim()
+    if (root_t.is_empty() || !root_t.starts_with("/") || root_t.contains("..")) { return [] }
+    if (!chat_msg_safe_segment(tenant_id)) { return [] }
+    let clean = if (root_t.ends_with("/")) { root_t[0..(root_t.len() - 1)].clone() } else { root_t }
+    let root = "${clean}/pty/${tenant_id.trim()}"
+    let entries = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => [] }
+    let out: Vec<str> = []
+    for e in entries {
+        if (e.name.is_empty() || e.name.starts_with(".")) { continue }
+        out.push(e.name.clone())
+    }
+    out
+}

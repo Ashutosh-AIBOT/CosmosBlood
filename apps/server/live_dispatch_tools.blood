@@ -35,6 +35,22 @@ pub fn dispatch_live_tools(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb
             let scope_id = query_param(req.query, "scope_id") ?? ""
             return .Some(handle_get_schedules(state_root, scope_id))
         }
+        if (p == "/api/v1/pty/sessions") {
+            if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_pty_list(state_root, req, db))
+        }
+        if (p.starts_with("/api/v1/pty/sessions/")) {
+            let tail = p["/api/v1/pty/sessions/".len()..p.len()]
+            if (tail.ends_with("/output")) {
+                let sid = tail[0..(tail.len() - "/output".len())]
+                if (!sid.is_empty() && !sid.contains("/")) {
+                    if (tools_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+                    let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+                    return .Some(handle_pty_output(state_root, req, db, sid))
+                }
+            }
+        }
         return .None
     }
     if (m == "POST") {
@@ -69,6 +85,22 @@ pub fn dispatch_live_tools(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb
             let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
             return .Some(handle_voice_stt(state_root, req, db))
         }
+        if (p == "/api/v1/pty/sessions") {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_pty_spawn(state_root, req, db))
+        }
+        if (p.starts_with("/api/v1/pty/sessions/")) {
+            let tail = p["/api/v1/pty/sessions/".len()..p.len()]
+            if (tail.ends_with("/input")) {
+                let sid = tail[0..(tail.len() - "/input".len())]
+                if (!sid.is_empty() && !sid.contains("/")) {
+                    if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+                    let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+                    return .Some(handle_pty_input(state_root, req, db, sid))
+                }
+            }
+        }
         return .None
     }
     let fu_prefix = "/api/v1/followups/"
@@ -85,6 +117,15 @@ pub fn dispatch_live_tools(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb
                 let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
                 return .Some(handle_followups_delete(state_root, req, db, id))
             }
+        }
+    }
+    let pty_prefix = "/api/v1/pty/sessions/"
+    if (p.starts_with(pty_prefix) && m == "DELETE") {
+        let sid = p[pty_prefix.len()..p.len()]
+        if (!sid.is_empty() && !sid.contains("/")) {
+            if (tools_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            let state_root = match state_root_abs() { .Some(r) => r, .None => return .Some(tools_config_error()) }
+            return .Some(handle_pty_kill(state_root, req, db, sid))
         }
     }
     .None
