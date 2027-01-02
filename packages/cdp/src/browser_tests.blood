@@ -7,6 +7,7 @@ priv fn close_for_test(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } {
     let res = try Browser.close(move b)
     assert res.is_ok()
@@ -30,7 +31,7 @@ priv fn count_containing(frames: Vec<str>, needle: str) -> u64 {
 }
 
 test "new_page creates a target, attaches a flat session and enables domains" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let b = Browser.attach(Client.mock(page_mock()))
         defer close_for_test(move b)
         assert !b.owns_process()
@@ -48,7 +49,7 @@ test "new_page creates a target, attaches a flat session and enables domains" {
 }
 
 test "goto discards stale load events and waits for the new one" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         // A load event from about:blank arrives while new_page runs and gets buffered.
         m.push_incoming("{\"method\":\"Page.loadEventFired\",\"sessionId\":\"S1\",\"params\":{\"timestamp\":1}}")
@@ -73,7 +74,7 @@ test "goto discards stale load events and waits for the new one" {
 }
 
 test "goto reports network failures and skips waiting on same-document moves" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Page.navigate", "{\"frameId\":\"F1\",\"loaderId\":\"L1\",\"errorText\":\"net::ERR_NAME_NOT_RESOLVED\"}")
         m.on_method_once("Page.navigate", "{\"frameId\":\"F1\"}")
@@ -99,7 +100,7 @@ test "goto reports network failures and skips waiting on same-document moves" {
 }
 
 test "evaluate helpers decode strings, numbers and exceptions" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"string\",\"value\":\"Example Domain\"}}")
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"number\",\"value\":3.5}}")
@@ -124,7 +125,7 @@ test "evaluate helpers decode strings, numbers and exceptions" {
 }
 
 test "click dispatches move, press and release at the element center" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method("Runtime.evaluate", "{\"result\":{\"type\":\"object\",\"value\":{\"x\":100.5,\"y\":40}}}")
         m.on_method("Input.dispatchMouseEvent", "{}")
@@ -144,7 +145,7 @@ test "click dispatches move, press and release at the element center" {
 }
 
 test "click and type_text report missing elements" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"object\",\"subtype\":\"null\",\"value\":null}}")
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"boolean\",\"value\":false}}")
@@ -160,7 +161,7 @@ test "click and type_text report missing elements" {
 }
 
 test "type_text focuses then inserts escaped text, press_key sends down and up" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method("Runtime.evaluate", "{\"result\":{\"type\":\"boolean\",\"value\":true}}")
         m.on_method("Input.insertText", "{}")
@@ -184,7 +185,7 @@ test "type_text focuses then inserts escaped text, press_key sends down and up" 
 }
 
 test "screenshot decodes base64 and full_page clips to the content size" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method("Page.getLayoutMetrics", "{\"cssContentSize\":{\"x\":0,\"y\":0,\"width\":1280,\"height\":3000}}")
         m.on_method("Page.captureScreenshot", "{\"data\":\"iVBORw0KGgo=\"}")
@@ -209,7 +210,7 @@ test "screenshot decodes base64 and full_page clips to the content size" {
 }
 
 test "wait_for_selector maps found, timeout and invalid selector states" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"string\",\"value\":\"found\"}}")
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"string\",\"value\":\"timeout\"}}")
@@ -227,7 +228,7 @@ test "wait_for_selector maps found, timeout and invalid selector states" {
 }
 
 test "version decodes camelCase fields" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = MockTransport.new()
         m.on_method(
             "Browser.getVersion",
@@ -245,7 +246,7 @@ test "version decodes camelCase fields" {
 }
 
 test "wait_for_url, wait_for_function and init script helpers handle success and error cases" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"string\",\"value\":\"found\"}}")
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"string\",\"value\":\"timeout\"}}")
@@ -284,7 +285,7 @@ test "wait_for_url, wait_for_function and init script helpers handle success and
 }
 
 test "hover, scroll_into_view and select_option map DOM states" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method_once("Runtime.evaluate", "{\"result\":{\"type\":\"object\",\"value\":{\"x\":12,\"y\":34}}}")
         m.on_method("Input.dispatchMouseEvent", "{}")
@@ -318,7 +319,7 @@ test "hover, scroll_into_view and select_option map DOM states" {
 }
 
 test "create_context, new_page_in and dispose_context isolate targets and validate ids" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method("Target.createBrowserContext", "{\"browserContextId\":\"CTX1\"}")
         m.on_method("Target.disposeBrowserContext", "{}")
@@ -344,7 +345,7 @@ test "create_context, new_page_in and dispose_context isolate targets and valida
 }
 
 test "set_input_files queries DOM nodeId, encodes files, clears and handles missing nodes" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = page_mock()
         m.on_method("DOM.getDocument", "{\"root\":{\"nodeId\":1}}")
         m.on_method_once("DOM.querySelector", "{\"nodeId\":42}")

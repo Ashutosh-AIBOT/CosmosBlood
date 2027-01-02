@@ -159,6 +159,7 @@ pub fn Browser.launch(opts: LaunchOptions) -> Browser needs {
     std.sys.Poll,
     std.sys.TlsRoots,
     http.HostLookup,
+    tls.Tls,
 } fails { Error } {
     let exe = find_browser(opts.executable)?
     let owns_profile = opts.user_data_dir is .None
@@ -233,6 +234,7 @@ pub fn Browser.connect(ws_url: str, opts: DialOptions) -> Browser needs {
     std.sys.Random,
     std.sys.TlsRoots,
     http.HostLookup,
+    tls.Tls,
 } fails { Error } {
     let client = Client.connect(ws_url, opts)?
     Browser { client, process: .External, profile_dir: "", owns_profile: false, ws_url: ws_url.clone() }
@@ -262,7 +264,8 @@ pub fn Browser.call(mut b: Browser, method: str, params_json: str) -> str needs 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     b.client.call(method, params_json, .None)?
 }
@@ -272,7 +275,8 @@ pub fn Browser.call_page(mut b: Browser, page: Page, method: str, params_json: s
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     b.client.call(method, params_json, page.session())?
 }
@@ -281,7 +285,8 @@ pub fn Browser.version(mut b: Browser) -> BrowserVersion needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let raw = b.client.call("Browser.getVersion", "", .None)?
     decode_json<BrowserVersion>(raw)?
@@ -291,7 +296,8 @@ priv fn create_page_in(mut b: Browser, context_id: Option<str>) -> Page needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let target_params = match context_id {
         .Some(cid) => "{\"url\":\"about:blank\",\"browserContextId\":${json_quote(cid)}}",
@@ -314,7 +320,8 @@ pub fn Browser.new_page(mut b: Browser) -> Page needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     create_page_in(mut b, .None)?
 }
@@ -325,7 +332,8 @@ pub fn Browser.create_context(mut b: Browser) -> BrowserContext needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let raw = b.client.call("Target.createBrowserContext", "{}", .None)?
     BrowserContext { id: jstr(std.json.Cursor.new(raw), "browserContextId")? }
@@ -337,7 +345,8 @@ pub fn Browser.new_page_in(mut b: Browser, ctx: BrowserContext) -> Page needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if ctx.id.is_empty() {
         fail Error.InvalidArgument { msg: "browser context id cannot be empty" }
@@ -350,7 +359,8 @@ pub fn Browser.dispose_context(mut b: Browser, ctx: BrowserContext) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if ctx.id.is_empty() {
         fail Error.InvalidArgument { msg: "browser context id cannot be empty" }
@@ -365,6 +375,7 @@ pub fn Browser.close_page(mut b: Browser, page: Page) needs {
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let _ = b.client.call("Target.closeTarget", "{\"targetId\":${json_quote(page.target_id)}}", .None)?
 }
@@ -388,6 +399,7 @@ pub fn Browser.goto_with(mut b: Browser, page: Page, url: str, opts: NavigateOpt
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     if url.trim().is_empty() {
         fail Error.InvalidArgument { msg: "navigation URL is empty" }
@@ -418,7 +430,8 @@ pub fn Browser.goto(mut b: Browser, page: Page, url: str) -> Navigation needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let t = b.client.timeout_ms
     b.goto_with(page, url, NavigateOptions { timeout_ms: t })?
@@ -429,7 +442,8 @@ pub fn Browser.reload(mut b: Browser, page: Page) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     discard_lifecycle(mut b, page)
     let _ = b.client.call("Page.reload", "{}", page.session())?
@@ -473,7 +487,8 @@ pub fn Browser.evaluate(mut b: Browser, page: Page, expression: str) -> str need
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let raw = b.client.call("Runtime.evaluate", evaluate_params(expression), page.session())?
     parse_evaluate_result(raw)?
@@ -484,7 +499,8 @@ pub fn Browser.evaluate_str(mut b: Browser, page: Page, expression: str) -> str 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let v = b.evaluate(page, expression)?
     if v == "null" { return "" }
@@ -496,7 +512,8 @@ pub fn Browser.evaluate_bool(mut b: Browser, page: Page, expression: str) -> boo
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let v = b.evaluate(page, expression)?
     decode_json<bool>(v)?
@@ -507,7 +524,8 @@ pub fn Browser.evaluate_f64(mut b: Browser, page: Page, expression: str) -> f64 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let v = b.evaluate(page, expression)?
     decode_json<f64>(v)?
@@ -517,7 +535,8 @@ pub fn Browser.title(mut b: Browser, page: Page) -> str needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     b.evaluate_str(page, "document.title")?
 }
@@ -526,7 +545,8 @@ pub fn Browser.url(mut b: Browser, page: Page) -> str needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     b.evaluate_str(page, "location.href")?
 }
@@ -536,7 +556,8 @@ pub fn Browser.content(mut b: Browser, page: Page) -> str needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     b.evaluate_str(page, "document.documentElement ? document.documentElement.outerHTML : ''")?
 }
@@ -547,6 +568,7 @@ pub fn Browser.wait_for_selector(mut b: Browser, page: Page, selector: str, time
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let js = "new Promise((resolve) => { const sel = ${json_quote(selector)}; const deadline = Date.now() + $timeout_ms; const tick = () => { let el = null; try { el = document.querySelector(sel); } catch (e) { resolve('invalid'); return; } if (el) { resolve('found'); return; } if (Date.now() >= deadline) { resolve('timeout'); return; } setTimeout(tick, 50); }; tick(); })"
     let raw = b.client.call_with_timeout("Runtime.evaluate", evaluate_params(js), page.session(), timeout_ms + 5_000u64)?
@@ -564,6 +586,7 @@ pub fn Browser.wait_for_url(mut b: Browser, page: Page, url_contains: str, timeo
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     if url_contains.is_empty() {
         fail Error.InvalidArgument { msg: "url_contains cannot be empty" }
@@ -582,6 +605,7 @@ pub fn Browser.wait_for_function(mut b: Browser, page: Page, expression: str, ti
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     if expression.trim().is_empty() {
         fail Error.InvalidArgument { msg: "expression cannot be empty" }
@@ -605,7 +629,8 @@ pub fn Browser.add_init_script(mut b: Browser, page: Page, source: str) -> str n
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if source.trim().is_empty() {
         fail Error.InvalidArgument { msg: "init script source cannot be empty" }
@@ -620,7 +645,8 @@ pub fn Browser.remove_init_script(mut b: Browser, page: Page, identifier: str) n
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if identifier.is_empty() {
         fail Error.InvalidArgument { msg: "init script identifier cannot be empty" }
@@ -634,7 +660,8 @@ pub fn Browser.text_of(mut b: Browser, page: Page, selector: str) -> str needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); return el ? el.innerText : null; })()"
     let v = b.evaluate(page, js)?
@@ -647,7 +674,8 @@ pub fn Browser.texts_of(mut b: Browser, page: Page, selector: str) -> Vec<str> n
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "Array.from(document.querySelectorAll(${json_quote(selector)}), (el) => el.innerText)"
     let v = b.evaluate(page, js)?
@@ -659,7 +687,8 @@ pub fn Browser.attribute(mut b: Browser, page: Page, selector: str, name: str) -
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); if (!el) return { found: false }; return { found: true, value: el.getAttribute(${json_quote(name)}) }; })()"
     let v = b.evaluate(page, js)?
@@ -674,7 +703,8 @@ priv fn element_center(mut b: Browser, page: Page, selector: str) -> (f64, f64) 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); if (!el) return null; el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()"
     let v = b.evaluate(page, js)?
@@ -699,7 +729,8 @@ pub fn Browser.click(mut b: Browser, page: Page, selector: str) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let (x, y) = element_center(mut b, page, selector)?
     let _ = b.client.call("Input.dispatchMouseEvent", mouse_event_params("mouseMoved", x, y, 0u64), page.session())?
@@ -712,7 +743,8 @@ pub fn Browser.hover(mut b: Browser, page: Page, selector: str) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let (x, y) = element_center(mut b, page, selector)?
     let _ = b.client.call("Input.dispatchMouseEvent", mouse_event_params("mouseMoved", x, y, 0u64), page.session())?
@@ -723,7 +755,8 @@ pub fn Browser.scroll_into_view(mut b: Browser, page: Page, selector: str) needs
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); if (!el) return false; el.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); return true; })()"
     if !b.evaluate_bool(page, js)? {
@@ -737,7 +770,8 @@ pub fn Browser.select_option(mut b: Browser, page: Page, selector: str, value: s
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); if (!el) return 'missing'; if (el.tagName !== 'SELECT') return 'not_select'; const val = ${json_quote(value)}; const has = Array.from(el.options).some((o) => o.value === val); if (!has) return 'no_option'; el.value = val; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); return 'ok'; })()"
     let state = b.evaluate_str(page, js)?
@@ -759,7 +793,8 @@ pub fn Browser.set_input_files(mut b: Browser, page: Page, selector: str, files:
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if selector.trim().is_empty() {
         fail Error.InvalidArgument { msg: "selector cannot be empty" }
@@ -797,7 +832,8 @@ pub fn Browser.type_text(mut b: Browser, page: Page, selector: str, text: str) n
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let js = "(() => { const el = document.querySelector(${json_quote(selector)}); if (!el) return false; el.focus(); return true; })()"
     if !b.evaluate_bool(page, js)? {
@@ -877,7 +913,8 @@ pub fn Browser.press_key(mut b: Browser, page: Page, key: str) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let .Some(k) = key_definition(key) else {
         fail Error.InvalidArgument { msg: "unsupported key: $key" }
@@ -898,6 +935,7 @@ pub fn Browser.screenshot(mut b: Browser, page: Page, opts: ScreenshotOptions) -
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let params = "{\"format\":\"${opts.format.name()}\""
     if opts.format != .Png {
@@ -928,6 +966,7 @@ pub fn Browser.pdf(mut b: Browser, page: Page, opts: PdfOptions) -> Vec<u8> need
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let m = json_f64(opts.margin_in)
     let params = "{\"landscape\":${json_bool(opts.landscape)},\"printBackground\":${json_bool(opts.print_background)},\"scale\":${json_f64(opts.scale)},\"paperWidth\":${json_f64(opts.paper_width_in)},\"paperHeight\":${json_f64(opts.paper_height_in)},\"marginTop\":$m,\"marginBottom\":$m,\"marginLeft\":$m,\"marginRight\":$m,\"preferCSSPageSize\":${json_bool(opts.prefer_css_page_size)}}"
@@ -950,7 +989,8 @@ pub fn Browser.save_screenshot(mut b: Browser, page: Page, path: str, opts: Scre
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
-    std.sys.Fs,
+    std.sys.Fs 
+    tls.Tls,
 } fails { Error } {
     let bytes = b.screenshot(page, opts)?
     write_bytes(path, bytes)?
@@ -963,7 +1003,8 @@ pub fn Browser.save_pdf(mut b: Browser, page: Page, path: str, opts: PdfOptions)
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
-    std.sys.Fs,
+    std.sys.Fs 
+    tls.Tls,
 } fails { Error } {
     let bytes = b.pdf(page, opts)?
     write_bytes(path, bytes)?
@@ -974,7 +1015,8 @@ pub fn Browser.set_viewport(mut b: Browser, page: Page, vp: Viewport) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let params = "{\"width\":${vp.width},\"height\":${vp.height},\"deviceScaleFactor\":${json_f64(vp.device_scale_factor)},\"mobile\":${json_bool(vp.mobile)}}"
     let _ = b.client.call("Emulation.setDeviceMetricsOverride", params, page.session())?
@@ -984,7 +1026,8 @@ pub fn Browser.set_user_agent(mut b: Browser, page: Page, user_agent: str) needs
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let _ = b.client.call("Emulation.setUserAgentOverride", "{\"userAgent\":${json_quote(user_agent)}}", page.session())?
 }
@@ -995,7 +1038,8 @@ pub fn Browser.enable_network(mut b: Browser, page: Page) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let _ = b.client.call("Network.enable", "{}", page.session())?
 }
@@ -1029,7 +1073,8 @@ pub fn Browser.cookies(mut b: Browser, page: Page) -> Vec<Cookie> needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let raw = b.client.call("Network.getCookies", "{}", page.session())?
     parse_cookies(raw)?
@@ -1040,7 +1085,8 @@ pub fn Browser.set_cookie(mut b: Browser, page: Page, cookie: Cookie, url: str) 
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let params = "{\"name\":${json_quote(cookie.name)},\"value\":${json_quote(cookie.value)},\"url\":${json_quote(url)},\"path\":${json_quote(cookie.path)},\"secure\":${json_bool(cookie.secure)},\"httpOnly\":${json_bool(cookie.http_only)}}"
     let res = b.client.call("Network.setCookie", params, page.session())?
@@ -1059,6 +1105,7 @@ pub fn Browser.close(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } fails { Error } {
     let Browser { client, process, profile_dir, owns_profile, ws_url: _ } = move b
     match move process {

@@ -7,6 +7,7 @@ priv fn rt_close(move b: Browser) needs {
     std.sys.Random,
     std.sys.Process,
     std.sys.Fs,
+    tls.Tls,
 } {
     let res = try Browser.close(move b)
     assert res.is_ok()
@@ -53,7 +54,7 @@ test "parse_dialog, parse_console_message and parse_page_error decode CDP events
 }
 
 test "dialog, console, page errors and download behavior helpers work per session" {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, tls.Disabled } {
         let m = rt_mock()
         m.push_incoming("{\"method\":\"Page.javascriptDialogOpening\",\"sessionId\":\"S1\",\"params\":{\"type\":\"confirm\",\"message\":\"Leave?\"}}")
         m.push_incoming("{\"method\":\"Runtime.consoleAPICalled\",\"sessionId\":\"S1\",\"params\":{\"type\":\"log\",\"args\":[{\"type\":\"string\",\"value\":\"hi\"}]}}")

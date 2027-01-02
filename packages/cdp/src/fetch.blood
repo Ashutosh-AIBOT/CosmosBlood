@@ -57,7 +57,8 @@ pub fn Browser.enable_fetch(mut b: Browser, page: Page, patterns: Vec<RequestPat
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let params = "{\"handleAuthRequests\":false"
     if !patterns.is_empty() {
@@ -85,7 +86,8 @@ pub fn Browser.disable_fetch(mut b: Browser, page: Page) needs {
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let _ = b.client.call("Fetch.disable", "{}", page.session())?
 }
@@ -126,7 +128,8 @@ pub fn Browser.wait_paused_request(mut b: Browser, page: Page, url_contains: str
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     let ev = b.client.wait_event_matching("Fetch.requestPaused", page.session(), timeout_ms) { ev =>
         paused_matches_url(ev.params_json, url_contains)?
@@ -155,7 +158,8 @@ pub fn Browser.continue_request(
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if request_id.is_empty() {
         fail Error.InvalidArgument { msg: "request_id cannot be empty" }
@@ -185,7 +189,8 @@ pub fn Browser.fulfill_request(
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if request_id.is_empty() {
         fail Error.InvalidArgument { msg: "request_id cannot be empty" }
@@ -220,7 +225,8 @@ pub fn Browser.fail_request(
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     if request_id.is_empty() {
         fail Error.InvalidArgument { msg: "request_id cannot be empty" }

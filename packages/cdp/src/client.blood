@@ -15,6 +15,7 @@ pub struct Client {
     priv transport: Transport,
     priv next_id: u64,
     priv events: Vec<CdpEvent>,
+    priv sent_log: Vec<str>,
     pub timeout_ms: u64,
     pub max_buffered_events: u64,
     pub dropped_events: u64,
@@ -25,6 +26,7 @@ pub fn Client.new(move transport: Transport) -> Client {
         transport,
         next_id: 1u64,
         events: [],
+        sent_log: [],
         timeout_ms: DEFAULT_TIMEOUT_MS,
         max_buffered_events: MAX_BUFFERED_EVENTS,
         dropped_events: 0u64,
@@ -49,13 +51,10 @@ pub fn Client.mock(move mock: MockTransport) -> Client {
     Client.new(Transport.from_mock(move mock))
 }
 
-pub fn Client.is_open(c: Client) -> bool {
-    c.transport.is_open()
-}
-
-/// Outgoing frames recorded by a mock transport (empty for live connections).
+/// Outgoing frames recorded by the client (mock and live connections alike —
+/// client-level log, linear-safe: no Transport matching required).
 pub fn Client.sent_frames(c: Client) -> Vec<str> {
-    c.transport.mock_sent()
+    c.sent_log.clone()
 }
 
 /// Number of unsolicited events currently buffered.
@@ -98,6 +97,7 @@ priv fn Client.recv_frame(mut c: Client, rem_ms: u64, what: str, timeout_ms: u64
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let raw_opt = try {
         c.transport.recv_text(rem_ms)?
@@ -124,11 +124,13 @@ pub fn Client.call_with_timeout(
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let id = c.next_id
     c.next_id += 1u64
     let frame = encode_cdp_request(id, method, params_json, session_id)
     let deadline = deadline_after(timeout_ms)
+    c.sent_log.push(frame.clone())
     c.transport.send_text(frame, timeout_ms)?
     loop {
         let rem = remaining_ms(deadline)
@@ -161,6 +163,7 @@ pub fn Client.call(mut c: Client, method: str, params_json: str, session_id: Opt
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let t = c.timeout_ms
     c.call_with_timeout(method, params_json, session_id, t)?
@@ -241,6 +244,7 @@ pub fn Client.wait_event_matching(
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
+    tls.Tls,
     std.sys.Random,
 } fails { Error, E } {
     if c.take_event_matching(method, session_id, pred)? is .Some(ev) {
@@ -274,7 +278,8 @@ pub fn Client.wait_event(mut c: Client, method: str, session_id: Option<str>, ti
     std.sys.Net,
     std.sys.Poll,
     std.sys.Clock,
-    std.sys.Random,
+    std.sys.Random 
+    tls.Tls,
 } fails { Error } {
     c.wait_event_matching(method, session_id, timeout_ms) { _ => true }?
 }
@@ -286,6 +291,7 @@ pub fn Client.poll_events(mut c: Client, timeout_ms: u64) -> u64 needs {
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Random,
+    tls.Tls,
 } fails { Error } {
     let deadline = deadline_after(timeout_ms)
     let count: u64 = 0u64

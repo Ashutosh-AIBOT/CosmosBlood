@@ -229,21 +229,12 @@ pub fn Transport.from_mock(move mock: MockTransport) -> Transport {
     .Mock(move mock)
 }
 
-/// Whether the transport is currently open.
-pub fn Transport.is_open(move t: Transport) -> bool {
-    match move t {
-        .Live(conn) => conn.phase() == .Open,
-        .Mock(m) => !m.closed,
-    }
-}
-
-/// Returns a copy of every outgoing frame recorded by a `MockTransport` (empty for `Live`).
-pub fn Transport.mock_sent(move t: Transport) -> Vec<str> {
-    match move t {
-        .Live(_) => [],
-        .Mock(m) => m.sent.clone(),
-    }
-}
+// NOTE (0.0.30 adaptation): Transport.is_open / Transport.mock_sent were
+// removed — http.WsConn is structurally linear ("must be consumed on every
+// path via WsConn.close or WsConn.abort"), so a Transport-matching observer
+// that does not consume the Live payload leaks. Outgoing-frame recording now
+// lives on Client.sent_log (Client.sent_frames), and closed-state is proven
+// behaviorally by the Closed error path (see client_tests).
 
 priv fn live_send(mut conn: http.WsConn, text: str, timeout_ms: u64) needs {
     std.sys.Net,
