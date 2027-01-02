@@ -43,3 +43,24 @@ Enforced by `.githooks/commit-msg`:
 - Never commit `.env`, tokens, API keys, private keys, or credentials.
 - Use `gh auth setup-git` keyring or runtime environment variables; never write tokens into `.git/config`, scripts, or logs.
 - Keep all source files `<= 300` LOC and all test files `<= 400` LOC (checked by `.githooks/pre-commit`).
+
+## 6. Modern Git Configuration & Agent Worktree Rules
+
+Verified global configuration (git 2.56.1; all features version-gated and supported):
+
+| Key | Value | Why |
+|---|---|---|
+| `safe.bareRepository` | `explicit` | Bare repositories are only trusted when explicitly allowed — guards against hostile bare repos. Note: tooling that uses bare repos internally must opt in per invocation. |
+| `push.autoSetupRemote` | `true` | First push of a new branch sets upstream tracking automatically (≥ 2.37). |
+| `merge.conflictStyle` | `zdiff3` | Conflict hunks show the common ancestor alongside both sides (≥ 2.36). |
+| `rerere.enabled` | `true` | Resolved conflict hunks are cached in `.git/rr-cache` and replayed on compatible future merges. Optional companion: `rerere.autoUpdate=true`. |
+
+Compatibility is empirical, not just theoretical: every blood build/test/push and git operation in this workspace runs under these settings.
+
+**Agent worktree rules (parallel AI agents):**
+
+1. One agent = one worktree = one branch, created via `bash scripts/worktree-agent.sh <type> <ticket-id> <agent-name>` (branch `<type>/<id>-<agent>`, dir `.worktrees/<id>-<agent>`, based on the active `day/` branch).
+2. Two agents must never modify the same working directory simultaneously; independent tasks get independent worktrees.
+3. Worktrees are merged back through the section-2 PR flow (`gh pr merge --merge --delete-branch`), then removed with `git worktree remove` + `git worktree prune`.
+4. No destructive operations — force-push, `reset --hard`, branch deletion — without explicit owner authorization.
+5. Hooks remain the enforcement layer: `main` protection, Conventional Commits ≤ 72 chars, secret scanning, line caps (vendored trees excluded — see `scripts/check-lines.mjs` `VENDORED_PREFIXES`).
