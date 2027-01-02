@@ -40,7 +40,7 @@ fn ext_bad_json() -> HttpReply {
 
 /// Extended dispatch for new routes (Wave C). Returns `.None` if no route matches.
 pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, db_ok: bool, secure_cookie: bool) -> Option<HttpReply>
-    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Process, std.sys.Random, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Process, std.sys.Random, std.sys.TlsRoots, http.HostLookup, tls.Tls, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let m = req.method.trim().upper()
     let p = req.path.trim()
@@ -183,6 +183,10 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         if (p == "/api/v1/browser/preview") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_browser_preview(state_root, req, db))
+        }
+        if (p == "/api/v1/browser/capture") {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_browser_capture(req, db))
         }
         if (p == "/api/v1/teams") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }

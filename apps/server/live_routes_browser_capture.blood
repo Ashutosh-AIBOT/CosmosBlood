@@ -1,0 +1,147 @@
+namespace cosmos.server
+
+// Ticket 127: interactive CDP browser control — one request = one complete
+// headless chromium CDP session: launch → connect → navigate → capture →
+// close. The browser handle never leaves the request (stateless server
+// model); SSRF-guarded (public http/https only). The binary root provides
+// `cdp.Host` (the upstream-sanctioned host layer): loopback ws:// CDP
+// performs no handshake; wss:// would need the unaudited TLS layer
+// (documented, future).
+
+pub const CAPTURE_MAX_URL: u64 = 2048u64
+
+@derive(Eq, Show, std.Json)
+pub struct CaptureInput {
+    pub url: str
+    pub want: Option<str> = .None // "screenshot" | "title" | "content" | "all" (default all)
+}
+
+fn capture_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+fn capture_unavailable(kind: str) -> HttpReply {
+    HttpReply { status: 503u16, content_type: "application/json", body: json_error("upstream_unavailable", kind), set_cookie: .None }
+}
+
+fn capture_gone(kind: str) -> HttpReply {
+    HttpReply { status: 502u16, content_type: "application/json", body: json_error("bad_gateway", kind), set_cookie: .None }
+}
+
+// Phase engine: navigate + capture, then ALWAYS consume the browser
+// (http.WsConn is structurally linear — close on every path).
+fn capture_phases(move b: cdp.Browser, url: str, want: str) -> Result<str, str>
+    needs {
+        std.sys.Net,
+        std.sys.Poll,
+        std.sys.Process,
+        std.sys.Fs,
+        std.sys.Clock,
+        std.sys.Random,
+        http.HostLookup,
+        tls.Tls,
+    }
+{
+    let page = try { b.new_page()? } catch {
+        _ => {
+            let _closed = try cdp.Browser.close(move b)
+            return .Err("browser_page_failed")
+        },
+    }
+    try { b.goto(page, url)? } catch {
+        _ => {
+            let _closed = try cdp.Browser.close(move b)
+            return .Err("navigation_failed")
+        },
+    }
+    let title_out = "".clone()
+    let content_out = "".clone()
+    let png_b64 = "".clone()
+    let byte_len = 0u64
+    if (want == "title" || want == "all") {
+        title_out = try { b.title(page)? } catch {
+            _ => {
+                let _closed = try cdp.Browser.close(move b)
+                return .Err("title_failed")
+            },
+        }
+    }
+    if (want == "content" || want == "all") {
+        content_out = try { b.content(page)? } catch {
+            _ => {
+                let _closed = try cdp.Browser.close(move b)
+                return .Err("content_failed")
+            },
+        }
+    }
+    if (want == "screenshot" || want == "all") {
+        let png = try { b.screenshot(page, cdp.ScreenshotOptions { format: cdp.ImageFormat.Png, quality: 80u8, full_page: false })? } catch {
+            _ => {
+                let _closed = try cdp.Browser.close(move b)
+                return .Err("screenshot_failed")
+            },
+        }
+        byte_len = png.len()
+        png_b64 = std.enc.base64_str(png.view_of(), std.enc.Base64.Standard)
+    }
+    let _closed = try cdp.Browser.close(move b)
+    let body = "{\"ok\":true,\"url\":\"${json_escape(url)}\",\"title\":\"${json_escape(title_out)}\",\"content\":\"${json_escape(content_out)}\",\"png_base64\":\"${png_b64}\",\"byte_len\":${byte_len}}"
+    .Ok(body)
+}
+
+/// POST /api/v1/browser/capture — one-shot CDP session capture (auth + CSRF).
+pub fn handle_browser_capture(
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs {
+        std.sys.Env,
+        std.sys.Fs,
+        std.sys.Process,
+        std.sys.Random,
+        std.sys.Clock,
+        std.sys.Net,
+        std.sys.Poll,
+        std.sys.TlsRoots,
+        http.HostLookup,
+        tls.Tls,
+        cosmos.repo.sqlite.SqliteNative,
+        cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative,
+        ServerNative,
+    }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    let input = std.json.decode<CaptureInput>(req.body.clone()) catch {
+        _ => return capture_bad("invalid_capture_json"),
+    }
+    let url = input.url.trim()
+    if (url.is_empty() || url.len() > CAPTURE_MAX_URL) { return capture_bad("url_invalid") }
+    try { cosmos.modules.scraper.validate_target_url(url, false)? } catch {
+        e => return app_error_reply(e),
+    }
+    let want = match input.want { .Some(v) => { let t = v.trim(); if (t.is_empty()) { "all" } else { t } }, .None => "all" }
+    let explicit_bin = (std.sys.Env.var("COSMOS_BROWSER_BIN") ?? "").trim()
+    let executable: Option<str> = if (!explicit_bin.is_empty()) { Option.Some(explicit_bin) } else { Option.None }
+    let b = try { cdp.Browser.launch(cdp.LaunchOptions {
+        executable,
+        headless: true,
+        window_width: 1280u32,
+        window_height: 800u32,
+        no_sandbox: true,
+        startup_timeout_ms: 20_000u64,
+    })? } catch {
+        _ => return capture_unavailable("browser_launch_failed"),
+    }
+    match capture_phases(b, url, want) {
+        .Ok(body) => HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None },
+        .Err(kind) => capture_gone(kind),
+    }
+}

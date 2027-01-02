@@ -8,7 +8,7 @@ fn dispatch_chain_tools(
     secure_cookie: bool,
     p: str,
 ) -> HttpReply
-    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Process, std.sys.Net, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Process, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     match dispatch_live(req, db, db_ok, secure_cookie) {
         .Some(r) => r,
@@ -33,7 +33,7 @@ fn serve_once_live(
     db_ok: bool,
     secure_cookie: bool,
 ) -> bool
-    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Net, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+    needs { std.os.Libc, std.sys.Fs, std.sys.Env, std.sys.Random, std.sys.Clock, std.sys.Net, std.sys.Poll, std.sys.TlsRoots, http.HostLookup, tls.Tls, std.sys.Process, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
 {
     let accepted: Option<std.os.Fd> = try { .Some(std.os.accept(listener)?) } catch { std.os.Errno { .. } => .None }
     match (accepted) {

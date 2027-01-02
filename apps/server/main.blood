@@ -108,9 +108,12 @@ fn serve_once(listener: std.os.Fd, web_dist: Option<str>, trusted_origins: [str]
 
 /// Live pure-Blood `cosmos-server` entrypoint.
 pub fn main() -> u8
-    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Signals, std.sys.Stdio }
+    needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Poll, std.sys.Process, std.sys.Random, std.sys.Clock, std.sys.Signals, std.sys.Stdio, std.sys.TlsRoots }
 {
-    provide { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative } {
+    // cdp.Host: the upstream-sanctioned host layer bundling the CDP chain's
+    // service deps (TLS + DNS + sys). Loopback ws:// CDP performs no handshake;
+    // wss:// would need the unaudited TLS layer (ticket 127 note).
+    provide { cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative, cdp.Host, tls.Disabled } {
         run_server()
     }
 }
