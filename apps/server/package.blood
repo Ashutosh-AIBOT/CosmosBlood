@@ -13,6 +13,7 @@ Package {
         Dep { name: "cosmos.api", caps: [.Clock, .Fs, .Net, .Random, .Scheduler, .Env] }
         Dep { name: "cosmos.contracts" }
         Dep { name: "cosmos.identity", caps: [.Clock, .Fs] }
+        Dep { name: "cosmos.mcp", caps: [.Fs, .Clock, .Random, .Env, .Stdio] }
         Dep { name: "cosmos.modules", caps: [.Clock, .Random, .Fs, .Env] }
         Dep { name: "cosmos.providers", caps: [.Env, .Fs] }
         Dep { name: "cosmos.repo", caps: [.Clock] }

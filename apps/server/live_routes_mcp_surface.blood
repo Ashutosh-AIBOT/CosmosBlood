@@ -1,0 +1,215 @@
+namespace cosmos.server
+
+// Ticket 122: MCP HTTP surface on the server, backed by packages/mcp.
+// - GET  /api/v1/mcp/status     real pending-approval count from the queue
+// - GET  /api/v1/mcp/catalog    progressive tool catalog (packages/mcp registry)
+// - GET  /api/v1/mcp/servers    tenant/scope-visible MCP server registry
+// - POST /api/v1/mcp/servers    register a server (gateway-validated endpoint)
+// The approvals queue itself stays on the 116 state-root store; status reads
+// its real pending count instead of a static zero.
+
+pub const MCP_CATALOG_MAX_LIMIT: u64 = 50u64
+
+fn mcp_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+/// GET /api/v1/mcp/status — real pending-approval count.
+pub fn handle_mcp_status(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let pending = 0u32
+    let path = try { ap_path(state_root, resolved.auth.tenant_id.clone())? } catch {
+        err => return app_error_reply(err),
+    }
+    let items = try { ap_read_all(path)? } catch {
+        err => return app_error_reply(err),
+    }
+    for it in items {
+        if (it.status == APPROVAL_PENDING) { pending = pending + 1u32 }
+    }
+    let badge = cosmos.ui_core.build_mcp_navbar_badge(0u32, pending, false)
+    let body = "{\"visible\":${badge.visible},\"connected_clients\":${badge.connected_clients},\"pending_approvals\":${pending},\"mode\":\"use\"}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// GET /api/v1/mcp/catalog — progressive tool discovery (packages/mcp registry).
+pub fn handle_mcp_catalog(
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let query = query_param(req.query, "q")
+    let category = query_param(req.query, "category")
+    let limit_q = query_param(req.query, "limit") ?? "20"
+    let limit = try { std.num.parse_u64(limit_q.trim())? } catch {
+        std.Malformed { .. } | std.Overflow { .. } => MCP_CATALOG_MAX_LIMIT,
+    }
+    if (limit > MCP_CATALOG_MAX_LIMIT) { return mcp_bad("limit_too_large") }
+    let cat = cosmos.mcp.catalog.new_progressive_catalog()
+    let _ = cosmos.mcp.catalog.ProgressiveCatalog.register_tool(mut cat, cosmos.mcp.catalog.ToolSpec {
+        name: "discover_tools",
+        category: "meta",
+        description: "Discover MCP tools by query, category, or hot-default load.",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: true,
+    })
+    let _ = cosmos.mcp.catalog.ProgressiveCatalog.register_tool(mut cat, cosmos.mcp.catalog.ToolSpec {
+        name: "read_file",
+        category: "filesystem",
+        description: "Read a workspace file within the caller scope.",
+        input_schema_json: "{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}",
+        hot: false,
+    })
+    let _ = cosmos.mcp.catalog.ProgressiveCatalog.register_tool(mut cat, cosmos.mcp.catalog.ToolSpec {
+        name: "git_status",
+        category: "vcs",
+        description: "Workspace git status summary.",
+        input_schema_json: "{\"type\":\"object\"}",
+        hot: false,
+    })
+    let input = cosmos.mcp.catalog.DiscoverToolsInput {
+        query,
+        category,
+        offset: 0u64,
+        limit,
+        load: false,
+    }
+    let result = cosmos.mcp.catalog.ProgressiveCatalog.discover_tools(mut cat, resolved.auth.session_id.clone(), input)
+    let body = "{\"ok\":true,\"entries\":${std.json.encode<Vec<cosmos.mcp.catalog.ToolCatalogEntry>>(result.entries)},\"total\":${result.total_matching},\"hot\":${result.hot_count},\"cold\":${result.cold_count}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// GET /api/v1/mcp/servers — tenant/scope-visible MCP server registry.
+pub fn handle_mcp_servers_list(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    let catalog = mcp_servers_load(state_root, resolved.auth.tenant_id.clone())
+    let visible = cosmos.mcp.gateway.list_visible_servers(catalog, resolved.auth.tenant_id.clone(), resolved.auth.active_scope_id.clone())
+    let body = "{\"ok\":true,\"servers\":${std.json.encode<Vec<cosmos.mcp.gateway.McpServerEntry>>(visible)}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}
+
+/// POST /api/v1/mcp/servers — register an MCP server (gateway-validated).
+pub fn handle_mcp_servers_create(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs { std.sys.Env, std.sys.Fs, cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative, cosmos.security.CryptoNative, ServerNative }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if (apr_csrf_guard(req, resolved.lookup.raw_token.clone()) is .Some(reply)) { return reply }
+    let entry = std.json.decode<cosmos.mcp.gateway.McpServerEntry>(req.body.clone()) catch {
+        _ => return mcp_bad("invalid_server_json"),
+    }
+    let catalog = mcp_servers_load(state_root, resolved.auth.tenant_id.clone())
+    let updated = cosmos.mcp.gateway.register_server(catalog, entry) catch {
+        e => return app_error_reply(e),
+    }
+    mcp_servers_save(state_root, resolved.auth.tenant_id.clone(), updated) catch {
+        e => return app_error_reply(e),
+    }
+    HttpReply { status: 201u16, content_type: "application/json", body: "{\"ok\":true,\"count\":${updated.len()}}", set_cookie: .None }
+}
+
+fn mcp_servers_path(state_root: str, tenant_id: str) -> str fails { cosmos.contracts.AppError } {
+    let root = state_root.trim()
+    if (root.is_empty() || !root.starts_with("/") || root.contains("..")) {
+        fail cosmos.contracts.AppError.new(.ValidationFailed, "state_root_invalid", "configure_state_root")
+    }
+    if (!chat_msg_safe_segment(tenant_id)) {
+        fail cosmos.contracts.AppError.new(.Forbidden, "tenant_id_invalid", "use_safe_tenant_id")
+    }
+    let clean = if (root.ends_with("/")) { root[0..(root.len() - 1)].clone() } else { root }
+    "${clean}/mcp/servers-${tenant_id.trim()}.json"
+}
+
+fn mcp_servers_load(state_root: str, tenant_id: str) -> Vec<cosmos.mcp.gateway.McpServerEntry>
+    needs { std.sys.Fs }
+{
+    let path = try { mcp_servers_path(state_root, tenant_id)? } catch {
+        cosmos.contracts.AppError { .. } => return [],
+    }
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if (!exists) { return [] }
+    let raw = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => "",
+        std.Malformed { .. } => "",
+    }
+    if (raw.trim().is_empty()) { return [] }
+    std.json.decode<Vec<cosmos.mcp.gateway.McpServerEntry>>(raw) catch {
+        _ => [],
+    }
+}
+
+fn mcp_servers_save(
+    state_root: str,
+    tenant_id: str,
+    entries: Vec<cosmos.mcp.gateway.McpServerEntry>,
+) -> ()
+    needs { std.sys.Fs } fails { cosmos.contracts.AppError }
+{
+    let path = try { mcp_servers_path(state_root, tenant_id)? } catch {
+        err => fail err,
+    }
+    // Ensure the parent <state_root>/mcp directory exists (AtomicFile needs it).
+    let slash = -1i64
+    let pi = 0u64
+    while (pi < path.len()) {
+        if (path[pi..(pi + 1u64)] == "/") { slash = pi.to_i64() }
+        pi = pi + 1u64
+    }
+    if (slash >= 0i64) {
+        let dir = path[0..slash.to_u64()]
+        let exists = std.sys.Fs.exists(dir) catch { std.sys.IoError { .. } => false }
+        if (!exists) {
+            std.sys.Fs.make_dir_all(dir) catch {
+                std.sys.IoError { kind, path: p } => {
+                    fail cosmos.contracts.AppError.new(.InternalError, "mcp_dir_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+                }
+            }
+        }
+    }
+    let encoded = std.json.encode<Vec<cosmos.mcp.gateway.McpServerEntry>>(entries)
+    let af = std.sys.AtomicFile.create(path, 384u32) catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "mcp_servers_open_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.write_all(std.bytes.of_str(encoded).view_of()) catch {
+        std.sys.IoError { kind, path: p } => {
+            af.abort()
+            fail cosmos.contracts.AppError.new(.InternalError, "mcp_servers_write_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+    af.commit() catch {
+        std.sys.IoError { kind, path: p } => {
+            fail cosmos.contracts.AppError.new(.InternalError, "mcp_servers_commit_failed:${p}:${std.sys.IoKind.message(kind)}", "check_state_root_permissions")
+        }
+    }
+}

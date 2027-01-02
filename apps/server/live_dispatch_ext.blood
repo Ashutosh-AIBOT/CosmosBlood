@@ -116,6 +116,18 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
             }
             return .Some(handle_oauth_config())
         }
+        if (p == "/api/v1/mcp/status") {
+            if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_mcp_status(state_root, req, db))
+        }
+        if (p == "/api/v1/mcp/catalog") {
+            if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_mcp_catalog(req, db))
+        }
+        if (p == "/api/v1/mcp/servers") {
+            if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_mcp_servers_list(state_root, req, db))
+        }
         if (p == "/api/v1/mcp/approvals") {
             if (ext_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_mcp_approvals_list(state_root, req, db))
@@ -195,6 +207,10 @@ pub fn dispatch_live_ext(req: HttpRequest, db: cosmos.repo.sqlite.LiveSqliteDb, 
         if (p == "/api/v1/teams/invite") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
             return .Some(handle_teams_invite(state_root, req, db))
+        }
+        if (p == "/api/v1/mcp/servers") {
+            if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }
+            return .Some(handle_mcp_servers_create(state_root, req, db))
         }
         if (p == "/api/v1/mcp/approvals") {
             if (ext_mut_guard(req, db, secure_cookie) is .Some(r)) { return .Some(r) }

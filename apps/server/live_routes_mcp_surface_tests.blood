@@ -1,0 +1,85 @@
+namespace cosmos.server
+
+test "mcp surface status catalog and servers" {
+    provide { cdp.Host, tls.Disabled } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-mcp-surface-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let un_status = handle_mcp_status(state_root, req("GET", "/api/v1/mcp/status", [], ""), db.clone())
+                        assert un_status.status == 401u16
+
+                        let status = handle_mcp_status(state_root, req("GET", "/api/v1/mcp/status", cookie_only, ""), db.clone())
+                        assert status.status == 200u16
+                        assert status.body.contains("\"pending_approvals\":0")
+
+                        let catalog = handle_mcp_catalog(req("GET", "/api/v1/mcp/catalog", cookie_only, ""), db.clone())
+                        assert catalog.status == 200u16
+                        assert catalog.body.contains("discover_tools")
+                        assert catalog.body.contains("read_file")
+
+                        let servers_empty = handle_mcp_servers_list(state_root, req("GET", "/api/v1/mcp/servers", cookie_only, ""), db.clone())
+                        assert servers_empty.status == 200u16
+                        assert servers_empty.body.contains("\"servers\":[]")
+
+                        let no_csrf = handle_mcp_servers_create(state_root, req("POST", "/api/v1/mcp/servers", cookie_only, "{\"id\":\"s1\",\"name\":\"Docs\",\"transport\":\"Stdio\",\"endpoint\":\"docs-mcp\"}"), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let sl = lookup_session(db.clone(), req("GET", "/api/v1/auth/me", cookie_only, ""))
+                        let tenant = match sl { .Some(sx) => sx.user.tenant_id.clone(), .None => "".clone() }
+                        let created = handle_mcp_servers_create(state_root, req("POST", "/api/v1/mcp/servers", auth, "{\"id\":\"s1\",\"tenant_id\":\"${tenant}\",\"name\":\"Docs\",\"transport\":\"Stdio\",\"endpoint\":\"docs-mcp\"}"), db.clone())
+                        assert created.status == 201u16
+
+                        let listed = handle_mcp_servers_list(state_root, req("GET", "/api/v1/mcp/servers", cookie_only, ""), db.clone())
+                        assert listed.status == 200u16
+                        assert listed.body.contains("Docs")
+
+                        let bad_endpoint = handle_mcp_servers_create(state_root, req("POST", "/api/v1/mcp/servers", auth, "{\"id\":\"s2\",\"tenant_id\":\"${tenant}\",\"name\":\"Bad\",\"transport\":\"HttpSse\",\"endpoint\":\"http://169.254.169.254/x\"}"), db.clone())
+                        assert bad_endpoint.status == 403u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "mcp surface routes are wired in dispatch" {
+    provide { cdp.Host, tls.Disabled } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-mcp-dispatch-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let paths: Vec<str> = ["/api/v1/mcp/status", "/api/v1/mcp/catalog", "/api/v1/mcp/servers"]
+                        for pth in paths {
+                            let reply = dispatch_live_ext(req("GET", pth, [], ""), db.clone(), true, false)
+                            match reply {
+                                .Some(h) => assert h.status == 401u16,
+                                .None => assert false,
+                            }
+                        }
+                        let post = dispatch_live_ext(req("POST", "/api/v1/mcp/servers", [], "{}"), db.clone(), true, false)
+                        match post {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
