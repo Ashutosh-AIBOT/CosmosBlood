@@ -237,6 +237,31 @@ export async function browserPreview(
   return (await res.json()) as BrowserPreviewResult;
 }
 
+export interface BrowserCaptureResult {
+  ok: boolean;
+  url: string;
+  title: string;
+  content: string;
+  png_base64: string;
+  byte_len: number;
+}
+
+export async function browserCapture(
+  url: string,
+  csrfToken?: string | null,
+  signal?: AbortSignal,
+): Promise<BrowserCaptureResult | null> {
+  const res = await fetch('/api/v1/browser/capture', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: buildAgentJsonHeaders(csrfToken),
+    signal,
+    body: JSON.stringify({ url, want: 'all' }),
+  });
+  if (!res.ok) return null;
+  return (await res.json()) as BrowserCaptureResult;
+}
+
 export async function workspaceExec(
   command: string,
   args: string[],
