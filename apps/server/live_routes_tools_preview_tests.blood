@@ -35,6 +35,7 @@ test "workspace exec validates commands and runs echo with audit trail" {
                             std.sys.IoError { .. } => "",
                         }
                         assert audit_text.contains("echo")
+                        assert audit_text.contains("has_opaque")
 
                         let missing = handle_workspace_exec(state_root, state_root, req("POST", "/api/v1/workspace/exec", auth, "{\"command\":\"definitely-not-a-program-xyz\"}"), db.clone())
                         assert missing.status == 404u16

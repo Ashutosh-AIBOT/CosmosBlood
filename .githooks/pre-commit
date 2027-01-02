@@ -12,6 +12,12 @@ max_test_lines=400
 
 while IFS= read -r file; do
   [[ -z "$file" || ! -f "$file" ]] && continue
+  # Vendored third-party trees keep their upstream shape (see each tree's
+  # NOTICE.md); the line ratchet governs in-house code. Mirror of
+  # VENDORED_PREFIXES in scripts/check-lines.mjs.
+  case "$file" in
+    packages/shell/*|staging/*) continue ;;
+  esac
   lines="$(wc -l < "$file" | tr -d ' ')"
 
   case "$file" in

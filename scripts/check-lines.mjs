@@ -43,7 +43,14 @@ function isTestFile(relPath) {
   );
 }
 
+// Vendored third-party trees keep their upstream shape (splitting them would
+// make upstream syncs impossible); the line ratchet governs in-house code.
+// See packages/shell/NOTICE.md and staging/*/NOTICE.md for provenance.
+const VENDORED_PREFIXES = ['packages/shell/', 'staging/'];
+
 function isCheckedFile(relPath) {
+  const norm = relPath.replace(/\\/g, '/');
+  if (VENDORED_PREFIXES.some((p) => norm.startsWith(p))) return false;
   const ext = extname(relPath);
   return SOURCE_EXTS.has(ext) || isTestFile(relPath);
 }

@@ -93,6 +93,8 @@ fn exec_audit_append(
     cwd: str,
     exit_code: i32,
     timed_out: bool,
+    verbs_json: str,
+    has_opaque: bool,
 ) -> ()
     needs { std.sys.Fs, ServerNative }
 {
@@ -106,7 +108,7 @@ fn exec_audit_append(
     if (!ensured) { return }
     let path = "${dir}/exec.jsonl"
     let now = ServerNative.now_ms()
-    let line = "{\"ts_ms\":${now},\"user_id\":\"${json_escape(user_id)}\",\"tenant_id\":\"${json_escape(tenant_id)}\",\"command\":\"${json_escape(command)}\",\"args\":${std.json.encode<Vec<str>>(args)},\"exit_code\":${exit_code},\"timed_out\":${timed_out},\"cwd\":\"${json_escape(cwd)}\"}\n"
+    let line = "{\"ts_ms\":${now},\"user_id\":\"${json_escape(user_id)}\",\"tenant_id\":\"${json_escape(tenant_id)}\",\"command\":\"${json_escape(command)}\",\"args\":${std.json.encode<Vec<str>>(args)},\"exit_code\":${exit_code},\"timed_out\":${timed_out},\"verbs\":${verbs_json},\"has_opaque\":${has_opaque},\"cwd\":\"${json_escape(cwd)}\"}\n"
     let existing_text = try {
         std.text.from_utf8_lossy(std.sys.Fs.read_regular_bounded_nofollow(path, EXEC_AUDIT_MAX_BYTES)?.view_of())
     } catch {
@@ -193,6 +195,9 @@ pub fn handle_workspace_exec(
         e => return app_error_reply(e),
     }
     let duration = if (ServerNative.now_ms() > started) { (ServerNative.now_ms() - started).to_u64() } else { 0u64 }
+    // Conservative shell classification (vendored `shell` module, MIT) recorded
+    // in the audit trail — verbs + opaque-token flag, no behavior change.
+    let action = shell.parse_shell_action(command.clone())
     exec_audit_append(
         state_root,
         resolved.auth.user_id.clone(),
@@ -202,6 +207,8 @@ pub fn handle_workspace_exec(
         root.clone(),
         result.exit_code,
         result.timed_out,
+        std.json.encode<Vec<str>>(action.verbs),
+        action.has_opaque,
     )
     let truncated = result.stdout_text.len() >= EXEC_MAX_OUTPUT_BYTES || result.stderr_text.len() >= EXEC_MAX_OUTPUT_BYTES
     let body = std.json.encode<ExecResultBody>(ExecResultBody {

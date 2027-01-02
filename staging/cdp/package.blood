@@ -1,0 +1,17 @@
+Package {
+    name: "cdp"
+    version: "0.3.0"
+    src: "src"
+    // Staged for ticket 127: upstream targets toolchain 0.0.26 / http@v0.0.26;
+    // this workspace is on 0.0.30 where http.WsConn is structurally linear and
+    // the WS API requires tls.Tls service declarations. tls.Tls needs are
+    // declared (8 fns); remaining: linear observer redesign (Transport.is_open /
+    // mock_sent) + tls.Tls cascade into Browser.launch/connect/close,
+    // Client.recv_frame/call_with_timeout/poll_events and the test suites.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] },
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+    ]
+}
