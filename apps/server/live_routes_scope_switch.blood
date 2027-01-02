@@ -1,0 +1,97 @@
+namespace cosmos.server
+
+// Ticket 123: server-side scope switching with world-epoch fencing.
+// POST /api/v1/auth/scope/switch validates the target scope against the
+// identity scope store for the caller's tenant, writes the session_scope KV,
+// bumps the session world_epoch (invalidating stale client epoch caches), and
+// returns the new epoch. The client (frontend) then re-reads context; stale
+// epoch requests are rejected with 409 epoch_stale by the 119 guard.
+
+pub const SCOPE_SWITCH_MAX_BODY: u64 = 4096u64
+
+@derive(Eq, Show, std.Json)
+pub struct ScopeSwitchInput {
+    pub target_scope: cosmos.identity.AccessScope
+    pub expected_epoch: u64
+}
+
+fn scope_switch_bad(kind: str) -> HttpReply {
+    HttpReply { status: 400u16, content_type: "application/json", body: json_error("validation_failed", kind), set_cookie: .None }
+}
+
+/// Validate a target scope against the identity scope store: the scope node
+/// must exist for the caller's tenant (fail-closed on unknown scopes).
+fn scope_target_provisioned(
+    state_root: str,
+    tenant_id: str,
+    scope: cosmos.identity.AccessScope,
+) -> bool
+    needs { std.sys.Fs }
+{
+    match scope {
+        cosmos.identity.AccessScope.Absolute => false,
+        cosmos.identity.AccessScope.Level { scope_id, .. } => {
+            let sid = match scope_id { .Some(v) => v.trim(), .None => return false }
+            if (sid.is_empty()) { return false }
+            let node = cosmos.identity.load_scope_node(state_root, tenant_id, sid) catch {
+                cosmos.contracts.AppError { .. } => return false,
+            }
+            node.tenant_id == tenant_id
+        },
+    }
+}
+
+/// POST /api/v1/auth/scope/switch — switch the session's active scope.
+pub fn handle_scope_switch(
+    state_root: str,
+    req: HttpRequest,
+    db: cosmos.repo.sqlite.LiveSqliteDb,
+) -> HttpReply
+    needs {
+        std.sys.Env, std.sys.Fs,
+        cosmos.repo.sqlite.SqliteNative, cosmos.repo.sqlite.SqliteAuthNative,
+        cosmos.security.CryptoNative, ServerNative,
+    }
+{
+    let resolved = match resolve_session_scope(db, req) {
+        .Some(r) => r,
+        .None => return HttpReply { status: 401u16, content_type: "application/json", body: json_error("unauthorized", "sign_in_required"), set_cookie: .None },
+    }
+    if (is_auth_required()) {
+        let raw_token = resolved.lookup.raw_token.clone()
+        if (guard_csrf_for_raw(req, raw_token) is .Some(reply)) { return reply }
+    }
+    if (req.body.len() > SCOPE_SWITCH_MAX_BODY) { return scope_switch_bad("body_too_large") }
+    let input = std.json.decode<ScopeSwitchInput>(req.body.clone()) catch {
+        _ => return scope_switch_bad("invalid_scope_switch_json"),
+    }
+    let tenant = resolved.auth.tenant_id.clone()
+    if (!scope_target_provisioned(state_root, tenant, input.target_scope)) {
+        return HttpReply { status: 403u16, content_type: "application/json", body: json_error("forbidden", "scope_not_provisioned"), set_cookie: .None }
+    }
+    // Reject stale expected_epoch before mutating anything.
+    let srv_epoch = resolved.lookup.session.world_epoch
+    cosmos.identity.reject_stale_world_epoch(srv_epoch, input.expected_epoch.to_i64()) catch {
+        e => return app_error_reply(e),
+    }
+    // Persist the new scope for this session.
+    let scope_json = std.json.encode<cosmos.identity.AccessScope>(input.target_scope)
+    let kv_key = "session_scope:${resolved.lookup.session.id}"
+    let t_b = std.bytes.of_str(tenant)
+    let k_b = std.bytes.of_str(kv_key)
+    let v_b = std.bytes.of_str(scope_json)
+    let kv_rc = cosmos.repo.sqlite.SqliteNative.kv_upsert(db.handle, t_b.view_of(), k_b.view_of(), v_b.view_of(), now_ms())
+    if (kv_rc != 0i32) {
+        return HttpReply { status: 500u16, content_type: "application/json", body: json_error("internal", "scope_kv_write_failed"), set_cookie: .None }
+    }
+    // Bump the session world_epoch so stale client epoch caches conflict.
+    let new_epoch = cosmos.identity.bump_world_epoch(srv_epoch)
+    let bumped = try { cosmos.repo.sqlite.session_bump_epoch(db, resolved.lookup.session.id.clone(), new_epoch)? } catch {
+        _ => false,
+    }
+    if (!bumped) {
+        return HttpReply { status: 409u16, content_type: "application/json", body: json_error("conflict", "session_gone"), set_cookie: .None }
+    }
+    let body = "{\"ok\":true,\"world_epoch\":${new_epoch},\"scope\":${scope_json}}"
+    HttpReply { status: 200u16, content_type: "application/json", body, set_cookie: .None }
+}

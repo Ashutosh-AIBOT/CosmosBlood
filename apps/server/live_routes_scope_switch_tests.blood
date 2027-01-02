@@ -1,0 +1,101 @@
+namespace cosmos.server
+
+fn scope_tests_seed_node(state_root: str, tenant_id: str, scope_id: str) -> () needs { std.sys.Fs } {
+    let node = cosmos.identity.ScopeEntity {
+        id: scope_id.clone(),
+        tenant_id: tenant_id.clone(),
+        owner_user_id: "u-owner",
+        level: .L8,
+        parent_id: .None,
+        path_prefix: "/",
+        kind: .None,
+        title: "Test scope",
+        card_type: .None,
+        work_domain: .None,
+        created_at_ms: 0u64,
+    }
+    let _ = cosmos.identity.save_scope_node(state_root, scope_id, node) catch {
+        cosmos.contracts.AppError { .. } => (),
+    }
+}
+
+test "scope switch validates provisioning epoch and persists scope" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-scope-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let state_root = tmp.path()
+                        let (raw_token, csrf) = tools_seed_and_login(db.clone())
+                        let auth = tools_auth_vec(raw_token.clone(), csrf)
+                        let cookie_only = tools_cookie_vec(raw_token.clone())
+
+                        let sl = lookup_session(db.clone(), req("GET", "/api/v1/auth/me", cookie_only, ""))
+                        let tenant = match sl { .Some(s) => s.user.tenant_id.clone(), .None => "".clone() }
+                        scope_tests_seed_node(state_root, tenant, "scope-a")
+
+                        let target = cosmos.identity.AccessScope.Level {
+                            level: .L8,
+                            scope_id: .Some("scope-a"),
+                            person_id: .None,
+                            world: .None,
+                            label: .None,
+                        }
+                        let body = "{\"target_scope\":{\"Level\":{\"level\":\"L8\",\"scope_id\":\"scope-a\"}},\"expected_epoch\":0}"
+
+                        let un = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", [], body), db.clone())
+                        assert un.status == 401u16
+
+                        let no_csrf = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", cookie_only, body), db.clone())
+                        assert no_csrf.status == 403u16
+
+                        let unprovisioned = "{\"target_scope\":{\"Level\":{\"level\":\"L8\",\"scope_id\":\"scope-nope\"}},\"expected_epoch\":0}"
+                        let denied = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", auth, unprovisioned), db.clone())
+                        assert denied.status == 403u16
+                        assert denied.body.contains("scope_not_provisioned")
+
+                        let stale = "{\"target_scope\":{\"Level\":{\"level\":\"L8\",\"scope_id\":\"scope-a\"}},\"expected_epoch\":99}"
+                        let stale_reply = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", auth, stale), db.clone())
+                        assert stale_reply.status == 409u16
+
+                        let ok = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", auth, body), db.clone())
+                        assert ok.status == 200u16
+                        assert ok.body.contains("\"world_epoch\":1")
+
+                        // A second switch with the stale epoch 0 must now conflict.
+                        let stale2 = handle_scope_switch(state_root, req("POST", "/api/v1/auth/scope/switch", auth, body), db.clone())
+                        assert stale2.status == 409u16
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "scope switch route is wired in dispatch and rejects unauthenticated" {
+    provide { std.sys.Host } {
+        provide { cosmos.repo.sqlite.SqliteNative } {
+            provide { cosmos.repo.sqlite.SqliteAuthNative } {
+                provide { cosmos.security.CryptoNative } {
+                    provide { ServerNative } {
+                        let tmp = std.r#test.TempDir.with_prefix("cosmos-scope-dispatch-")?
+                        defer { tmp.close() ?? () }
+                        let db_path = std.path.join(tmp.path(), "cosmos.db")
+                        let db = cosmos.repo.sqlite.open_live_sqlite(cosmos.repo.sqlite.SqliteConfig { db_path })?
+                        let _m = cosmos.repo.sqlite.run_boot_migrations(db, now_ms())?
+                        let reply = dispatch_live(req("POST", "/api/v1/auth/scope/switch", [], "{}"), db.clone(), true, false)
+                        match reply {
+                            .Some(h) => assert h.status == 401u16,
+                            .None => assert false,
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

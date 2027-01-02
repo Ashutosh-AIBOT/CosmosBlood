@@ -13,6 +13,7 @@ extern service SqliteAuthNative {
     fn setting_get(handle: u64, tenant: [u8], user: [u8], section: [u8], mut out: [u8]) -> i64 = "cosmos_sqlite_setting_get"
     fn setting_upsert(handle: u64, tenant: [u8], user: [u8], section: [u8], payload: [u8], expected_rev: i64, new_rev: i64) -> i32 = "cosmos_sqlite_setting_upsert"
     fn session_touch_expiry(handle: u64, tenant: [u8], session: [u8], new_expires_at_ms: i64, now_ms: i64) -> i32 = "cosmos_sqlite_session_touch_expiry"
+    fn session_bump_epoch(handle: u64, session: [u8], new_epoch: i64) -> i32 = "cosmos_sqlite_session_bump_epoch"
     fn purge_expired_sessions(handle: u64, now_ms: i64) -> i64 = "cosmos_sqlite_purge_expired_sessions"
     fn count_active_sessions_for_user(handle: u64, tenant: [u8], user: [u8], now_ms: i64) -> i64 = "cosmos_sqlite_count_active_sessions_for_user"
 }

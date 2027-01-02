@@ -76,6 +76,16 @@ pub fn session_touch_expiry(db: LiveSqliteDb, tenant_id: str, session_id: str, n
     rc == 1i32
 }
 
+/// Ticket 123: bump a session's world_epoch (invalidates client epoch caches
+/// and fencing windows). Returns false when the session is gone/revoked.
+pub fn session_bump_epoch(db: LiveSqliteDb, session_id: str, new_epoch: i64) -> bool
+    needs { SqliteAuthNative } fails { cosmos.repo.RepoError }
+{
+    let rc = SqliteAuthNative.session_bump_epoch(db.handle, std.bytes.of_str(session_id).view_of(), new_epoch)
+    if (rc < 0i32) { fail sqlite_err(rc, "session_bump_epoch failed") }
+    rc == 1i32
+}
+
 pub fn purge_expired_sessions(db: LiveSqliteDb, now_ms: i64) -> i64
     needs { SqliteAuthNative } fails { cosmos.repo.RepoError }
 {

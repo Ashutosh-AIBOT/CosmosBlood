@@ -291,3 +291,20 @@ int64_t cosmos_sqlite_count_active_sessions_for_user(
     sqlite3_finalize(stmt);
     return out;
 }
+
+int32_t cosmos_sqlite_session_bump_epoch(
+    uint64_t handle,
+    const uint8_t *session_ptr, size_t session_len,
+    int64_t new_epoch
+) {
+    if (handle == 0) return SQLITE_MISUSE;
+    const char *sql = "UPDATE sessions SET world_epoch=?2 WHERE id=?1 AND revoked_at_ms IS NULL";
+    sqlite3_stmt *stmt = NULL;
+    int rc = sqlite3_prepare_v2((sqlite3 *)(uintptr_t)handle, sql, -1, &stmt, NULL);
+    if (rc != SQLITE_OK || !stmt) { if (stmt) sqlite3_finalize(stmt); return (int32_t)rc; }
+    sqlite3_bind_text(stmt, 1, (const char *)session_ptr, (int)session_len, SQLITE_TRANSIENT);
+    sqlite3_bind_int64(stmt, 2, (sqlite3_int64)new_epoch);
+    rc = sqlite3_step(stmt);
+    sqlite3_finalize(stmt);
+    return rc == SQLITE_DONE ? 1 : (int32_t)rc;
+}
